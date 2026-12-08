@@ -684,3 +684,28 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ```
+
+### v1.2.0 — Coleção ampliada de peças
+22 conjuntos completos (264 SVGs), 18 tabuleiros e 396 combinações. Busca por nome/descrição e filtro por categoria. Todas as peças são incorporadas ao aplicativo para uso offline. Chessnut continua sendo o padrão e as preferências existentes são preservadas.
+
+Créditos dos novos conjuntos (SVGs originais, sem modificações de caminhos; a incorporação em JSON/data URI não altera o desenho):
+
+| Conjunto | Autor | Licença | Fonte |
+|---|---|---|---|
+| Shapes | flugsio | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/shapes) |
+| RhosGFX | RhosGFX | [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/rhosgfx) |
+| Kiwen Suwi | neverRare | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/kiwen-suwi) |
+| Papercut | Nikolay Anzarov | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/papercut) |
+| Totoy | Kosal Sen | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/totoy) |
+| Staunty | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/staunty) |
+| Maestro | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/maestro) |
+| California | Jerry S. | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/california) |
+| Tatiana | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/tatiana) |
+| Cardinal | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/cardinal) |
+| Anarcandy | caderek | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/anarcandy) |
+| Fresca | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/fresca) |
+| Gioco | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/gioco) |
+| Dubrovny | sadsnake1 | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/dubrovny) |
+| Caliente | avi | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) | [SVGs](https://github.com/lichess-org/lila/tree/master/public/piece/caliente) |
+
+Fonte da informação de licenças: https://github.com/lichess-org/lila/blob/master/COPYING.md. Os conjuntos CC BY-NC-SA são disponibilizados apenas para uso não comercial; se o CAISSA passar a ser comercializado, será necessário removê-los ou obter autorização dos titulares. A licença de cada arte permanece a original. Não incluídos nesta versão: Mono, Firi e Monarchy (arquivos não encontrados nos caminhos consultados), modelos sem licença de redistribuição verificada ou conjuntos proprietários de terceiros.
