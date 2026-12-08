@@ -16,6 +16,7 @@ with tempfile.TemporaryDirectory() as d:
         assert worker.call_args.kwargs['kwargs']=={'reuse':True}
     server.job['phase']='idle'
     with sqlite3.connect(server.DB) as c: c.execute("UPDATE meta SET value='0' WHERE key='demo'")
+    c.close()
     with patch.object(server.threading,'Thread') as worker:
         assert not server.start_import(automatic=True)
         assert worker.call_count==0
