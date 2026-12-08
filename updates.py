@@ -1,8 +1,9 @@
 """Explicitly trusted HTTPS release feed, verified package staging, local ZIP staging."""
-import hashlib, io, json, os, re, shutil, tempfile, urllib.request, zipfile
+import hashlib, io, json, os, re, shutil, tempfile, urllib.request, zipfile, threading
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent; DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
 CONFIG=DATA/'update-config.json'; PENDING=DATA/'pending-update.zip'; MAX=25*1024*1024
+UPDATE_LOCK=threading.RLock()
 FILES={'server.py','app.js','chess.js','style.css','index.html','demo.csv','README.md','INICIAR_WINDOWS.bat','launcher.py','updates.py','engine.py','training.js','version.json','test.js','test_server.py','test_training.js','test_updates.py'}
 REQUIRED={'server.py','app.js','chess.js','style.css','index.html','demo.csv','launcher.py','updates.py','engine.py','training.js','version.json'}
 def version(): return json.loads((ROOT/'version.json').read_text())['version']
@@ -21,7 +22,22 @@ def get(url,limit):
         data=r.read(limit+1)
     if len(data)>limit: raise ValueError('Arquivo excede limite')
     return data
+def pending_info():
+    if not PENDING.exists(): return None
+    try:
+        v,_=inspect(PENDING.read_bytes())
+        return {'version':v,'pending':True,'available':False}
+    except (ValueError,OSError,KeyError,zipfile.BadZipFile,RuntimeError):
+        os.replace(PENDING,PENDING.with_name('rejected-update.zip'))
+        return None
+
 def manifest():
+    with UPDATE_LOCK:
+        pending=pending_info()
+        if pending: return {'configured':bool(config().get('url','')),'current':version(),**pending}
+        return remote_manifest()
+
+def remote_manifest():
     url=config().get('url','')
     if not url: return {'configured':False,'current':version(),'available':False,'pending':PENDING.exists()}
     d=json.loads(get(url,65536)); v=d['version']; digest=d['sha256']; target=d['url']
@@ -46,15 +62,21 @@ def inspect(raw,expected=None):
     if ver(v)<=ver(version()) or (expected and v!=expected): raise ValueError('Pacote não é uma versão mais recente válida')
     return v,out
 def stage(raw,expected=None):
-    v,_=inspect(raw,expected); temp=PENDING.with_suffix('.tmp');temp.write_bytes(raw);os.replace(temp,PENDING);return {'version':v,'pending':True}
+    with UPDATE_LOCK:
+        pending=pending_info()
+        if pending: return {**pending,'already_downloaded':True}
+        v,_=inspect(raw,expected); temp=PENDING.with_suffix('.tmp');temp.write_bytes(raw);os.replace(temp,PENDING);return {'version':v,'pending':True}
 def download():
-    d=manifest()
-    if not d['available']: raise ValueError('Nenhuma atualização disponível')
-    raw=get(d['url'],MAX)
-    if hashlib.sha256(raw).hexdigest()!=d['sha256'].lower(): raise ValueError('SHA-256 incorreto; download rejeitado')
-    return stage(raw,d['version'])
+    with UPDATE_LOCK:
+        pending=pending_info()
+        if pending: return {**pending,'already_downloaded':True}
+        d=remote_manifest()
+        if not d['available']: raise ValueError('Nenhuma atualização disponível')
+        raw=get(d['url'],MAX)
+        if hashlib.sha256(raw).hexdigest()!=d['sha256'].lower(): raise ValueError('SHA-256 incorreto; download rejeitado')
+        return stage(raw,d['version'])
 def apply_pending():
-    if not PENDING.exists(): return None
+    if not pending_info(): return None
     v,files=inspect(PENDING.read_bytes()); backup=DATA/'previous-version'; backup.mkdir(exist_ok=True)
     before={n:(ROOT/n).read_bytes() if (ROOT/n).exists() else None for n in files}
     try:

@@ -5,6 +5,8 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 from contextlib import contextmanager, closing
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
 PROFILE=DATA/'profile.sqlite'; PROFILE_LOCK=threading.Lock()
@@ -72,12 +74,31 @@ def build(path,target,report=False):
         return count
     finally: c.close()
 
+def remote_snapshot():
+    req=urllib.request.Request(URL,method='HEAD',headers={'User-Agent':'Caissa local puzzle trainer/1.0','Accept-Encoding':'identity'})
+    with urllib.request.urlopen(req,timeout=30) as r:
+        if not r.geturl().startswith('https://'): raise ValueError('Download inseguro')
+        return {'etag':r.headers.get('ETag',''),'modified':r.headers.get('Last-Modified','')}
+
+def snapshot_changed(meta,remote):
+    if meta.get('demo')=='1': return True
+    if meta.get('official_etag') and remote.get('etag'):
+        return meta['official_etag']!=remote['etag']
+    if remote.get('modified'):
+        try:
+            latest=parsedate_to_datetime(remote['modified']).astimezone(timezone.utc)
+            previous=parsedate_to_datetime(meta['official_modified']).astimezone(timezone.utc) if meta.get('official_modified') else datetime.fromisoformat(meta['imported_at']).astimezone(timezone.utc)
+            return latest>previous
+        except (ValueError,TypeError,KeyError,OverflowError): pass
+    return None
+
 def download_archive():
     part=ARCHIVE.with_suffix('.part')
     try:
         req=urllib.request.Request(URL,headers={'User-Agent':'Caissa local puzzle trainer/1.0','Accept-Encoding':'identity'})
         with urllib.request.urlopen(req,timeout=60) as r,open(part,'wb') as w:
             if not r.geturl().startswith('https://'): raise ValueError('Download inseguro')
+            snapshot={'etag':r.headers.get('ETag',''),'modified':r.headers.get('Last-Modified','')}
             total=int(r.headers.get('Content-Length') or 0); got=0
             while chunk:=r.read(1024*1024):
                 got+=len(chunk)
@@ -85,23 +106,37 @@ def download_archive():
                 w.write(chunk); setjob(bytes=got,total=total)
             if not got or (total and got!=total): raise ValueError('Download incompleto; tente novamente')
         os.replace(part,ARCHIVE)
+        return snapshot
     finally:
         part.unlink(missing_ok=True)
 
 def import_job(path=None,reuse=False):
     official=path is None
+    snapshot={}
     try:
         if official:
+            if not reuse and DB.exists():
+                with LOCK, closing(connect()) as c:
+                    meta=dict(c.execute('SELECT key,value FROM meta').fetchall())
+                if meta.get('demo')!='1':
+                    setjob(phase='download',message='Verificando se existe uma nova base oficial...',rows=0,bytes=0,total=0)
+                    changed=snapshot_changed(meta,remote_snapshot())
+                    if changed is not True:
+                        setjob(phase='done',message='Base já atualizada. Nenhum download necessário.' if changed is False else 'Não foi possível confirmar uma versão mais recente. Base instalada preservada.',rows=int(meta['count']))
+                        return
             if shutil.disk_usage(DATA).free<MIN_FREE: raise RuntimeError('Reserve pelo menos 15 GB livres na unidade do CAISSA e tente novamente.')
             if reuse and ARCHIVE.exists():
                 setjob(phase='import',message='Reutilizando arquivo oficial já baixado...',rows=0)
             else:
                 setjob(phase='download',message='Baixando arquivo oficial...',rows=0,bytes=0,total=0)
-                download_archive()
+                snapshot=download_archive() or {}
             path=ARCHIVE
         setjob(phase='import',rows=0,message='Importando exercícios...')
         n=build(path,TEMP,True)
         if official and n<1000000: raise ValueError('Base oficial incompleta: quantidade inesperada de exercícios')
+        if official and snapshot:
+            with closing(connect(TEMP)) as c:
+                c.executemany('INSERT OR REPLACE INTO meta VALUES(?,?)',[('official_etag',snapshot.get('etag','')),('official_modified',snapshot.get('modified',''))]);c.commit()
         with LOCK:
             os.replace(TEMP,DB)
             job.update(phase='done',rows=n,message='Banco pronto!')

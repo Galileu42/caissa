@@ -62,3 +62,6 @@ No Windows, o inicializador instala pywebview e abre uma janela nativa WebView2 
 
 ### v0.9.1
 O painel de armazenamento mostra o tamanho do banco, motor, perfil e espaço livre real. A gravação mantém um cache de recuperação enquanto uma revisão SQLite está pendente; dados anteriores do navegador são exportáveis se já houver perfil no banco. A janela de progresso exibe a condição da gravação. Não confunda o cache com um backup externo; exporte JSON periodicamente.
+
+### v0.9.2 — downloads sem duplicação
+O pacote de atualização já preparado não pode ser baixado novamente. Consultas e downloads concorrentes respeitam a instalação pendente; reinicie o CAISSA. A base instalada só é baixada novamente se houver evidência de snapshot mais recente pelos metadados HTTP oficiais; se não houver informação suficiente, a base existente é preservada. Stockfish instalado ou em instalação não dispara outro download.

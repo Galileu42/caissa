@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
 INSTALL_LOCK=threading.Lock()
+START_LOCK=threading.Lock()
 INSTALL_STATE={'phase':'idle','message':'Motor ainda não instalado.'}
 SF_TAG='sf_19'
 SF_API='https://api.github.com/repos/official-stockfish/Stockfish/releases/tags/'+SF_TAG
@@ -64,15 +65,16 @@ def install_windows():
             INSTALL_STATE.update(phase='error',message='Instalação não concluída: '+str(e))
             raise
 def start_install():
-    if binary(): return {'phase':'done','message':'Stockfish disponível.'}
-    if os.name!='nt': return {'phase':'error','message':'Instale Stockfish pelo sistema operacional.'}
-    if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
-    INSTALL_STATE.update(phase='download',message='Preparando instalação…')
-    def worker():
-        try: install_windows()
-        except Exception: pass
-    threading.Thread(target=worker,daemon=True).start()
-    return dict(INSTALL_STATE)
+    with START_LOCK:
+        if binary(): return {'phase':'done','message':'Stockfish disponível.'}
+        if os.name!='nt': return {'phase':'error','message':'Instale Stockfish pelo sistema operacional.'}
+        if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
+        INSTALL_STATE.update(phase='download',message='Preparando instalação…')
+        def worker():
+            try: install_windows()
+            except Exception: pass
+        threading.Thread(target=worker,daemon=True).start()
+        return dict(INSTALL_STATE)
 def binary():
     for folder in (ROOT/'engine',ROOT):
         if folder.exists():

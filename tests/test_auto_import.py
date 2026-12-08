@@ -21,8 +21,12 @@ with tempfile.TemporaryDirectory() as d:
         assert not server.start_import(automatic=True)
         assert worker.call_count==0
     before=server.DB.read_bytes()
+    assert server.snapshot_changed({'demo':'0','official_etag':'abc'},{'etag':'abc'}) is False
+    assert server.snapshot_changed({'demo':'0','official_etag':'abc'},{'etag':'def'}) is True
+    with patch.object(server,'remote_snapshot',return_value={'modified':'Wed, 01 Jan 2020 00:00:00 GMT'}),patch.object(server,'download_archive') as download:
+        server.import_job();assert server.job['phase']=='done' and server.DB.read_bytes()==before;download.assert_not_called()
     with patch.object(server.shutil,'disk_usage',return_value=shutil._ntuple_diskusage(0,0,0)):
-        server.import_job()
+        server.import_job(reuse=True)
         assert server.job['phase']=='error' and server.DB.read_bytes()==before
     class Response(io.BytesIO):
         headers={'Content-Length':'10'}
@@ -32,7 +36,7 @@ with tempfile.TemporaryDirectory() as d:
         except ValueError:pass
         assert not server.ARCHIVE.exists()
     with patch.object(server.shutil,'disk_usage',return_value=shutil._ntuple_diskusage(0,0,server.MIN_FREE)),patch.object(server,'download_archive'),patch.object(server,'build',return_value=6):
-        server.import_job()
+        server.import_job(reuse=True)
         assert server.job['phase']=='error' and server.DB.read_bytes()==before
     sample=root/'sample.csv';shutil.copyfile(server.ROOT/'demo.csv',sample)
     server.import_job(sample)
