@@ -19,7 +19,7 @@ jobs:
           python-version: '3.12'
       - run: python tests/test_engine_real.py
   browser:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
