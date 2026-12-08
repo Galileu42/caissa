@@ -6,7 +6,7 @@ const artwork={"classic":{"P":"<svg xmlns=\"http://www.w3.org/2000/svg\" style=\
 const START_FEN='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 const pieceNames={p:'peão',r:'torre',n:'cavalo',b:'bispo',q:'dama',k:'rei'};
 const pieceURLs=Object.fromEntries(Object.entries(artwork).map(([k,v])=>[k,Object.fromEntries(Object.entries(v).map(([p,s])=>[p,'data:image/svg+xml,'+encodeURIComponent(s)]))]));
-function piece(p){const img=document.createElement('img');img.className='piece';img.alt='';img.src=(pieceURLs[document.body.dataset.pieceSet]||pieceURLs.classic)[p];img.draggable=false;return img}
+function piece(p){const img=document.createElement('img');img.className='piece';img.alt='';img.src=(pieceURLs[document.body.dataset.pieceSet]||pieceURLs.chessnut)[p];img.draggable=false;return img}
 let flipped=false,soundContext=null,bestArrow=null,currentEval=null;
 function sound(kind){if(document.body.dataset.sound!=='on')return;try{soundContext=soundContext||new (window.AudioContext||window.webkitAudioContext)();if(soundContext.state==='suspended')soundContext.resume().catch(()=>{});const t=soundContext.currentTime,o=soundContext.createOscillator(),g=soundContext.createGain();o.type='sine';o.frequency.setValueAtTime(kind==='wrong'?180:kind==='correct'?540:260,t);o.frequency.exponentialRampToValueAtTime(kind==='wrong'?95:kind==='correct'?790:140,t+.09);g.gain.setValueAtTime(.075,t);g.gain.exponentialRampToValueAtTime(.001,t+.12);o.connect(g);g.connect(soundContext.destination);o.start(t);o.stop(t+.13)}catch{}}
 function resetEvaluation(){bestArrow=null;$('evalFill').style.height='50%';$('evalScore').textContent='—';$('evaluation').hidden=true;drawArrow()}
@@ -43,6 +43,7 @@ function applyPreferences(){
  for(const key of ['appearance','palette','pieceSet','sound']){
   const input=$(key);let pref=stats.preferences[key];if(!pref)try{pref=localStorage.getItem('caissa-'+key)}catch{}
   if([...input.options].some(o=>o.value===pref))input.value=pref;
+  else if(key==='pieceSet')input.value='chessnut';
   document.body.dataset[key]=input.value;stats.preferences[key]=input.value;
  }
 }
@@ -71,7 +72,7 @@ let importBusy=false,dbInstalled=false;
 $('import').onclick=async()=>{if(importBusy||$('import').disabled)return;if(!dbInstalled&&!confirm('Baixar a base oficial e construir índices locais? Reserve vários GB livres e mantenha o CAISSA aberto.'))return;importBusy=true;$('import').disabled=true;try{const r=await fetch('/api/import',{method:'POST'}),d=await r.json();if(!r.ok)throw Error(d.error)}catch(e){$('importStatus').textContent=e.message}finally{importBusy=false;status()}};
 $('search').oninput=renderThemes;$('clear').onclick=()=>{selected.clear();renderThemes()};
 function draw(){
- const b=$('board'),view=flipped?-orientation:orientation,set=document.body.dataset.pieceSet||'classic';if(!b.children.length){for(let j=0;j<64;j++)b.append(el('button','','square'))}
+ const b=$('board'),view=flipped?-orientation:orientation,set=document.body.dataset.pieceSet||'chessnut';if(!b.children.length){for(let j=0;j<64;j++)b.append(el('button','','square'))}
  const legal=state&&(!done||analysisMode)&&!busy?C.legal(state):[],targets=new Set(legal.filter(m=>m[0]===selection).map(m=>m[1]));
  for(let j=0;j<64;j++){
   const k=view===1?j:63-j,i=(k>>3)*16+(k&7),p=state?state.b[i]:'.',cell=b.children[j],changed=cell.dataset.p!==p||cell.dataset.sq!==String(i)||cell.dataset.set!==set;

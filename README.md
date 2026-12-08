@@ -644,3 +644,6 @@ Public License instead of this License.
    limitations under the License.
 
 ```
+
+### v1.0.1 — Chessnut por padrão
+Chessnut é o conjunto padrão para perfis sem escolha registrada. A preferência existente é preservada; altere em Configurações → Conjunto de peças para escolher Cburnett ou Chessnut. A seleção permanece armazenada no perfil local.
