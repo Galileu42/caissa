@@ -18,8 +18,21 @@ jobs:
         with:
           python-version: '3.12'
       - run: python tests/test_engine_real.py
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/test_browser.cjs
   release:
-    needs: engine-windows
+    needs: [engine-windows, browser]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
