@@ -650,3 +650,37 @@ Chessnut é o conjunto padrão para perfis sem escolha registrada. A preferênci
 
 ### v1.0.2 — Madeira medieval
 Novo preset em Configurações: tabuleiro de madeira com veios verticais gerados por SVG e 12 peças originais com acabamento de marfim e carvão, sombreamento e detalhes de gravação. Tabuleiro e peças também podem ser escolhidos separadamente. Chessnut permanece padrão. O preset é persistido no perfil SQLite; todos os elementos funcionam offline e não foram copiados do Chess.com.
+
+### v1.1.0 — Galeria de aparência
+18 tabuleiros, 7 conjuntos de peças (126 combinações). Prévia de cada opção usando os SVGs reais e o mesmo esquema de cores/textura; prévia grande da posição inicial. Selecionar na galeria não altera o perfil até clicar em Aplicar combinação. Também é possível usar seletores diretos, cancelar a prévia, voltar ao padrão ou aplicar o preset medieval. Todas as opções são locais e offline.
+
+Novos SVGs de terceiros, sem alteração de caminhos:
+- Merida — Armando Hernandez Marroquin, GPLv2+ (texto integral acima), https://github.com/lichess-org/lila/tree/master/public/piece/merida
+- Fantasy, Celtic, Spatial — Maurizio Monge, MIT, https://github.com/maurimo/chess-art e https://github.com/lichess-org/lila/tree/master/public/piece
+- Licenças confirmadas em https://github.com/lichess-org/lila/blob/master/COPYING.md
+
+Licença MIT (arte de Maurizio Monge):
+```text
+MIT License
+
+Copyright (c) Maurizio Monge
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
