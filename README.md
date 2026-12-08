@@ -647,3 +647,6 @@ Public License instead of this License.
 
 ### v1.0.1 — Chessnut por padrão
 Chessnut é o conjunto padrão para perfis sem escolha registrada. A preferência existente é preservada; altere em Configurações → Conjunto de peças para escolher Cburnett ou Chessnut. A seleção permanece armazenada no perfil local.
+
+### v1.0.2 — Madeira medieval
+Novo preset em Configurações: tabuleiro de madeira com veios verticais gerados por SVG e 12 peças originais com acabamento de marfim e carvão, sombreamento e detalhes de gravação. Tabuleiro e peças também podem ser escolhidos separadamente. Chessnut permanece padrão. O preset é persistido no perfil SQLite; todos os elementos funcionam offline e não foram copiados do Chess.com.
