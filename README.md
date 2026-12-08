@@ -715,3 +715,6 @@ Arraste transparente por eventos de ponteiro (mouse/toque), métricas ao vivo, f
 
 ### v1.3.1 — Fluxo contínuo robusto
 No modo ilimitado, a consulta usa paginação por cursor (rating e ID para dificuldade crescente; ID com ponto de início aleatório e uma volta completa para a opção aleatória). Assim não depende de repetir sorteios nem de uma lista de exclusão limitada. A ordem por ID não é um sorteio uniforme independente. Os filtros permanecem fixos até iniciar outra sessão. A animação de soltar uma peça não repete o deslocamento já feito pelo cursor. Revisões sem rating também são preservadas ao reconstruir habilidades de backups.
+
+### v1.3.2
+Ajuste do teste de navegação do treino contínuo para aguardar o rótulo da sessão sem avaliar código na página, preservando a política de segurança CSP.
