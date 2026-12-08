@@ -1,0 +1,22 @@
+import io,zipfile,json,tempfile,hashlib
+from pathlib import Path
+import updates,engine
+with tempfile.TemporaryDirectory() as d:
+    root=Path(d);updates.ROOT=root;updates.DATA=root/'data';updates.DATA.mkdir();updates.PENDING=updates.DATA/'pending.zip';updates.CONFIG=updates.DATA/'config.json';(root/'version.json').write_text('{"version":"0.2.0"}');(root/'server.py').write_text('old');(updates.DATA/'puzzles.sqlite').write_bytes(b'preserve')
+    def package(ver='0.3.0',extra=None):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            for n in updates.REQUIRED:z.writestr('Caissa/'+n,json.dumps({'version':ver}) if n=='version.json' else 'new')
+            if extra:z.writestr(extra,'bad')
+        return buf.getvalue()
+    for raw in [package('0.1.0'),package(extra='../oops'),package(extra='Caissa/data/puzzles.sqlite')]:
+        try:updates.inspect(raw);raise AssertionError('unsafe package accepted')
+        except ValueError:pass
+    raw=package();updates.save_config('https://example.test/manifest.json');manifest={'version':'0.3.0','url':'https://example.test/caissa.zip','sha256':'0'*64}
+    updates.get=lambda url,limit:json.dumps(manifest).encode() if url.endswith('.json') else raw
+    try:updates.download();raise AssertionError('invalid hash accepted')
+    except ValueError:pass
+    manifest['sha256']=hashlib.sha256(raw).hexdigest();assert updates.download()['version']=='0.3.0';assert updates.apply_pending()=='0.3.0';assert (root/'server.py').read_text()=='new';assert (updates.DATA/'previous-version/server.py').read_text()=='old';assert (updates.DATA/'puzzles.sqlite').read_bytes()==b'preserve';assert not updates.PENDING.exists()
+try:engine.analyze('bad\nquit');raise AssertionError('bad FEN accepted')
+except ValueError:pass
+print('Atualizador: versão, caminhos, hash, instalação e preservação de dados OK')

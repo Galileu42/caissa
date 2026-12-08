@@ -1,0 +1,156 @@
+"""Caissa: local-only server; data import is atomic, progress remains local."""
+import csv, io, json, sqlite3, threading, urllib.request, webbrowser, argparse, os, sys
+import updates, engine
+from pathlib import Path
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from urllib.parse import urlparse, parse_qs
+from contextlib import contextmanager, closing
+ROOT=Path(__file__).resolve().parent
+DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
+DB=DATA/'puzzles.sqlite'; TEMP=DATA/'import.sqlite'; ARCHIVE=DATA/'lichess_db_puzzle.csv.zst'
+URL='https://database.lichess.org/lichess_db_puzzle.csv.zst'
+LOCK=threading.Lock(); job={'phase':'idle','rows':0,'message':''}
+
+def setjob(**kw):
+    with LOCK: job.update(kw)
+
+def connect(path=DB):
+    c=sqlite3.connect(path,timeout=30); c.row_factory=sqlite3.Row; return c
+
+def tags_for(fen,moves,tags):
+    board=[]
+    for x in fen.split()[0]:
+        if x=='/': continue
+        board.extend(['.']*int(x) if x.isdigit() else [x])
+    m=moves.split()[1]; i=(8-int(m[1]))*8+ord(m[0])-97
+    if board[i].lower()=='n': tags+=' knightMove'
+    return ' '.join(sorted(set(tags.split())))
+
+@contextmanager
+def reader(path):
+    if str(path).endswith('.zst'):
+        try:
+            import zstandard as zstd
+        except ImportError:
+            raise RuntimeError('Instale a dependência: python -m pip install zstandard')
+        with open(path,'rb') as src, zstd.ZstdDecompressor().stream_reader(src) as stream, io.TextIOWrapper(stream,encoding='utf-8',newline='') as txt: yield csv.DictReader(txt)
+    else:
+        with open(path,encoding='utf-8-sig',newline='') as txt: yield csv.DictReader(txt)
+
+def build(path,target,report=False):
+    if target.exists(): target.unlink()
+    c=connect(target)
+    try:
+        c.executescript('''PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF; PRAGMA temp_store=FILE;
+        CREATE TABLE puzzles(id TEXT PRIMARY KEY, fen TEXT NOT NULL, moves TEXT NOT NULL, rating INTEGER NOT NULL, popularity INTEGER, themes TEXT, game TEXT, openings TEXT);
+        CREATE TABLE tags(tag TEXT NOT NULL,rating INTEGER NOT NULL,id TEXT NOT NULL);
+        CREATE TABLE meta(key TEXT PRIMARY KEY,value TEXT);''')
+        count=0; batch=[]; tagbatch=[]
+        def flush():
+            c.executemany('INSERT INTO puzzles VALUES(?,?,?,?,?,?,?,?)',batch); c.executemany('INSERT INTO tags VALUES(?,?,?)',tagbatch); c.commit(); batch.clear(); tagbatch.clear()
+        with reader(path) as rows:
+            if not {'PuzzleId','FEN','Moves','Rating','Themes'}.issubset(rows.fieldnames or []): raise ValueError('CSV fora do formato oficial Lichess')
+            for row in rows:
+                id=row['PuzzleId']; fen=row['FEN']; moves=row['Moves']; rating=int(row['Rating']); tags=tags_for(fen,moves,row['Themes'])
+                batch.append((id,fen,moves,rating,int(row.get('Popularity') or 0),tags,row.get('GameUrl',''),row.get('OpeningTags','')))
+                tagbatch.extend((tag,rating,id) for tag in tags.split()); count+=1
+                if len(batch)>=20000:
+                    flush()
+                    if report: setjob(rows=count,message=f'{count:,} exercícios importados')
+            if batch: flush()
+        if not count: raise ValueError('Banco vazio')
+        if report: setjob(phase='indexing',rows=count,message='Construindo índices para filtros...')
+        c.executescript('CREATE INDEX puzzle_rating ON puzzles(rating,id); CREATE INDEX tag_rating ON tags(tag,rating,id); CREATE TABLE theme_counts AS SELECT tag,count(*) AS count FROM tags GROUP BY tag;')
+        c.executemany('INSERT INTO meta VALUES(?,?)',[('count',str(count)),('source',str(path.name)),('demo',str(int(path.name=='demo.csv'))),('imported_at',__import__('datetime').datetime.now().isoformat(timespec='seconds'))])
+        c.commit(); return count
+    finally: c.close()
+
+def import_job(path=None):
+    try:
+        if path is None:
+            setjob(phase='download',message='Baixando arquivo oficial...',rows=0)
+            if True:  # always fetch latest official snapshot on explicit refresh
+                part=ARCHIVE.with_suffix('.part')
+                req=urllib.request.Request(URL,headers={'User-Agent':'Caissa local puzzle trainer/1.0'})
+                with urllib.request.urlopen(req,timeout=60) as r,open(part,'wb') as w:
+                    total=int(r.headers.get('Content-Length') or 0); got=0
+                    while chunk:=r.read(1024*1024):
+                        w.write(chunk); got+=len(chunk); setjob(bytes=got,total=total)
+                part.replace(ARCHIVE)
+            path=ARCHIVE
+        setjob(phase='import',rows=0,message='Importando exercícios...')
+        n=build(path,TEMP,True)
+        with LOCK: os.replace(TEMP,DB); job.update(phase='done',rows=n,message='Banco pronto!')
+    except Exception as e:
+        setjob(phase='error',message=str(e)); TEMP.unlink(missing_ok=True)
+
+def query(params):
+    lo=max(0,int(params.get('min',['0'])[0])); hi=min(4000,int(params.get('max',['3500'])[0])); n=min(200,max(1,int(params.get('n',['20'])[0])))
+    if lo>hi: raise ValueError('Rating mínimo maior que máximo')
+    themes=list(dict.fromkeys(params.get('theme',[])))[:30]; mode=params.get('mode',['any'])[0]
+    pop=int(params.get('pop',['-100'])[0]); args=[lo,hi]; conditions=['p.rating BETWEEN ? AND ?'];
+    if pop>-100: conditions.append('p.popularity>=?'); args.append(pop)
+    # Indexed tag candidates; sample uniformly within the eligible set using SQLite random order.
+    with LOCK, closing(connect()) as c:
+        if themes:
+            marks=','.join('?'*len(themes)); sql=f'SELECT id FROM tags WHERE tag IN ({marks}) AND rating BETWEEN ? AND ? GROUP BY id'
+            a=themes+[lo,hi]
+            if mode=='all': sql+=' HAVING count(*)=?'; a.append(len(themes))
+            q='SELECT p.* FROM ('+sql+') t JOIN puzzles p ON p.id=t.id'
+            if pop>-100: q+=' WHERE p.popularity>=?'; a.append(pop)
+        else: q='SELECT p.* FROM puzzles p WHERE '+' AND '.join(conditions); a=args
+        if params.get('order',['random'])[0]=='asc': q+=' ORDER BY p.rating ASC, random()'
+        else: q+=' ORDER BY random()'
+        return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]
+
+def status():
+    with LOCK: j=dict(job)
+    with LOCK, closing(connect()) as c:
+        m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self,obj,code=200):
+        data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
+    def valid_host(self):
+        return self.headers.get('Host','') in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
+    def do_GET(self):
+        if not self.valid_host(): return self.send_error(403)
+        u=urlparse(self.path)
+        try:
+            if u.path=='/api/status': return self.reply(status())
+            if u.path=='/api/update/check': return self.reply(updates.manifest())
+            if u.path=='/api/puzzles': return self.reply(query(parse_qs(u.query)))
+            files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css')}
+            if u.path not in files: return self.send_error(404)
+            name,ct=files[u.path]; data=(ROOT/name).read_bytes(); self.send_response(200); self.send_header('Content-Type',ct+'; charset=utf-8');self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cache-Control','no-cache'); self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers();self.wfile.write(data)
+        except Exception as e: self.reply({'error':str(e)},400)
+    def do_POST(self):
+        # Reject cross-origin mutations. Limit request size before reading.
+        if not self.valid_host() or self.headers.get('Origin') not in (None,f'http://{self.headers.get("Host")}'): return self.send_error(403)
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<=size<=updates.MAX: return self.send_error(413)
+            if self.path=='/api/update/local': return self.reply(updates.stage(self.rfile.read(size)))
+            if self.path=='/api/update/download': return self.reply(updates.download())
+            if self.path in ('/api/update/config','/api/analyze'):
+                if size>8192: return self.send_error(413)
+                d=json.loads(self.rfile.read(size))
+                if self.path=='/api/update/config': updates.save_config(d.get('url',''));return self.reply({'ok':True})
+                return self.reply(engine.analyze(d['fen'],d.get('depth',16)))
+            if self.path!='/api/import': return self.send_error(404)
+        except Exception as e: return self.reply({'error':str(e)},400)
+        with LOCK:
+            if job['phase'] in ('download','import','indexing'): return self.reply({'error':'Importação em andamento'},409)
+            job.update(phase='download',message='Preparando importação',rows=0,bytes=0,total=0)
+        threading.Thread(target=import_job,daemon=True).start(); self.reply({'ok':True})
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); opts=parser.parse_args()
+    if not DB.exists(): build(ROOT/'demo.csv',DB)
+    if opts.import_file:
+        import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
+    server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
+    if not opts.no_browser: threading.Timer(.5,lambda:webbrowser.open(url)).start()
+    try: server.serve_forever()
+    except KeyboardInterrupt: pass

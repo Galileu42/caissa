@@ -1,0 +1,2 @@
+# Segurança
+O serviço deve permanecer ligado a 127.0.0.1. Não exponha a porta à rede. O servidor recusa Host desconhecido e mutações de origem externa. O atualizador aceita somente ZIPs de arquivos explicitamente permitidos e versões superiores. Confie exclusivamente no canal oficial do projeto; não há assinatura independente de releases. Faça backup do progresso antes de atualizar. O Stockfish deve vir de stockfishchess.org.

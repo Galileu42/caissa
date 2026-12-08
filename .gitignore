@@ -1,0 +1,9 @@
+data/
+engine/
+__pycache__/
+*.pyc
+*.sqlite*
+*.zst
+*.zip
+*.json.bak
+.env

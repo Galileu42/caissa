@@ -1,0 +1,54 @@
+name: Testar e publicar CAISSA
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: caissa-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Testes
+        run: python scripts/check.py
+      - name: Empacotar e gerar manifesto
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          python - <<'PY'
+          import json, os, zipfile, hashlib
+          from pathlib import Path
+          import updates
+          version=updates.version()
+          tag='v'+version
+          if os.environ['GITHUB_REF_TYPE']=='tag':
+              assert os.environ['GITHUB_REF_NAME']==tag, 'Tag deve corresponder a version.json'
+          name='Caissa_'+tag+'.zip'
+          with zipfile.ZipFile(name,'w',zipfile.ZIP_DEFLATED) as z:
+              for file in sorted(updates.FILES):
+                  if Path(file).is_file(): z.write(file,'Caissa/'+file)
+          manifest={'version':version,'sha256':hashlib.sha256(Path(name).read_bytes()).hexdigest(),'url':f"https://github.com/{os.environ['REPO']}/releases/download/{tag}/{name}",'notes':'Consulte as notas da versão no GitHub.'}
+          Path('manifest.json').write_text(json.dumps(manifest,indent=2))
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('CAISSA_TAG='+tag+'\nCAISSA_ZIP='+name+'\n')
+          PY
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$CAISSA_TAG" >/dev/null 2>&1; then
+            echo "Versão já publicada; incremente version.json para uma nova distribuição."
+            exit 0
+          fi
+          gh release create "$CAISSA_TAG" "$CAISSA_ZIP" manifest.json --target "$GITHUB_SHA" --title "CAISSA $CAISSA_TAG" --generate-notes
