@@ -176,7 +176,20 @@ def query(params):
         excluded=list(dict.fromkeys(params.get('exclude',[])))[:200]
         if excluded:
             q='SELECT p.* FROM ('+q+') p WHERE p.id NOT IN ('+','.join('?'*len(excluded))+')';a+=excluded
-        if params.get('order',['random'])[0]=='asc': q+=' ORDER BY p.rating ASC, random()'
+        order=params.get('order',['random'])[0]
+        if order in ('stream','streamRating'):
+            cursor=params.get('afterId',[''])[0]; ceiling=params.get('beforeId',[''])[0]
+            if len(cursor)>64 or len(ceiling)>64: raise ValueError('Cursor inválido')
+            bounds=[]
+            if cursor:
+                if order=='streamRating':
+                    rating=int(params.get('afterRating',['0'])[0])
+                    bounds.append('(p.rating,p.id)>(?,?)');a.extend([rating,cursor])
+                else: bounds.append('p.id>?');a.append(cursor)
+            if ceiling and order=='stream':bounds.append('p.id<=?');a.append(ceiling)
+            if bounds:q='SELECT p.* FROM ('+q+') p WHERE '+' AND '.join(bounds)
+            q+=' ORDER BY '+('p.rating,p.id' if order=='streamRating' else 'p.id')
+        elif order=='asc': q+=' ORDER BY p.rating ASC, random()'
         else: q+=' ORDER BY random()'
         return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]
 
