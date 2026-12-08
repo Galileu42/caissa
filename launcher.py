@@ -1,5 +1,5 @@
 """Native Windows startup panel; owns only the local CAISSA process."""
-import os, sys, json, time, subprocess, threading, queue, webbrowser, importlib.util
+import os, sys, json, time, subprocess, threading, queue, webbrowser, importlib.util, struct, zlib, ctypes
 from pathlib import Path
 from urllib.request import build_opener, ProxyHandler
 
@@ -10,6 +10,74 @@ URL='http://127.0.0.1:8765/'
 LOG=DATA/'launcher.log'
 OPENER=build_opener(ProxyHandler({}))
 NO_WINDOW=getattr(subprocess,'CREATE_NO_WINDOW',0)
+APP_ID='Galileu42.Caissa.Desktop'
+ICON=DATA/'caissa.ico'
+def app_identity():
+    if os.name=='nt':
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+def icon_file():
+    # Native multi-resolution ICO; generated locally, no external files.
+    polygon=[(11,49),(11,40),(23,27),(12,33),(7,25),(16,11),(27,8),(30,2),(38,12),(49,21),(53,36),(53,49)]
+    def inside(x,y):
+        hit=False
+        for (a,b),(c,d) in zip(polygon,polygon[1:]+polygon[:1]):
+            if (b>y)!=(d>y) and x<(c-a)*(y-b)/(d-b)+a:hit=not hit
+        return hit
+    def png(n):
+        def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
+        raw=bytearray()
+        for j in range(n):
+            raw.append(0)
+            for i in range(n):
+                x=(i+.5)*64/n;y=(j+.5)*64/n
+                if (x<4 or x>60) and (y<4 or y>60):color=(0,0,0,0)
+                elif inside(x,y):color=(189,222,150,255)
+                elif 11<x<53 and 51<y<56:color=(189,222,150,255)
+                else:color=(29,39,35,255)
+                if (x-25)**2+(y-16)**2<2.2**2:color=(29,39,35,255)
+                raw.extend(color)
+        return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
+    images=[(n,png(n)) for n in (16,24,32,48,64,128,256)]
+    offset=6+16*len(images);entries=[];payload=[]
+    for n,b in images:
+        entries.append(struct.pack('<BBBBHHII',n%256,n%256,0,0,1,32,len(b),offset));payload.append(b);offset+=len(b)
+    tmp=ICON.with_suffix('.tmp');tmp.write_bytes(struct.pack('<HHH',0,1,len(images))+b''.join(entries+payload));os.replace(tmp,ICON)
+    return ICON
+def native_icon(window):
+    if os.name!='nt':return
+    try:
+        from System import Action
+        from System.Drawing import Icon
+        form=window.native
+        def change():
+            form.Icon=Icon(str(ICON))
+            form.ShowIcon=True
+        form.Invoke(Action(change))
+    except Exception as e:
+        log('Ícone da janela: '+str(e))
+        # Win32 fallback, with pointer-size-safe function signatures.
+        try:
+            from ctypes import wintypes
+            user=ctypes.windll.user32
+            user.FindWindowW.argtypes=[wintypes.LPCWSTR,wintypes.LPCWSTR];user.FindWindowW.restype=wintypes.HWND
+            user.LoadImageW.argtypes=[wintypes.HINSTANCE,wintypes.LPCWSTR,wintypes.UINT,ctypes.c_int,ctypes.c_int,wintypes.UINT];user.LoadImageW.restype=wintypes.HANDLE
+            user.SendMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM];user.SendMessageW.restype=ctypes.c_ssize_t
+            hwnd=user.FindWindowW(None,'CAISSA — Academia de xadrez')
+            if hwnd:
+                for kind,size in ((0,16),(1,32)):
+                    h=user.LoadImageW(None,str(ICON),1,size,size,0x10)
+                    if h:user.SendMessageW(hwnd,0x80,kind,h)
+        except Exception as err:log('Ícone Win32: '+str(err))
+def desktop():
+    app_identity();icon_file()
+    import webview
+    webview.settings['ALLOW_DOWNLOADS']=True
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
+    # Dedicated Edge WebView2 window; no JS-to-Python bridge exposed.
+    window=webview.create_window('CAISSA — Academia de xadrez',URL,width=1320,height=870,min_size=(800,600),background_color='#15171b',confirm_close=True)
+    window.events.shown+=lambda:native_icon(window)
+    webview.start(gui='edgechromium',private_mode=False,storage_path=str(DATA/'webview'))
+    return 0
 
 def python_console():
     path=Path(sys.executable)
@@ -56,13 +124,14 @@ def gui():
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     except (AttributeError,OSError): pass
-    root=tk.Tk();root.title('CAISSA | Inicializador');root.configure(bg='#171c22');root.resizable(False,False)
+    app_identity();icon_file()
+    root=tk.Tk();root.iconbitmap(str(ICON));root.title('CAISSA | Inicializador');root.configure(bg='#171c22');root.resizable(False,False)
     width,height=500,390
     root.geometry(f'{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}+{max(0,(root.winfo_screenheight()-height)//2)}')
     lock=local_lock()
     if lock is None:
         root.withdraw()
-        if probe(): webbrowser.open(URL)
+        if probe(): messagebox.showinfo('CAISSA','O CAISSA já está aberto. Use sua janela na barra de tarefas.',parent=root)
         else: messagebox.showinfo('CAISSA','Outra instância está inicializando. Use a janela já aberta.',parent=root)
         root.destroy();return 0
     bg='#171c22';muted='#aeb8c3';accent='#b5dc91'
@@ -84,7 +153,7 @@ def gui():
     def button(text,command,primary=False):
         b=tk.Button(buttons,text=text,command=command,font=('Segoe UI',10,'bold'),bg=accent if primary else '#2c343d',fg='#16251b' if primary else '#f5f4ed',activebackground='#8ab36c',relief='flat',padx=12,pady=8)
         b.pack(side='left',padx=(0,6));return b
-    events=queue.Queue();proc=None;starting=True;ready=False;existing=False;busy_import=False;warning='';tick=0
+    events=queue.Queue();proc=None;desktop_proc=None;starting=True;ready=False;existing=False;busy_import=False;warning='';tick=0
     def report(t,d=''): events.put(('status',t,d))
     def worker():
         try:
@@ -98,6 +167,10 @@ def gui():
                 report('Instalando dependência','Preparando suporte ao banco de exercícios compactado.')
                 with LOG.open('a',encoding='utf-8') as out:
                     subprocess.run([python_console(),'-m','pip','install','zstandard'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,timeout=300,check=True,creationflags=NO_WINDOW)
+            if importlib.util.find_spec('webview') is None:
+                report('Instalando janela desktop','Preparando o componente nativo WebView2.')
+                with LOG.open('a',encoding='utf-8') as out:
+                    subprocess.run([python_console(),'-m','pip','install','pywebview==6.1'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,timeout=300,check=True,creationflags=NO_WINDOW)
             report('Iniciando servidor local','Abrindo a academia e preparando Stockfish e exercícios.')
             with LOG.open('a',encoding='utf-8') as out:
                 child=subprocess.Popen([python_console(),'-u',str(ROOT/'server.py'),'--no-browser','--managed'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
@@ -112,7 +185,12 @@ def gui():
         except Exception as e:
             log(e);events.put(('error',str(e)))
     def stop_child():
-        nonlocal proc
+        nonlocal proc,desktop_proc
+        if desktop_proc and desktop_proc.poll() is None:
+            desktop_proc.terminate()
+            try:desktop_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:desktop_proc.kill();desktop_proc.wait(timeout=5)
+        desktop_proc=None
         if proc and proc.poll() is None:
             proc.terminate()
             try: proc.wait(timeout=5)
@@ -131,8 +209,21 @@ def gui():
         if busy_import and not messagebox.askyesno('CAISSA','Interromper a instalação em andamento e reiniciar?',parent=root):return
         stop_child();launch()
     def open_app():
+        nonlocal desktop_proc
+        if not ready:return
+        if desktop_proc and desktop_proc.poll() is None:
+            # Restore the dedicated native window when the launcher is clicked.
+            try:
+                hwnd=ctypes.windll.user32.FindWindowW(None,'CAISSA — Academia de xadrez')
+                if hwnd:ctypes.windll.user32.ShowWindow(hwnd,9);ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:pass
+            return
+        with LOG.open('a',encoding='utf-8') as out:
+            desktop_proc=subprocess.Popen([sys.executable,str(ROOT/'launcher.py'),'--desktop'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
+    def browser_fallback():
         if ready:webbrowser.open(URL)
     open_btn=button('Abrir academia',open_app,True);restart_btn=button('Reiniciar',restart);close_btn=button('Encerrar',close)
+    fallback_btn=button('Navegador',browser_fallback);fallback_btn.configure(state='disabled')
     open_btn.configure(state='disabled');restart_btn.configure(state='disabled')
     tk.Label(body,text='Dados locais preservados  •  Sem serviços em segundo plano do Windows',font=('Segoe UI',8),fg=muted,bg=bg,wraplength=440,justify='left').pack(anchor='w',pady=(8,0))
     root.protocol('WM_DELETE_WINDOW',close)
@@ -148,7 +239,7 @@ def gui():
             threading.Thread(target=check,daemon=True).start()
         root.after(3000,refresh_status)
     def poll():
-        nonlocal proc,starting,ready,existing,busy_import,tick,warning
+        nonlocal proc,desktop_proc,starting,ready,existing,busy_import,tick,warning
         try:
             while True:
                 e=events.get_nowait();kind=e[0]
@@ -158,8 +249,8 @@ def gui():
                 elif kind in ('ready','existing'):
                     starting=False;ready=True;existing=kind=='existing';title.set('CAISSA pronto')
                     detail.set('Versão '+str(e[1]['version'])+' · treinamento local disponível.'+(' Atualização não aplicada: '+warning if warning else ''))
-                    open_btn.configure(state='normal');restart_btn.configure(state='disabled' if existing else 'normal')
-                    webbrowser.open(URL);root.after(850,root.iconify)
+                    open_btn.configure(state='normal');fallback_btn.configure(state='normal');restart_btn.configure(state='disabled' if existing else 'normal')
+                    open_app();root.after(850,root.iconify)
                 elif kind=='error':
                     stop_child();starting=False;ready=False;title.set('Não foi possível iniciar');detail.set(e[1]+'\nLog: data/launcher.log');restart_btn.configure(state='normal')
                 elif kind=='health' and ready:
@@ -171,6 +262,14 @@ def gui():
                     elif proc and proc.poll() is not None:
                         ready=False;title.set('Servidor encerrado');detail.set('Use Reiniciar ou consulte data/launcher.log.');open_btn.configure(state='disabled')
         except queue.Empty:pass
+        if desktop_proc and desktop_proc.poll() is not None and ready and not starting:
+            if desktop_proc.returncode:
+                title.set('Falha ao abrir janela desktop');detail.set('Confira data/launcher.log. Use Navegador como alternativa.');root.deiconify()
+            elif not busy_import and not existing:
+                stop_child();root.destroy();return
+            else:
+                title.set('Componentes em instalação');root.deiconify()
+            desktop_proc=None
         tick=(tick+9)%max(1,canvas.winfo_width()+100)
         w=canvas.winfo_width()
         canvas.coords(stripe,0 if ready else max(0,tick-100),0,w if ready else min(w,tick),8)
@@ -181,6 +280,9 @@ def gui():
     return 0
 
 def main():
+    if os.name=='nt' and sys.argv[1:]==['--desktop']:
+        try:return desktop()
+        except Exception as e:log('Desktop: '+str(e));return 1
     if os.name!='nt' or len(sys.argv)>1:return cli()
     try:return gui()
     except Exception as e:

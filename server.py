@@ -7,6 +7,7 @@ from urllib.parse import urlparse, parse_qs
 from contextlib import contextmanager, closing
 ROOT=Path(__file__).resolve().parent
 DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
+PROFILE=DATA/'profile.sqlite'; PROFILE_LOCK=threading.Lock()
 DB=DATA/'puzzles.sqlite'; TEMP=DATA/'import.sqlite'; ARCHIVE=DATA/'lichess_db_puzzle.csv.zst'
 URL='https://database.lichess.org/lichess_db_puzzle.csv.zst'
 LOCK=threading.Lock(); job={'phase':'idle','rows':0,'message':''}
@@ -141,6 +142,34 @@ def query(params):
         else: q+=' ORDER BY random()'
         return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]
 
+def profile_read():
+    with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
+        row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
+        return {'revision':row[0],'state':json.loads(row[1])} if row else {'revision':0,'state':None}
+
+def profile_write(body):
+    if not isinstance(body,dict) or type(body.get('revision')) is not int or body['revision']<0: raise ValueError('Revisão inválida')
+    state=body.get('state')
+    if not isinstance(state,dict) or type(state.get('rating')) not in (int,float) or not 0<=state['rating']<=4000 or not isinstance(state.get('history'),list) or len(state['history'])>100000: raise ValueError('Perfil inválido')
+    for key in ('skills','cards','favorites','rushErrors','preferences'):
+        if key in state and not isinstance(state[key],dict):raise ValueError('Perfil inválido: '+key)
+    for x in state['history']:
+        if not isinstance(x,dict) or type(x.get('ok')) is not bool or not isinstance(x.get('puzzle'),dict):raise ValueError('Histórico inválido')
+        p=x['puzzle']
+        if not all(isinstance(p.get(k),str) for k in ('id','fen','moves','themes')) or type(p.get('rating')) not in (int,float):raise ValueError('Exercício inválido')
+    payload=json.dumps(state,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+    if len(payload.encode('utf-8'))>updates.MAX-1024: raise ValueError('Perfil excede o limite local')
+    with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
+        c.execute('BEGIN IMMEDIATE')
+        row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
+        revision=row[0] if row else 0
+        if revision!=body['revision']: return {'conflict':True,'revision':revision}
+        c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,row[1] if row else None))
+        c.commit()
+        return {'revision':revision+1,'saved':True}
+
 def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
@@ -157,6 +186,10 @@ class Handler(BaseHTTPRequestHandler):
         u=urlparse(self.path)
         try:
             if u.path=='/api/status': return self.reply(status())
+            if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/favicon.ico':
+                from launcher import icon_file
+                data=icon_file().read_bytes();self.send_response(200);self.send_header('Content-Type','image/x-icon');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if u.path=='/api/update/check': return self.reply(updates.manifest())
             if u.path=='/api/puzzles': return self.reply(query(parse_qs(u.query)))
             files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css')}
@@ -169,6 +202,10 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=updates.MAX: return self.send_error(413)
+            if self.path=='/api/profile':
+                if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send_error(415)
+                data=profile_write(json.loads(self.rfile.read(size)))
+                return self.reply(data,409 if data.get('conflict') else 200)
             if self.path=='/api/update/local': return self.reply(updates.stage(self.rfile.read(size)))
             if self.path=='/api/update/download': return self.reply(updates.download())
             if self.path=='/api/engine/install': return self.reply(engine.start_install())
