@@ -1,5 +1,5 @@
 """Caissa: local-only server; data import is atomic, progress remains local."""
-import csv, io, json, sqlite3, threading, urllib.request, webbrowser, argparse, os, sys
+import csv, io, json, sqlite3, threading, urllib.request, webbrowser, argparse, os, sys, shutil
 import updates, engine
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -10,6 +10,8 @@ DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
 DB=DATA/'puzzles.sqlite'; TEMP=DATA/'import.sqlite'; ARCHIVE=DATA/'lichess_db_puzzle.csv.zst'
 URL='https://database.lichess.org/lichess_db_puzzle.csv.zst'
 LOCK=threading.Lock(); job={'phase':'idle','rows':0,'message':''}
+MIN_FREE=15*1024**3
+ACTIVE_PHASES=('download','import','indexing','verify')
 
 def setjob(**kw):
     with LOCK: job.update(kw)
@@ -62,27 +64,63 @@ def build(path,target,report=False):
         if report: setjob(phase='indexing',rows=count,message='Construindo índices para filtros...')
         c.executescript('CREATE INDEX puzzle_rating ON puzzles(rating,id); CREATE INDEX tag_rating ON tags(tag,rating,id); CREATE TABLE theme_counts AS SELECT tag,count(*) AS count FROM tags GROUP BY tag;')
         c.executemany('INSERT INTO meta VALUES(?,?)',[('count',str(count)),('source',str(path.name)),('demo',str(int(path.name=='demo.csv'))),('imported_at',__import__('datetime').datetime.now().isoformat(timespec='seconds'))])
-        c.commit(); return count
+        c.commit()
+        if report:
+            setjob(phase='verify',rows=count,message='Verificando integridade do banco...')
+            if c.execute('PRAGMA quick_check').fetchone()[0]!='ok': raise ValueError('Banco de exercícios inválido')
+        return count
     finally: c.close()
 
-def import_job(path=None):
+def download_archive():
+    part=ARCHIVE.with_suffix('.part')
     try:
-        if path is None:
-            setjob(phase='download',message='Baixando arquivo oficial...',rows=0)
-            if True:  # always fetch latest official snapshot on explicit refresh
-                part=ARCHIVE.with_suffix('.part')
-                req=urllib.request.Request(URL,headers={'User-Agent':'Caissa local puzzle trainer/1.0'})
-                with urllib.request.urlopen(req,timeout=60) as r,open(part,'wb') as w:
-                    total=int(r.headers.get('Content-Length') or 0); got=0
-                    while chunk:=r.read(1024*1024):
-                        w.write(chunk); got+=len(chunk); setjob(bytes=got,total=total)
-                part.replace(ARCHIVE)
+        req=urllib.request.Request(URL,headers={'User-Agent':'Caissa local puzzle trainer/1.0','Accept-Encoding':'identity'})
+        with urllib.request.urlopen(req,timeout=60) as r,open(part,'wb') as w:
+            if not r.geturl().startswith('https://'): raise ValueError('Download inseguro')
+            total=int(r.headers.get('Content-Length') or 0); got=0
+            while chunk:=r.read(1024*1024):
+                got+=len(chunk)
+                if got>2*1024**3 or (total and got>total): raise ValueError('Arquivo maior que o esperado')
+                w.write(chunk); setjob(bytes=got,total=total)
+            if not got or (total and got!=total): raise ValueError('Download incompleto; tente novamente')
+        os.replace(part,ARCHIVE)
+    finally:
+        part.unlink(missing_ok=True)
+
+def import_job(path=None,reuse=False):
+    official=path is None
+    try:
+        if official:
+            if shutil.disk_usage(DATA).free<MIN_FREE: raise RuntimeError('Reserve pelo menos 15 GB livres na unidade do CAISSA e tente novamente.')
+            if reuse and ARCHIVE.exists():
+                setjob(phase='import',message='Reutilizando arquivo oficial já baixado...',rows=0)
+            else:
+                setjob(phase='download',message='Baixando arquivo oficial...',rows=0,bytes=0,total=0)
+                download_archive()
             path=ARCHIVE
         setjob(phase='import',rows=0,message='Importando exercícios...')
         n=build(path,TEMP,True)
-        with LOCK: os.replace(TEMP,DB); job.update(phase='done',rows=n,message='Banco pronto!')
+        if official and n<1000000: raise ValueError('Base oficial incompleta: quantidade inesperada de exercícios')
+        with LOCK:
+            os.replace(TEMP,DB)
+            job.update(phase='done',rows=n,message='Banco pronto!')
+        if official:
+            try: ARCHIVE.unlink(missing_ok=True)
+            except OSError: pass
     except Exception as e:
-        setjob(phase='error',message=str(e)); TEMP.unlink(missing_ok=True)
+        setjob(phase='error',message=str(e))
+        TEMP.unlink(missing_ok=True)
+
+def start_import(automatic=False):
+    with LOCK:
+        if job['phase'] in ACTIVE_PHASES: return False
+        if automatic:
+            with closing(connect()) as c:
+                meta=dict(c.execute('SELECT key,value FROM meta').fetchall())
+            if meta.get('demo')!='1': return False
+        job.update(phase='download',message='Preparando importação automática...' if automatic else 'Preparando importação',rows=0,bytes=0,total=0)
+    threading.Thread(target=import_job,kwargs={'reuse':automatic},daemon=True).start()
+    return True
 
 def query(params):
     lo=max(0,int(params.get('min',['0'])[0])); hi=min(4000,int(params.get('max',['3500'])[0])); n=min(200,max(1,int(params.get('n',['20'])[0])))
@@ -141,17 +179,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3)))
             if self.path!='/api/import': return self.send_error(404)
         except Exception as e: return self.reply({'error':str(e)},400)
-        with LOCK:
-            if job['phase'] in ('download','import','indexing'): return self.reply({'error':'Importação em andamento'},409)
-            job.update(phase='download',message='Preparando importação',rows=0,bytes=0,total=0)
-        threading.Thread(target=import_job,daemon=True).start(); self.reply({'ok':True})
+        if not start_import(): return self.reply({'error':'Importação em andamento'},409)
+        self.reply({'ok':True})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); opts=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); opts=parser.parse_args()
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
     server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
+    if not opts.no_auto_import and not opts.no_browser: start_import(automatic=True)
     if not opts.no_browser:
         engine.start_install()
         threading.Timer(.5,lambda:webbrowser.open(url)).start()
