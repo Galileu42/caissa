@@ -43,3 +43,7 @@ O ZIP é verificado por SHA-256 antes de ser preparado; a confiança vem do cana
 
 ## Testes e limites
 `node test.js`, `node test_training.js`, `python test_server.py`, `python test_updates.py`. Testam regras e linhas da amostra, filtros, ratings/revisão, FEN, atualização e integridade. Stockfish real e banco integral não foram executados neste ambiente; confira localmente. A seleção SQL aleatória no banco integral ainda pode ser lenta; sem benchmark em escala. O banco oficial foi gerado pelo Lichess com Stockfish, não revalidamos todos os milhões de problemas.
+
+## Stockfish 19 e análise livre (v0.5.0)
+No Windows, o CAISSA baixa o motor oficial no primeiro início quando não encontra um executável local. O download é separado do pacote do programa (aproximadamente 81 MB), verifica SHA-256 a partir dos metadados da versão oficial e testa o protocolo UCI antes de ativar o motor. Em Configurações, é possível tentar novamente se a instalação falhar. Em outros sistemas, instale Stockfish pelo sistema operacional. Fonte e licença GPLv3: https://github.com/official-stockfish/Stockfish/tree/sf_19. Não redistribuímos o executável no ZIP do CAISSA.
+Após finalizar um exercício, abra Análise livre: explore lances legais, volte, restaure a posição e solicite 3, 5, 10, 20 ou todos os lances legais. O modo todos usa MultiPV até 218 variantes e orçamento de 15 segundos; a interface informa quantos lances foram avaliados. A análise não altera o rating. Não é uma prova matemática de que todas as avaliações são perfeitas.

@@ -1,24 +1,97 @@
 """Local Stockfish UCI interface. No shell, bounded search and execution time."""
-import os, re, shutil, subprocess, threading, queue, time
+import os, re, shutil, subprocess, threading, queue, time, hashlib, json, platform, tempfile, urllib.request, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
+INSTALL_LOCK=threading.Lock()
+INSTALL_STATE={'phase':'idle','message':'Motor ainda não instalado.'}
+SF_TAG='sf_19'
+SF_API='https://api.github.com/repos/official-stockfish/Stockfish/releases/tags/'+SF_TAG
+MAX_ENGINE=160*1024*1024
+def windows_asset():
+    arch=platform.machine().lower()
+    if arch in ('amd64','x86_64'): arch='x86-64'
+    elif arch in ('arm64','aarch64'): arch='arm64'
+    else: raise RuntimeError('Arquitetura Windows não suportada pelo instalador automático.')
+    return 'stockfish-windows-'+arch+'-universal.zip'
+def request(url):
+    if not url.startswith('https://'): raise ValueError('HTTPS obrigatório')
+    r=urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'CAISSA/0.5','Accept':'application/vnd.github+json'}),timeout=60)
+    if not r.geturl().startswith('https://'):
+        r.close()
+        raise ValueError('Redirecionamento inseguro')
+    return r
+def install_windows():
+    """Install the official stable engine without redistributing it in CAISSA updates."""
+    if os.name!='nt': raise RuntimeError('Instalação automática disponível no Windows. Em Linux/macOS, instale Stockfish pelo sistema.')
+    with INSTALL_LOCK:
+        if binary(): return binary()
+        INSTALL_STATE.update(phase='download',message='Consultando Stockfish 19 oficial…')
+        try:
+            name=windows_asset()
+            with request(SF_API) as r:
+                release=json.loads(r.read(2*1024*1024))
+            asset=next(a for a in release['assets'] if a['name']==name)
+            url='https://github.com/official-stockfish/Stockfish/releases/download/'+SF_TAG+'/'+name
+            digest=asset.get('digest') or ''
+            if release.get('tag_name')!=SF_TAG or release.get('prerelease') or asset['browser_download_url']!=url or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}',digest): raise ValueError('Metadados oficiais ou SHA-256 indisponíveis.')
+            size=int(asset['size'])
+            if not 0<size<=MAX_ENGINE: raise ValueError('Tamanho inesperado do motor')
+            folder=ROOT/'engine';folder.mkdir(exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix='sf-',dir=folder) as tmp:
+                tmp=Path(tmp);archive=tmp/'engine.zip';h=hashlib.sha256();n=0
+                with request(url) as r, archive.open('wb') as out:
+                    while True:
+                        block=r.read(1024*1024)
+                        if not block: break
+                        n+=len(block)
+                        if n>size: raise ValueError('Download excede tamanho declarado')
+                        h.update(block);out.write(block)
+                        INSTALL_STATE.update(message=f'Baixando Stockfish 19: {n//1048576}/{size//1048576} MB')
+                if n!=size or h.hexdigest()!=digest[7:].lower(): raise ValueError('SHA-256 ou tamanho do Stockfish incorreto')
+                INSTALL_STATE.update(phase='verify',message='Verificando executável oficial…')
+                with zipfile.ZipFile(archive) as z:
+                    choices=[i for i in z.infolist() if not i.is_dir() and Path(i.filename).name.lower().startswith('stockfish') and i.filename.lower().endswith('.exe')]
+                    if len(choices)!=1 or not 0<choices[0].file_size<=256*1024*1024: raise ValueError('Executável inesperado no ZIP oficial')
+                    exe=tmp/'stockfish.exe'
+                    with z.open(choices[0]) as src,exe.open('wb') as dst: shutil.copyfileobj(src,dst)
+                result=subprocess.run([str(exe)],input='uci\nquit\n',text=True,capture_output=True,timeout=30,cwd=tmp,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                if result.returncode or 'uciok' not in result.stdout or 'Stockfish 19' not in result.stdout: raise RuntimeError('Motor não passou na verificação UCI')
+                target=folder/'stockfish.exe';os.replace(exe,target)
+            INSTALL_STATE.update(phase='done',message='Stockfish 19 instalado e verificado.')
+            return str(target)
+        except Exception as e:
+            INSTALL_STATE.update(phase='error',message='Instalação não concluída: '+str(e))
+            raise
+def start_install():
+    if binary(): return {'phase':'done','message':'Stockfish disponível.'}
+    if os.name!='nt': return {'phase':'error','message':'Instale Stockfish pelo sistema operacional.'}
+    if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
+    INSTALL_STATE.update(phase='download',message='Preparando instalação…')
+    def worker():
+        try: install_windows()
+        except Exception: pass
+    threading.Thread(target=worker,daemon=True).start()
+    return dict(INSTALL_STATE)
 def binary():
     for folder in (ROOT/'engine',ROOT):
         if folder.exists():
             for p in sorted(folder.glob('stockfish*')):
                 if p.is_file() and ((os.name=='nt' and p.suffix.lower()=='.exe') or (os.name!='nt' and os.access(p,os.X_OK))): return str(p)
     return shutil.which('stockfish') or ('/usr/games/stockfish' if Path('/usr/games/stockfish').is_file() else None)
-def analyze(fen,depth=16):
+def analyze(fen,depth=16,multipv=3):
     if not isinstance(fen,str) or not re.fullmatch(r'[prnbqkPRNBQK1-8/]+ [wb] (?:-|K?Q?k?q?) (?:-|[a-h][36]) \d{1,6} \d{1,6}',fen): raise ValueError('FEN inválida')
     rows=fen.split()[0].split('/')
     if len(rows)!=8 or any(sum(int(x) if x.isdigit() else 1 for x in row)!=8 for row in rows) or fen.split()[0].count('K')!=1 or fen.split()[0].count('k')!=1: raise ValueError('FEN inválida')
     path=binary()
-    if not path: raise RuntimeError('Stockfish não instalado. Baixe o executável oficial e coloque-o na pasta engine.')
+    if not path: raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
+    multipv=int(multipv)
+    if multipv not in (0,1,3,5,10,20): raise ValueError('Quantidade de variantes inválida')
+    count=218 if multipv==0 else multipv
     if not LOCK.acquire(False): raise RuntimeError('Análise já em andamento')
     p=None
     try:
-        p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1)
+        p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1,cwd=Path(path).resolve().parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         q=queue.Queue()
         def pump():
             for line in p.stdout: q.put(line.strip())
@@ -32,12 +105,12 @@ def analyze(fen,depth=16):
                 if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
                 if line.startswith(prefix): return line
                 if time.monotonic()>end: raise TimeoutError('Stockfish não respondeu')
-        send('uci');wait('uciok');send('setoption name Threads value 2');send('setoption name Hash value 128');send('setoption name MultiPV value 3');send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime 5000')
-        lines={};end=time.monotonic()+12
+        send('uci');wait('uciok');send('setoption name Threads value 2');send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 5000))
+        lines={};end=time.monotonic()+25
         while time.monotonic()<end:
             line=q.get(timeout=max(.01,end-time.monotonic()))
             if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
-            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)]}
+            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv}
             m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
             if m:
                 d,k,typ,score,pv=m.groups();lines[int(k)]={'depth':int(d),'type':typ,'score':int(score),'pv':pv.split()}

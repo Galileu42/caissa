@@ -10,7 +10,16 @@ concurrency:
   group: caissa-release
   cancel-in-progress: false
 jobs:
+  engine-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/test_engine_real.py
   release:
+    needs: engine-windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

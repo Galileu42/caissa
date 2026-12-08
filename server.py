@@ -107,7 +107,7 @@ def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
-    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
@@ -133,11 +133,12 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<=size<=updates.MAX: return self.send_error(413)
             if self.path=='/api/update/local': return self.reply(updates.stage(self.rfile.read(size)))
             if self.path=='/api/update/download': return self.reply(updates.download())
+            if self.path=='/api/engine/install': return self.reply(engine.start_install())
             if self.path in ('/api/update/config','/api/analyze'):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
                 if self.path=='/api/update/config': updates.save_config(d.get('url',''));return self.reply({'ok':True})
-                return self.reply(engine.analyze(d['fen'],d.get('depth',16)))
+                return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3)))
             if self.path!='/api/import': return self.send_error(404)
         except Exception as e: return self.reply({'error':str(e)},400)
         with LOCK:
@@ -151,6 +152,8 @@ if __name__=='__main__':
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
     server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
-    if not opts.no_browser: threading.Timer(.5,lambda:webbrowser.open(url)).start()
+    if not opts.no_browser:
+        engine.start_install()
+        threading.Timer(.5,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
