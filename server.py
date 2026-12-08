@@ -170,11 +170,17 @@ def profile_write(body):
         c.commit()
         return {'revision':revision+1,'saved':True}
 
+def storage_info():
+    def size(path):
+        try:return Path(path).stat().st_size if path else 0
+        except OSError:return 0
+    return {'puzzles':size(DB),'profile':size(PROFILE),'engine':size(engine.binary()),'free':shutil.disk_usage(DATA).free}
+
 def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
-    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'storage':storage_info(),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):

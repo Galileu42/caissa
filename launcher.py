@@ -1,5 +1,5 @@
 """Native Windows startup panel; owns only the local CAISSA process."""
-import os, sys, json, time, subprocess, threading, queue, webbrowser, importlib.util, struct, zlib, ctypes
+import os, sys, json, time, subprocess, threading, queue, webbrowser, importlib.util, struct, zlib, ctypes, tempfile
 from pathlib import Path
 from urllib.request import build_opener, ProxyHandler
 
@@ -14,9 +14,12 @@ APP_ID='Galileu42.Caissa.Desktop'
 ICON=DATA/'caissa.ico'
 def app_identity():
     if os.name=='nt':
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        set_id=ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
+        set_id.argtypes=[ctypes.c_wchar_p];set_id.restype=ctypes.c_long
+        set_id(APP_ID)
 def icon_file():
     # Native multi-resolution ICO; generated locally, no external files.
+    if ICON.exists() and ICON.stat().st_size>1000:return ICON
     polygon=[(11,49),(11,40),(23,27),(12,33),(7,25),(16,11),(27,8),(30,2),(38,12),(49,21),(53,36),(53,49)]
     def inside(x,y):
         hit=False
@@ -41,7 +44,10 @@ def icon_file():
     offset=6+16*len(images);entries=[];payload=[]
     for n,b in images:
         entries.append(struct.pack('<BBBBHHII',n%256,n%256,0,0,1,32,len(b),offset));payload.append(b);offset+=len(b)
-    tmp=ICON.with_suffix('.tmp');tmp.write_bytes(struct.pack('<HHH',0,1,len(images))+b''.join(entries+payload));os.replace(tmp,ICON)
+    with tempfile.NamedTemporaryFile(dir=ICON.parent,prefix='caissa-icon-',delete=False) as out:
+        out.write(struct.pack('<HHH',0,1,len(images))+b''.join(entries+payload));tmp=Path(out.name)
+    try:os.replace(tmp,ICON)
+    finally:tmp.unlink(missing_ok=True)
     return ICON
 def native_icon(window):
     if os.name!='nt':return
@@ -53,6 +59,7 @@ def native_icon(window):
             form.Icon=Icon(str(ICON))
             form.ShowIcon=True
         form.Invoke(Action(change))
+        return True
     except Exception as e:
         log('Ícone da janela: '+str(e))
         # Win32 fallback, with pointer-size-safe function signatures.
@@ -67,17 +74,27 @@ def native_icon(window):
                 for kind,size in ((0,16),(1,32)):
                     h=user.LoadImageW(None,str(ICON),1,size,size,0x10)
                     if h:user.SendMessageW(hwnd,0x80,kind,h)
+                return True
         except Exception as err:log('Ícone Win32: '+str(err))
-def desktop():
+    return False
+def desktop(smoke=False):
     app_identity();icon_file()
     import webview
     webview.settings['ALLOW_DOWNLOADS']=True
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
     # Dedicated Edge WebView2 window; no JS-to-Python bridge exposed.
-    window=webview.create_window('CAISSA — Academia de xadrez',URL,width=1320,height=870,min_size=(800,600),background_color='#15171b',confirm_close=True)
-    window.events.shown+=lambda:native_icon(window)
-    webview.start(gui='edgechromium',private_mode=False,storage_path=str(DATA/'webview'))
-    return 0
+    options={'width':1320,'height':870,'min_size':(800,600),'background_color':'#15171b','confirm_close':not smoke}
+    if smoke:window=webview.create_window('CAISSA — Academia de xadrez',html='<html><body>CAISSA desktop test</body></html>',**options)
+    else:window=webview.create_window('CAISSA — Academia de xadrez',URL,**options)
+    result=[]
+    def shown():result.append(native_icon(window))
+    window.events.shown+=shown
+    def verify():
+        end=time.monotonic()+25
+        while not result and time.monotonic()<end:time.sleep(.1)
+        time.sleep(.5);window.destroy()
+    webview.start(verify if smoke else None,gui='edgechromium',private_mode=False,storage_path=str(DATA/'webview'))
+    return (0 if any(result) else 1) if smoke else 0
 
 def python_console():
     path=Path(sys.executable)
@@ -214,8 +231,11 @@ def gui():
         if desktop_proc and desktop_proc.poll() is None:
             # Restore the dedicated native window when the launcher is clicked.
             try:
-                hwnd=ctypes.windll.user32.FindWindowW(None,'CAISSA — Academia de xadrez')
-                if hwnd:ctypes.windll.user32.ShowWindow(hwnd,9);ctypes.windll.user32.SetForegroundWindow(hwnd)
+                from ctypes import wintypes
+                user=ctypes.windll.user32;user.FindWindowW.argtypes=[wintypes.LPCWSTR,wintypes.LPCWSTR];user.FindWindowW.restype=wintypes.HWND
+                user.ShowWindow.argtypes=[wintypes.HWND,ctypes.c_int];user.SetForegroundWindow.argtypes=[wintypes.HWND]
+                hwnd=user.FindWindowW(None,'CAISSA — Academia de xadrez')
+                if hwnd:user.ShowWindow(hwnd,9);user.SetForegroundWindow(hwnd)
             except Exception:pass
             return
         with LOG.open('a',encoding='utf-8') as out:
@@ -280,8 +300,8 @@ def gui():
     return 0
 
 def main():
-    if os.name=='nt' and sys.argv[1:]==['--desktop']:
-        try:return desktop()
+    if os.name=='nt' and sys.argv[1:] in (['--desktop'],['--desktop-smoke']):
+        try:return desktop(smoke=sys.argv[1:] == ['--desktop-smoke'])
         except Exception as e:log('Desktop: '+str(e));return 1
     if os.name!='nt' or len(sys.argv)>1:return cli()
     try:return gui()
