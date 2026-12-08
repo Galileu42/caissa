@@ -73,4 +73,4 @@ jobs:
             echo "Versão já publicada; incremente version.json para uma nova distribuição."
             exit 0
           fi
-          gh release create "$CAISSA_TAG" "$CAISSA_ZIP" manifest.json --target "$GITHUB_SHA" --title "CAISSA $CAISSA_TAG" --generate-notes
+          gh release create "$CAISSA_TAG" "$CAISSA_ZIP" manifest.json Abrir_Caissa.cmd --target "$GITHUB_SHA" --title "CAISSA $CAISSA_TAG" --generate-notes
