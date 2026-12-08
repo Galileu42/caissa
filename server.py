@@ -173,6 +173,9 @@ def query(params):
             q='SELECT p.* FROM ('+sql+') t JOIN puzzles p ON p.id=t.id'
             if pop>-100: q+=' WHERE p.popularity>=?'; a.append(pop)
         else: q='SELECT p.* FROM puzzles p WHERE '+' AND '.join(conditions); a=args
+        excluded=list(dict.fromkeys(params.get('exclude',[])))[:200]
+        if excluded:
+            q='SELECT p.* FROM ('+q+') p WHERE p.id NOT IN ('+','.join('?'*len(excluded))+')';a+=excluded
         if params.get('order',['random'])[0]=='asc': q+=' ORDER BY p.rating ASC, random()'
         else: q+=' ORDER BY random()'
         return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]

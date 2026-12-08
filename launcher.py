@@ -11,7 +11,7 @@ LOG=DATA/'launcher.log'
 OPENER=build_opener(ProxyHandler({}))
 NO_WINDOW=getattr(subprocess,'CREATE_NO_WINDOW',0)
 APP_ID='Galileu42.Caissa.Desktop'
-ICON=DATA/'caissa.ico'
+ICON=DATA/'caissa-v2.ico'
 def app_identity():
     if os.name=='nt':
         set_id=ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
@@ -20,7 +20,7 @@ def app_identity():
 def icon_file():
     # Native multi-resolution ICO; generated locally, no external files.
     if ICON.exists() and ICON.stat().st_size>1000:return ICON
-    polygon=[(11,49),(11,40),(23,27),(12,33),(7,25),(16,11),(27,8),(30,2),(38,12),(49,21),(53,36),(53,49)]
+    polygon=[(15,48),(16,40),(29,28),(19,32),(14,35),(9,29),(14,21),(23,14),(32,11),(35,6),(40,13),(47,17),(52,26),(54,37),(54,48)]
     def inside(x,y):
         hit=False
         for (a,b),(c,d) in zip(polygon,polygon[1:]+polygon[:1]):
@@ -33,11 +33,11 @@ def icon_file():
             raw.append(0)
             for i in range(n):
                 x=(i+.5)*64/n;y=(j+.5)*64/n
-                if (x<4 or x>60) and (y<4 or y>60):color=(0,0,0,0)
-                elif inside(x,y):color=(189,222,150,255)
-                elif 11<x<53 and 51<y<56:color=(189,222,150,255)
-                else:color=(29,39,35,255)
-                if (x-25)**2+(y-16)**2<2.2**2:color=(29,39,35,255)
+                if (x-max(9,min(55,x)))**2+(y-max(9,min(55,y)))**2>9**2:color=(0,0,0,0)
+                elif inside(x,y):color=(235,244,217,255)
+                elif 13<x<55 and 50<y<55:color=(172,208,119,255)
+                else:color=(32,48,38,255)
+                if (x-29)**2+(y-20)**2<2**2:color=(32,48,38,255)
                 raw.extend(color)
         return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
     images=[(n,png(n)) for n in (16,24,32,48,64,128,256)]
