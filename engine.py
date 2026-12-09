@@ -128,8 +128,28 @@ def validate_fen(fen):
 # Serialize UCI access and keep one process warm across requests. A cancelled
 # search destroys the process rather than allowing stale UCI messages to leak.
 _SESSION=None
+TABLEBASE_PATH=None
+TABLEBASE_GENERATION=0
+_PROGRESS_LOCK=threading.Lock()
+_PROGRESS={}
 _CANCEL_LOCK=threading.Lock()
 _CANCELLED={}
+def configure_tablebases(directory):
+    global TABLEBASE_PATH,TABLEBASE_GENERATION
+    TABLEBASE_PATH=str(Path(directory).resolve()) if directory else None
+    TABLEBASE_GENERATION+=1
+
+def progress_read(request_id):
+    if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id):raise ValueError('ID inválido')
+    with _PROGRESS_LOCK:return _PROGRESS.get(request_id,{'status':'waiting','lines':[]})
+
+def progress_write(request_id,**data):
+    if not request_id:return
+    with _PROGRESS_LOCK:
+        if request_id in _PROGRESS:del _PROGRESS[request_id]
+        while len(_PROGRESS)>=32:_PROGRESS.pop(next(iter(_PROGRESS)))
+        _PROGRESS[request_id]=data
+
 def cancel_search(request_id):
     if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id):raise ValueError('ID de busca inválido')
     with _CANCEL_LOCK:
@@ -194,19 +214,24 @@ def close_session():
 import atexit
 atexit.register(close_session)
 
-def search_positions(fens,depth,multipv,skill,review=False,threads_requested=None,hash_requested=None,request_id=None):
+def search_positions(fens,depth,multipv,skill,review=False,threads_requested=None,hash_requested=None,request_id=None,live=False,continuous=False):
     global _SESSION
     for fen in fens:validate_fen(fen)
     if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id)):raise ValueError('ID de busca inválido')
     check_cancel(request_id)
     if type(skill) is not int or not 0<=skill<=20:raise ValueError('Nível Stockfish inválido: use 0 a 20')
     if skill!=20 and multipv!=1:raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
-    depth=max(8,min(22,int(depth)));multipv=int(multipv)
+    depth=max(8,min(40 if live else 22,int(depth)));multipv=int(multipv)
     if multipv not in (0,1,3,5,10,20):raise ValueError('Quantidade de variantes inválida')
     path=binary()
     if not path:raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
     verify_engine(path)
-    if not LOCK.acquire(False):raise RuntimeError('Análise já em andamento')
+    if live:
+        deadline=time.monotonic()+8
+        while not LOCK.acquire(timeout=.15):
+            check_cancel(request_id)
+            if time.monotonic()>=deadline:raise RuntimeError('Análise já em andamento')
+    elif not LOCK.acquire(False):raise RuntimeError('Análise já em andamento')
     try:
         check_cancel(request_id)
         identity=(str(Path(path).resolve()),Path(path).stat().st_mtime_ns,Path(path).stat().st_size)
@@ -214,20 +239,29 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
         if not reused:
             close_session();_SESSION=UCISession(path)
         session=_SESSION
-        threads=threads_requested if review and threads_requested is not None else max(1,min(8 if review else 4,(os.cpu_count() or 2)//2))
-        hash_mb=hash_requested if review and hash_requested is not None else 256 if review else 128
-        session.configure({'Threads':threads,'Hash':hash_mb,'MultiPV':218 if multipv==0 else multipv,'Skill Level':skill,'UCI_ShowWDL':'true'},request_id)
+        threads=threads_requested if (review or live) and threads_requested is not None else max(1,min(8 if review else 4,(os.cpu_count() or 2)//2))
+        hash_mb=hash_requested if (review or live) and hash_requested is not None else 256 if review else 128
+        options={'Threads':threads,'Hash':hash_mb,'MultiPV':218 if multipv==0 else multipv,'Skill Level':skill,'UCI_ShowWDL':'true','SyzygyPath':TABLEBASE_PATH or '<empty>','SyzygyProbeLimit':7}
+        # Reopen tables after installation changes, without mixing a running search.
+        if getattr(session,'tb_generation',None)!=TABLEBASE_GENERATION:
+            session.options.pop('SyzygyPath',None);session.tb_generation=TABLEBASE_GENERATION
+        session.configure(options,request_id)
         budget=15000 if multipv==0 else 10000 if depth>=20 else 5000
         results=[]
         for fen in fens:
             check_cancel(request_id)
             session.send('position fen '+fen)
-            session.send('go depth '+str(depth)+('' if review else ' movetime '+str(budget)))
-            started=time.monotonic();end=started+(180 if review else 25);lines={}
+            session.send('go infinite' if continuous else 'go depth '+str(depth)+('' if review or live else ' movetime '+str(budget)))
+            started=time.monotonic();end=started+(600 if continuous else 180 if review or live else 25);lines={};last_publish=0;tb_hits=0;nodes=0;nps=0;stable=[];stable_depth=0
+            progress_write(request_id,status='running',fen=fen,lines=[],depth=0,tbhits=0)
             while True:
-                line=session.receive(end,request_id)
+                try:line=session.receive(end,request_id)
+                except TimeoutError:
+                    if not continuous:raise
+                    session.send('stop');end=time.monotonic()+10;continuous=False;continue
                 if line.startswith('bestmove'):
-                    results.append({'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-started)*1000),'threads':threads,'hash_mb':hash_mb,'target_depth':depth,'reused_process':reused})
+                    results.append({'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-started)*1000),'threads':threads,'hash_mb':hash_mb,'target_depth':depth,'reused_process':reused,'tbhits':tb_hits,'nodes':nodes,'nps':nps})
+                    progress_write(request_id,status='done',fen=fen,**results[-1])
                     break
                 m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
                 if m:
@@ -237,9 +271,25 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
                     wdl=re.search(r'\bwdl (\d+) (\d+) (\d+)',line)
                     if wdl:item['wdl']=[int(x) for x in wdl.groups()]
                     lines[int(k)]=item
+                    for key in ('tbhits','nodes','nps'):
+                        found=re.search(r'\b'+key+r' (\d+)',line)
+                        if found:
+                            if key=='tbhits':tb_hits=int(found[1])
+                            elif key=='nodes':nodes=int(found[1])
+                            else:nps=int(found[1])
+                    if request_id:
+                        # A completed iteration is a coherent MultiPV snapshot; show the first line immediately.
+                        level=int(d);same=[lines[j] for j in sorted(lines) if lines[j]['depth']==level]
+                        if int(k)==1 and (not stable or level>stable_depth):stable=[item];stable_depth=level
+                        if level>=stable_depth and len(same)>=len(stable):stable=same;stable_depth=level
+                        now=time.monotonic()
+                        if now-last_publish>=.20:
+                            progress_write(request_id,status='running',fen=fen,lines=stable,depth=stable_depth,tbhits=tb_hits,nodes=nodes,nps=nps,elapsed_ms=round((now-started)*1000));last_publish=now
         check_cancel(request_id)
         return results
-    except BaseException:
+    except BaseException as exc:
+        prior=progress_read(request_id) if request_id else {}
+        if request_id:progress_write(request_id,**{**prior,'status':'cancelled' if isinstance(exc,InterruptedError) else 'error'})
         close_session();raise
     finally:LOCK.release()
 
@@ -252,8 +302,11 @@ def session_diagnostics():
         return {'active':session.p.poll() is None,'pid':session.p.pid,'reader_threads':sum(t.name=='CAISSA-UCI-reader' for t in threading.enumerate()),'queued_lines':session.q.qsize(),'threads':session.options.get('Threads'),'hash_mb':session.options.get('Hash'),'busy':LOCK.locked()}
     except (OSError,AttributeError):return {'active':False}
 
-def analyze(fen,depth=16,multipv=3,skill=20):
-    return search_positions([fen],depth,multipv,skill)[0]
+def analyze(fen,depth=16,multipv=3,skill=20,request_id=None,live=False,continuous=False,threads=None,hash_mb=None):
+    if live and (skill!=20 or not request_id):raise ValueError('Análise contínua requer força máxima e ID')
+    if threads is not None and (type(threads) is not int or not 1<=threads<=min(16,os.cpu_count() or 1)):raise ValueError('Threads inválidas')
+    if hash_mb is not None and (type(hash_mb) is not int or hash_mb not in (128,256,512,1024)):raise ValueError('Hash inválido')
+    return search_positions([fen],depth,multipv,skill,threads_requested=threads,hash_requested=hash_mb,request_id=request_id,live=live,continuous=continuous and live)[0]
 
 def analyze_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,request_id=None):
     """Reuse one process and transposition table. Full requested depth, no search-time cut."""
