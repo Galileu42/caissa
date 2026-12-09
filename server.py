@@ -1088,13 +1088,16 @@ def lumbra_run(path):
         else:
             with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
                 added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,before_year=2020,attribution=attribution,stop=LUMBRA_STOP,progress=report)
-        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
+        result=dict(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
     except InterruptedError as exc:
-        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='paused',message=str(exc))
+        result=dict(phase='paused',message=str(exc))
     except Exception as exc:
-        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='error',message=str(exc))
+        result=dict(phase='error',message=str(exc))
     finally:
-        path.unlink(missing_ok=True)
+        with LUMBRA_LOCK:
+            try:path.unlink(missing_ok=True)
+            except OSError:pass
+            LUMBRA_STATE.update(result)
 
 def lumbra_finish(body):
     global LUMBRA_SESSION
@@ -1297,7 +1300,7 @@ class Handler(BaseHTTPRequestHandler):
             if urlparse(self.path).path=='/api/broadcast/lumbra/chunk':
                 if not 0<size<=LUMBRA_CHUNK or self.headers.get('Content-Type','').split(';')[0]!='application/octet-stream':return self.send_error(400)
                 q=parse_qs(urlparse(self.path).query)
-                return self.reply(lumbra_chunk(q.get('token',[''])[0],int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
+                return self.reply(lumbra_chunk(self.headers.get('X-Caissa-Import',''),int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
             if self.path in ('/api/broadcast/lumbra/start','/api/broadcast/lumbra/finish','/api/broadcast/lumbra/pause'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size))
