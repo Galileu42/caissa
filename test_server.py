@@ -81,3 +81,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(server.library_query({'limit':['30'],'offset':['30']})['rows'])==30
         assert server.diagnostics()['databases']['biblioteca']['state']=='ok'
 print('Indexed library: 2000 records, duplicate suppression, query, pagination and integrity OK')
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    data=Path(tmp)
+    with patch.object(server,'DATA',data),patch.object(server,'PROFILE',data/'profile.sqlite'):
+        state={'rating':1234,'history':[],'preferences':{}}
+        server.profile_write({'revision':0,'state':state})
+        date=server.profile_backups()['dates'][0]
+        (data/'profile.sqlite').write_bytes(b'corrupted database bytes')
+        restored=server.repair_profile({'date':date,'confirm':'RESTAURAR'})
+        assert restored['restored']
+        assert server.profile_read()['state']==state
+        assert (Path(restored['quarantine'])/'profile.sqlite').read_bytes()==b'corrupted database bytes'
+print('Physical SQLite recovery with explicit confirmation and quarantine OK')
