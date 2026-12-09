@@ -948,7 +948,15 @@ CaissaLab();
  $('catExplore').onclick=()=>catAction(async()=>{const fen=$('dbPosition').value.trim()||START_FEN,p=C.parse(fen),d=await api('/api/catalogue/explorer',{fen,name:$('catPlayer').value,color:$('catColor').value});$('catExploreRows').replaceChildren(...d.moves.map(x=>{const m=C.legal(p).find(m=>C.key(m)===x.uci),b=el('button',(m?C.san(p,m):x.uci)+' · '+x.n+' · '+x.white+' B / '+x.draws+' E / '+x.black+' P');b.onclick=()=>{if(m){$('dbPosition').value=C.fen(C.apply(p,m));$('catExplore').click()}};return b}));$('catStatus').textContent=d.source});
  $('catNews').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/news');$('catExploreRows').replaceChildren(...d.rows.map(x=>{const b=el('button',x.label+' · '+x.white+' × '+x.black+' · '+x.date);b.onclick=()=>openGame(x.id);return b}));$('catStatus').textContent=d.scope+' · '+d.rows.length+' partidas'});
  $('catAdaptive').onclick=()=>{const e=academyData().errors.find(x=>x.fen&&(x.due||0)<=Date.now())||academyData().errors.find(x=>x.fen);if(!e){$('catStatus').textContent='Registre erros na Academia para receber sugestões.';return}$('dbPosition').value=e.fen;$('catMode').value='exact';$('catIndexed').checked=true;positions(true);$('catStatus').textContent='Buscando partidas profissionais com a posição de um erro pessoal.'};
- const catShow=showPage;showPage=function(name){catShow(name);if(name==='database')catRefresh()};
+
+ const audit=el('button','Cobertura Mundiais / Candidatos'),batchExercises=el('button','Extrair exercícios de análises salvas'),newsBadge=el('p','','muted');
+ cat.append(audit,batchExercises,newsBadge);
+ audit.onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/coverage');$('catRows').replaceChildren(...d.rows.map(x=>el('p',x.category+' · '+(x.year||'Ano desconhecido')+' · '+x.games+' partidas')));$('catStatus').textContent=d.scope});
+ batchExercises.onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/exercises'),a=academyData();let n=0;for(const e of d.rows)if(!a.errors.some(x=>x.fen===e.fen)){a.errors.push(e);n++}if(n){a.errors=a.errors.slice(-300);save()}$('catStatus').textContent=n+' exercícios adicionados à Academia. '+d.scope});
+ async function refreshNews(){if(page.hidden)return;try{const d=await api('/api/catalogue/news');newsBadge.textContent=d.rows.length?'Repertório: '+d.rows.length+' partidas recentes correspondentes (abra Partidas recentes do repertório).':''}catch{}}
+ setInterval(refreshNews,60000);
+
+ const catShow=showPage;showPage=function(name){catShow(name);if(name==='database'){catRefresh();refreshNews()}};
 
  setInterval(()=>{if(!page.hidden)syncStatus()},3000);
 })();
