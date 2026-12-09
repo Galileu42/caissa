@@ -80,6 +80,8 @@ jobs:
           rustup target add aarch64-linux-android
       - run: python native/build_assets.py android
       - name: Verify native data service on host
+        env:
+          CAISSA_TEST_REAL_TB: '1'
         run: cargo test --manifest-path native/mobile-test/Cargo.toml
       - name: Install and test offline engine
         working-directory: native
