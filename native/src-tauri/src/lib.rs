@@ -1,0 +1,84 @@
+#[cfg(target_os = "windows")]
+mod desktop {
+    use serde::{Deserialize, Serialize};
+    use std::{io::{BufRead, BufReader}, process::{Child, ChildStdin, Command, Stdio}, os::windows::process::CommandExt, sync::Mutex, time::Duration};
+    use tauri::{AppHandle, State, Manager};
+    use tauri_plugin_updater::UpdaterExt;
+    use tauri_plugin_opener::OpenerExt;
+
+    #[derive(Deserialize)]
+    struct Hello { port: u16, token: String }
+    pub struct Backend { client: reqwest::Client, hello: Hello, child: Mutex<(Child, Option<ChildStdin>)> }
+    impl Drop for Backend {
+        fn drop(&mut self) {
+            if let Ok((child, stdin)) = self.child.get_mut() {
+                drop(stdin.take());
+                for _ in 0..30 {
+                    if matches!(child.try_wait(), Ok(Some(_))) { return; }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                let _ = child.kill(); let _ = child.wait();
+            }
+        }
+    }
+    impl Backend {
+        pub fn start() -> Result<Self, Box<dyn std::error::Error>> {
+            let exe = std::env::current_exe()?.with_file_name("caissa-backend.exe");
+            let mut child=Command::new(exe).creation_flags(0x08000000)
+                .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+            let stdin=child.stdin.take();
+            let stdout=child.stdout.take().ok_or("Sem saída do serviço")?;
+            let (tx,rx)=std::sync::mpsc::channel();
+            std::thread::spawn(move || { let mut line=String::new(); let res=BufReader::new(stdout).read_line(&mut line); let _=tx.send(res.map(|_|line)); });
+            let hello=match rx.recv_timeout(Duration::from_secs(60)).ok().and_then(Result::ok).and_then(|s|serde_json::from_str::<Hello>(&s).ok()) {
+                Some(h) if h.port!=0 && h.token.len()>=32 => h,
+                _=>{drop(stdin);let _=child.kill();let _=child.wait();return Err("Não foi possível iniciar o serviço local do Caissa.".into());}
+            };
+            let client=reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(Duration::from_secs(720)).build()?;
+            Ok(Self{client,hello,child:Mutex::new((child,stdin))})
+        }
+    }
+    #[derive(Serialize)]
+    pub struct Reply { status: u16, text: String }
+    #[tauri::command]
+    pub async fn backend_request(state:State<'_,Backend>,path:String,method:String,body:Option<String>)->Result<Reply,String>{
+        let endpoint=path.split('?').next().unwrap_or("");
+        let get=["/api/status","/api/profile","/api/puzzles","/api/library/games","/api/library/game","/api/diagnostics","/api/profile/backups","/api/profile/backup","/api/chesscom/archives","/api/chesscom/games","/api/analyze/progress","/api/syzygy/status"];
+        let post=["/api/profile","/api/import","/api/engine/install","/api/analyze","/api/analyze/batch","/api/analyze/cancel","/api/study/masters","/api/study/tablebase","/api/syzygy/install","/api/syzygy/cancel","/api/library/import","/api/profile/restore-backup"];
+        let allowed=match method.as_str(){"GET"=>get.contains(&endpoint),"POST"=>post.contains(&endpoint),_=>false};
+        if !allowed||path.len()>32768||path.contains('#')||path.contains('\\')||body.as_ref().is_some_and(|b|b.len()>25*1024*1024){return Err("Solicitação inválida".into())}
+        let url=format!("http://127.0.0.1:{}{}",state.hello.port,path);
+        let req=if method=="POST"{state.client.post(url).header("Content-Type","application/json").body(body.unwrap_or_default())}else{state.client.get(url)};
+        let response=req.header("X-Caissa-Token",&state.hello.token).send().await.map_err(|e|e.to_string())?;
+        let status=response.status().as_u16();let text=response.text().await.map_err(|e|e.to_string())?;Ok(Reply{status,text})
+    }
+    #[tauri::command]
+    pub async fn native_check_update(app:AppHandle)->Result<serde_json::Value,String>{
+        if option_env!("CAISSA_SIGNED_UPDATER")!=Some("1"){return Ok(serde_json::json!({"enabled":false,"message":"Prévia sem canal assinado. Use a página oficial de versões."}))}
+        let update=app.updater().map_err(|e|e.to_string())?.check().await.map_err(|e|e.to_string())?;
+        Ok(match update{Some(u)=>serde_json::json!({"enabled":true,"available":true,"version":u.version,"notes":u.body}),None=>serde_json::json!({"enabled":true,"available":false})})
+    }
+    #[tauri::command]
+    pub async fn native_install_update(app:AppHandle)->Result<(),String>{
+        if option_env!("CAISSA_SIGNED_UPDATER")!=Some("1"){return Err("Canal assinado ainda não configurado.".into())}
+        let update=app.updater().map_err(|e|e.to_string())?.check().await.map_err(|e|e.to_string())?.ok_or("Não há atualização disponível")?;
+        update.download_and_install(|_,_|{},||{}).await.map_err(|e|e.to_string())?;
+        app.restart()
+    }
+    #[tauri::command]
+    pub fn native_open_release(app:AppHandle)->Result<(),String>{
+        app.opener().open_url("https://github.com/Galileu42/caissa/releases",None::<&str>).map_err(|e|e.to_string())
+    }
+    pub fn configure(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri::Wry>{
+        builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_opener::init())
+            .setup(|app|{app.manage(Backend::start()?);Ok(())})
+            .invoke_handler(tauri::generate_handler![backend_request,native_check_update,native_install_update,native_open_release])
+    }
+}
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run(){
+    let builder=tauri::Builder::default();
+    #[cfg(target_os="windows")]
+    let builder=desktop::configure(builder);
+    builder.run(tauri::generate_context!()).expect("Erro ao iniciar o Caissa");
+}
