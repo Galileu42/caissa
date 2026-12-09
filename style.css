@@ -282,3 +282,17 @@ body[data-move-indicators="off"] .board .square.target::after{content:none!impor
 body[data-academy-animations="off"] *,body[data-academy-animations="off"] *::before,body[data-academy-animations="off"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 
 #studyTreeNodes{max-height:340px;overflow:auto;min-width:0;padding:6px}.study-tree-children{margin-left:10px;padding-left:8px;border-left:1px solid var(--line)}.study-tree-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px;margin:3px 0}.study-tree-row button{padding:4px 8px;font-size:12px}.study-tree-row button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}.study-tree-row small{overflow-wrap:anywhere;min-width:0}#academyWoodHistory p{margin:4px 0;font-size:12px}#academyTournamentStanding{font-variant-numeric:tabular-nums;font-weight:650}
+
+
+/* Academy Lab extension */
+#labTabs{display:flex;flex-wrap:wrap;gap:5px;margin:10px 0}#labTabs button{white-space:normal;flex:1 1 auto}
+.lab-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin:10px 0}.lab-grid button{min-height:60px;text-align:left}
+.lab-board{max-width:420px;margin:14px auto}.lab-result{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px;margin:8px 0;overflow-wrap:anywhere}.lab-result button{margin:3px}
+#labBody label{display:block;margin:8px 0}#labBody input,#labBody textarea,#labBody select{max-width:100%;min-width:0}
+#labBody>button{margin:3px}#labCoordinateBoard .square{padding:0}
+.lab-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:10px 0}.lab-day{border:1px solid var(--line);background:var(--panel2);border-radius:5px;padding:7px 2px;text-align:center;font-size:11px}.lab-day[data-level="1"]{background:#496b43;color:white}.lab-day[data-level="3"]{background:#79b653;color:#14220f}
+#labDiagnostics{white-space:pre-wrap;overflow-wrap:anywhere}#labManualArrows{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:9}
+.lab-blind #board .piece,.lab-blind #board .square::after,.lab-blind #board .coord{visibility:hidden!important}.lab-blind #board .square{cursor:default}.lab-blind #boardArrow{display:none}
+body.lab-focus .sidebar{display:none}body.lab-focus .shell{display:block}body.lab-focus main{max-width:1400px;margin:auto}
+@media(min-width:761px){.review-workspace{grid-template-columns:minmax(0,var(--review-board-share,54%)) minmax(0,1fr)}}
+@media(max-width:620px){.lab-grid{grid-template-columns:1fr}#labTabs button{flex:1 1 40%}.topbar{flex-wrap:wrap}#labCalendar{gap:2px}}
