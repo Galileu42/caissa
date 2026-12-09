@@ -99,10 +99,37 @@ function strategicChanges(C,before,after){
  return messages;
 }
 
+
+// Academy analytics: distinct first attempts, recent windows, and transparent intervals.
+function recentThemeStats(history,now=Date.now(),days=30){
+ const seen=new Set(),out={};for(const h of history.slice().reverse()){if(h.rated===false||!h.puzzle?.id||seen.has(h.puzzle.id)||!Number.isFinite(Date.parse(h.time))||Date.parse(h.time)<now-days*86400000)continue;seen.add(h.puzzle.id);
+ for(const t of new Set((h.puzzle.themes||'').split(' ').filter(Boolean))){const r=out[t]||{n:0,correct:0,seconds:0,timed:0};r.n++;r.correct+=+!!h.ok;if(Number.isFinite(h.seconds)&&h.seconds>=0){r.seconds+=h.seconds;r.timed++}out[t]=r}}
+ return Object.entries(out).map(([theme,r])=>{const p=r.correct/r.n,z=1.96,d=1+z*z/r.n,center=(p+z*z/(2*r.n))/d,margin=z*Math.sqrt(p*(1-p)/r.n+z*z/(4*r.n*r.n))/d;return {theme,n:r.n,correct:r.correct,accuracy:Math.round(p*100),lower:Math.max(0,Math.round((center-margin)*100)),upper:Math.min(100,Math.round((center+margin)*100)),meanSeconds:r.timed?Math.round(r.seconds/r.timed):null}}).sort((a,b)=>b.n-a.n);
+}
+function studyCalendar(history,drills,days=35,now=new Date()){
+ const dates=new Map();const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+ for(let i=days-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);dates.set(key(d),{date:key(d),attempts:0,seconds:0})}
+ for(const r of [...history,...drills]){const date=new Date(r.time);if(!Number.isFinite(date.getTime()))continue;const x=dates.get(key(date));if(!x)continue;x.attempts++;if(Number.isFinite(r.seconds)&&r.seconds>=0)x.seconds+=r.seconds}
+ return [...dates.values()];
+}
+// Split game files on top-level result markers, preserving tags, comments and RAV.
+function splitPGNGames(raw,max=10000){
+ if(typeof raw!=='string'||raw.length>40*1024*1024)throw Error('PGN excede 40 MiB');
+ raw=raw.replace(/^\uFEFF/,'');const out=[];let start=0,depth=0,comment=false,line=false,tag=false,quote=false,escaped=false;
+ for(let i=0;i<raw.length;i++){const ch=raw[i];if(line){if(ch==='\n')line=false;continue}if(comment){if(ch==='}')comment=false;continue}if(tag){if(escaped){escaped=false;continue}if(ch==='\\'&&quote){escaped=true;continue}if(ch==='"')quote=!quote;else if(ch===']'&&!quote)tag=false;continue}
+ if(ch==='{'){comment=true;continue}if(ch===';'){line=true;continue}if(ch==='['&&depth===0){tag=true;continue}if(ch==='('){depth++;continue}if(ch===')'){depth=Math.max(0,depth-1);continue}if(depth||i>0&&!/\s/.test(raw[i-1]))continue;
+ const token=raw.slice(i,i+8).match(/^(1\/2-1\/2|1-0|0-1|\*)(?=$|\s)/);if(token){const end=i+token[0].length,part=raw.slice(start,end).trim();if(part)out.push(part);start=end;i=end-1;if(out.length>max)throw Error('Limite de '+max+' partidas por importação')}
+ }const rest=raw.slice(start).trim();if(rest)out.push(rest);if(out.length>max)throw Error('Limite de partidas excedido');return out;
+}
+function candidateFeedback(reference,after){
+ const best=expectedScore(reference),score=1-expectedScore(after),loss=Math.max(0,best-score);
+ return {score,loss,acceptable:loss<=.035,label:loss<=.035?'Alternativa equivalente na profundidade analisada':loss<=.08?'Imprecisão':loss<=.15?'Erro':'Erro grave'};
+}
+
 function ratingHistory(history,limit=0,now=Date.now()){
  const rows=history.filter(x=>x.rated!==false&&Number.isFinite(x.ratingAfter)).map((x,i)=>({index:i+1,rating:x.ratingAfter,before:Number.isFinite(x.ratingBefore)?x.ratingBefore:null,time:Number.isFinite(Date.parse(x.time))?x.time:null,ok:!!x.ok,puzzleRating:Number.isFinite(x.puzzle?.rating)?x.puzzle.rating:null,seconds:Number.isFinite(x.seconds)?x.seconds:null}));
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
  return Number(limit)>0?rows.slice(-Number(limit)):rows;
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges};if(typeof module!=='undefined')module.exports=root.Training;
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges,recentThemeStats,studyCalendar,splitPGNGames,candidateFeedback};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);
