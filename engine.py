@@ -125,56 +125,108 @@ def validate_fen(fen):
     rows=fen.split()[0].split('/')
     if len(rows)!=8 or any(sum(int(x) if x.isdigit() else 1 for x in row)!=8 for row in rows) or fen.split()[0].count('K')!=1 or fen.split()[0].count('k')!=1: raise ValueError('FEN inválida')
 
-def search_positions(fens,depth,multipv,skill,review=False,threads_requested=None,hash_requested=None):
-    for fen in fens: validate_fen(fen)
-    if type(skill) is not int or not 0<=skill<=20: raise ValueError('Nível Stockfish inválido: use 0 a 20')
-    if skill!=20 and multipv!=1: raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
-    depth=max(8,min(22,int(depth)));multipv=int(multipv)
-    if multipv not in (0,1,3,5,10,20): raise ValueError('Quantidade de variantes inválida')
-    path=binary()
-    if not path: raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
-    verify_engine(path)
-    if not LOCK.acquire(False): raise RuntimeError('Análise já em andamento')
-    p=None
-    try:
-        p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1,cwd=Path(path).resolve().parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        q=queue.Queue()
+# Serialize UCI access and keep one process warm across requests. A cancelled
+# search destroys the process rather than allowing stale UCI messages to leak.
+_SESSION=None
+_CANCEL_LOCK=threading.Lock()
+_CANCELLED={}
+def cancel_search(request_id):
+    if not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id):raise ValueError('ID de busca inválido')
+    with _CANCEL_LOCK:
+        now=time.monotonic()
+        for key,stamp in list(_CANCELLED.items()):
+            if now-stamp>600:_CANCELLED.pop(key,None)
+        if len(_CANCELLED)>=1024:_CANCELLED.pop(next(iter(_CANCELLED)))
+        _CANCELLED[request_id]=now
+    return {'cancelled':True}
+def check_cancel(request_id):
+    if request_id is not None:
+        with _CANCEL_LOCK:
+            if request_id in _CANCELLED:raise InterruptedError('Busca cancelada')
+
+class UCISession:
+    def __init__(self,path):
+        self.identity=(str(Path(path).resolve()),Path(path).stat().st_mtime_ns,Path(path).stat().st_size)
+        self.p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1,cwd=Path(path).resolve().parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        self.q=queue.Queue();self.options={}
         def pump():
-            for line in p.stdout:q.put(line.strip())
-            q.put(None)
+            try:
+                for line in self.p.stdout:self.q.put(line.strip())
+            finally:self.q.put(None)
         threading.Thread(target=pump,daemon=True).start()
-        def send(s):p.stdin.write(s+'\n');p.stdin.flush()
-        def receive(end):
+        try:self.send('uci');self.wait('uciok')
+        except BaseException:self.close();raise
+    def send(self,line):
+        self.p.stdin.write(line+'\n');self.p.stdin.flush()
+    def receive(self,end,request_id=None):
+        while True:
+            check_cancel(request_id)
             remaining=end-time.monotonic()
             if remaining<=0:raise TimeoutError('Stockfish excedeu o limite de segurança; profundidade não concluída')
-            try:line=q.get(timeout=remaining)
-            except queue.Empty:raise TimeoutError('Stockfish não respondeu') from None
+            try:line=self.q.get(timeout=min(remaining,.15) if request_id else remaining)
+            except queue.Empty:continue
             if line is None:raise RuntimeError('Stockfish encerrou inesperadamente')
             return line
-        def wait(prefix,timeout=15):
-            end=time.monotonic()+timeout
-            while True:
-                line=receive(end)
-                if line.startswith(prefix):return line
-        send('uci');wait('uciok')
-        threads=max(1,min(8 if review else 4,(os.cpu_count() or 2)//2))
-        hash_mb=256 if review else 128
-        if review and threads_requested is not None: threads=threads_requested
-        if review and hash_requested is not None: hash_mb=hash_requested
-        send('setoption name Threads value '+str(threads))
-        send('setoption name Hash value '+str(hash_mb))
-        send('setoption name MultiPV value '+str(218 if multipv==0 else multipv))
-        send('setoption name Skill Level value '+str(skill));send('setoption name UCI_ShowWDL value true');send('isready');wait('readyok')
+    def wait(self,prefix,timeout=15,request_id=None):
+        end=time.monotonic()+timeout
+        while True:
+            line=self.receive(end,request_id)
+            if line.startswith(prefix):return line
+    def configure(self,options,request_id):
+        for key,value in options.items():
+            if self.options.get(key)!=value:self.send('setoption name '+key+' value '+str(value))
+        self.options=dict(options);self.send('isready');self.wait('readyok',request_id=request_id)
+    def close(self):
+        try:
+            if self.p.poll() is None:self.p.kill()
+            self.p.wait(timeout=5)
+        finally:
+            for f in (self.p.stdin,self.p.stdout):
+                if f:
+                    try:f.close()
+                    except OSError:pass
+def close_session():
+    global _SESSION
+    if _SESSION is not None:
+        session,_SESSION=_SESSION,None
+        session.close()
+import atexit
+atexit.register(close_session)
+
+def search_positions(fens,depth,multipv,skill,review=False,threads_requested=None,hash_requested=None,request_id=None):
+    global _SESSION
+    for fen in fens:validate_fen(fen)
+    if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}',request_id)):raise ValueError('ID de busca inválido')
+    check_cancel(request_id)
+    if type(skill) is not int or not 0<=skill<=20:raise ValueError('Nível Stockfish inválido: use 0 a 20')
+    if skill!=20 and multipv!=1:raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
+    depth=max(8,min(22,int(depth)));multipv=int(multipv)
+    if multipv not in (0,1,3,5,10,20):raise ValueError('Quantidade de variantes inválida')
+    path=binary()
+    if not path:raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
+    verify_engine(path)
+    if not LOCK.acquire(False):raise RuntimeError('Análise já em andamento')
+    try:
+        check_cancel(request_id)
+        identity=(str(Path(path).resolve()),Path(path).stat().st_mtime_ns,Path(path).stat().st_size)
+        reused=_SESSION is not None and _SESSION.p.poll() is None and _SESSION.identity==identity
+        if not reused:
+            close_session();_SESSION=UCISession(path)
+        session=_SESSION
+        threads=threads_requested if review and threads_requested is not None else max(1,min(8 if review else 4,(os.cpu_count() or 2)//2))
+        hash_mb=hash_requested if review and hash_requested is not None else 256 if review else 128
+        session.configure({'Threads':threads,'Hash':hash_mb,'MultiPV':218 if multipv==0 else multipv,'Skill Level':skill,'UCI_ShowWDL':'true'},request_id)
         budget=15000 if multipv==0 else 10000 if depth>=20 else 5000
         results=[]
         for fen in fens:
-            send('position fen '+fen)
-            send('go depth '+str(depth)+('' if review else ' movetime '+str(budget)))
+            check_cancel(request_id)
+            session.send('position fen '+fen)
+            session.send('go depth '+str(depth)+('' if review else ' movetime '+str(budget)))
             started=time.monotonic();end=started+(180 if review else 25);lines={}
             while True:
-                line=receive(end)
+                line=session.receive(end,request_id)
                 if line.startswith('bestmove'):
-                    results.append({'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-started)*1000),'threads':threads,'hash_mb':hash_mb,'target_depth':depth})
+                    results.append({'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-started)*1000),'threads':threads,'hash_mb':hash_mb,'target_depth':depth,'reused_process':reused})
                     break
                 m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
                 if m:
@@ -184,21 +236,19 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
                     wdl=re.search(r'\bwdl (\d+) (\d+) (\d+)',line)
                     if wdl:item['wdl']=[int(x) for x in wdl.groups()]
                     lines[int(k)]=item
+        check_cancel(request_id)
         return results
-    finally:
-        try:
-            if p:
-                if p.poll() is None:p.kill()
-                p.wait(timeout=5)
-        finally:LOCK.release()
+    except BaseException:
+        close_session();raise
+    finally:LOCK.release()
 
 def analyze(fen,depth=16,multipv=3,skill=20):
     return search_positions([fen],depth,multipv,skill)[0]
 
-def analyze_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
+def analyze_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,request_id=None):
     """Reuse one process and transposition table. Full requested depth, no search-time cut."""
     if not isinstance(fens,list) or not 1<=len(fens)<=4:raise ValueError('Bloco de revisão deve ter 1 a 4 posições')
     if type(multipv) is not int or multipv not in (1,3):raise ValueError('Variantes de revisão inválidas')
     if threads is not None and (type(threads) is not int or not 1<=threads<=min(16,os.cpu_count() or 1)):raise ValueError('Quantidade de threads indisponível neste computador')
     if hash_mb is not None and (type(hash_mb) is not int or hash_mb not in (128,256,512,1024)):raise ValueError('Memória Hash inválida')
-    return search_positions(fens,depth,multipv,20,review=True,threads_requested=threads,hash_requested=hash_mb)
+    return search_positions(fens,depth,multipv,20,review=True,threads_requested=threads,hash_requested=hash_mb,request_id=request_id)
