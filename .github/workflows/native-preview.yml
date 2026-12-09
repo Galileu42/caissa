@@ -1,0 +1,116 @@
+name: Caissa - compilacao nativa 2.0
+on:
+  push:
+    branches: [native-2.0]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: caissa-native-preview
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      CAISSA_UPDATER_PUBLIC_KEY: ${{ vars.CAISSA_UPDATER_PUBLIC_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install Python build dependencies
+        run: python -m pip install pyinstaller==6.11.1 zstandard==0.23.0 python-chess==1.999
+      - name: Generate frontend
+        run: python native/build_assets.py desktop
+      - name: Package private API
+        shell: pwsh
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --name caissa-backend --paths . --add-data "demo.csv:." --add-data "version.json:." --collect-submodules chess --hidden-import zstandard native/backend.py
+          New-Item -ItemType Directory -Force native/src-tauri/binaries | Out-Null
+          Copy-Item dist/caissa-backend.exe native/src-tauri/binaries/caissa-backend-x86_64-pc-windows-msvc.exe
+      - name: Verify packaged service
+        run: python native/test_backend.py dist/caissa-backend.exe
+      - run: python native/configure_updater.py
+      - name: Build Windows installer
+        working-directory: native
+        shell: pwsh
+        run: |
+          npm install
+          npx tauri icon icon.png
+          npx tauri build --bundles nsis
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caissa-windows-preview
+          path: native/src-tauri/target/release/bundle/nsis/*
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Android toolchain
+        run: |
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+      - run: python native/build_assets.py android
+      - name: Build Android preview
+        working-directory: native
+        run: |
+          npm install
+          npx tauri icon icon.png
+          npx tauri android init --ci
+          npx tauri icon icon.png
+          npx tauri android build --debug --apk --target aarch64
+      - name: Verify APK signature
+        shell: bash
+        run: |
+          apk=$(find native/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          mkdir -p native-release
+          cp "$apk" native-release/Caissa_Android_ARM64_preview.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caissa-android-preview
+          path: native-release/*.apk
+          if-no-files-found: error
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: bundles
+      - name: Publish experimental builds without changing stable channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=native-v2.0.0-alpha.1
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Preview already released; increment version for a new public build."
+            exit 0
+          fi
+          mapfile -t files < <(find bundles -type f \( -name '*.exe' -o -name '*.apk' -o -name '*.sig' \))
+          test "${#files[@]}" -ge 2
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false --title "Caissa 2.0 alpha.1 — prévia nativa" --notes "Windows: instalador experimental sem Python externo, dados separados. Android: APK de teste ARM64, sem Stockfish ou banco integral; exporte o perfil antes de reinstalar. Não substitui o canal estável 1.9."
