@@ -9,6 +9,7 @@ os.environ["LOCALAPPDATA"]=str(Path(original)/"CAISSA-native-preview")
 import server, engine, updates
 
 def main():
+    version=json.loads((server.ROOT/"native"/"version.json").read_text())["version"]
     token=secrets.token_urlsafe(32)
     server.use_permanent_library()
     if (server.DATA/"syzygy").is_dir(): engine.configure_tablebases(server.DATA/"syzygy")
@@ -20,7 +21,7 @@ def main():
         def do_GET(self):
             if self.path.split("?")[0]=="/api/status":
                 if not self.valid_host(): return self.send_error(403)
-                status=server.status();status["version"]="2.0.0-alpha.1";status["update_url"]="";status["pending"]=False;status["auto_restart"]=False
+                status=server.status();status["version"]=version;status["update_url"]="";status["pending"]=False;status["auto_restart"]=False
                 return self.reply(status)
             if not self.path.startswith("/api/") or self.path.startswith("/api/update/"): return self.send_error(404)
             return super().do_GET()
