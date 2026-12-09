@@ -93,7 +93,23 @@ mod mobile;
 #[cfg(target_os="android")]
 #[tauri::command]
 async fn android_check_update()->Result<serde_json::Value,String>{
-    if option_env!("CAISSA_ANDROID_SIGNED")!=Some("1"){return Ok(serde_json::json!({"enabled":false,"message":"APK de teste sem chave permanente. Consulte as versões oficiais."}))}
+    if option_env!("CAISSA_ANDROID_SIGNED")!=Some("1"){
+        // Preview discovery only; installation remains Android's responsibility.
+        let current=env!("CARGO_PKG_VERSION").strip_prefix("2.0.0-alpha.").and_then(|s|s.parse::<u64>().ok()).ok_or("Versão de prévia inválida")?;
+        let client=reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).redirect(reqwest::redirect::Policy::none()).user_agent("Caissa Android update check").build().map_err(|e|e.to_string())?;
+        let r=client.get("https://api.github.com/repos/Galileu42/caissa/releases/tags/v1.9.0").header("Accept","application/vnd.github+json").send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
+        let data:serde_json::Value=r.json().await.map_err(|e|e.to_string())?;
+        let assets=data["assets"].as_array().ok_or("Resposta de releases inválida")?;
+        let mut latest=current;
+        let mut link=String::new();
+        for asset in assets {
+            let Some(n)=asset["name"].as_str() else {continue};
+            let Some(number)=n.strip_prefix("Caissa_Android_ARM64_2.0.0-alpha.").and_then(|x|x.strip_suffix("_preview.apk")).and_then(|x|x.parse::<u64>().ok()) else {continue};
+            let expected=format!("https://github.com/Galileu42/caissa/releases/download/v1.9.0/{n}");
+            if number>latest&&asset["browser_download_url"].as_str()==Some(expected.as_str()){latest=number;link=expected;}
+        }
+        return Ok(serde_json::json!({"enabled":true,"available":latest>current,"version":format!("2.0.0-alpha.{latest}"),"url":link,"preview":true}));
+    }
     let current=option_env!("CAISSA_ANDROID_VERSION_CODE").unwrap_or("0").parse::<u64>().map_err(|e|e.to_string())?;
     let client=reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e|e.to_string())?;
     let r=client.get("https://github.com/Galileu42/caissa/releases/download/native-preview-channel/android.json").send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
