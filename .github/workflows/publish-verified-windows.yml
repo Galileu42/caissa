@@ -9,6 +9,9 @@ permissions:
 jobs:
   publish:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -23,10 +26,11 @@ jobs:
         run: |
           file="verified/Caissa Preview_2.0.0-alpha.1_x64-setup.exe"
           test -s "$file"
-          tag=native-v2.0.0-alpha.1
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target 08b32dcdfc4cafe9ad99c19bd8690fba39be052b --prerelease --latest=false --title "Caissa 2.0.0-alpha.1 — prévia nativa" --notes "Windows: instalador experimental, compilação e teste do backend aprovados; dados separados, sem Python externo. Atualizações automáticas dependem de chaves permanentes. Android ainda em validação. Canal estável 1.9 preservado."
-          fi
+          mkdir -p preview
+          cp "$file" preview/Caissa_Windows_2.0.0-alpha.1_PREVIA_x64.exe
+          tag=v1.9.0
           existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
-          if ! grep -Fxq "$(basename "$file")" <<< "$existing"; then gh release upload "$tag" "$file"; fi
+          if ! grep -Fxq 'Caissa_Windows_2.0.0-alpha.1_PREVIA_x64.exe' <<< "$existing"; then
+            gh release upload "$tag" preview/Caissa_Windows_2.0.0-alpha.1_PREVIA_x64.exe
+          fi
           gh release view "$tag" --json url,assets --jq '{url,assets:[.assets[].name]}'
