@@ -1,5 +1,6 @@
 /* Requests go through native IPC; the private loopback port and token are never exposed to JS. */
 (()=>{
+ document.addEventListener("click",e=>{const a=e.target.closest("a[href^='https://']");if(!a)return;e.preventDefault();window.__TAURI__.core.invoke("native_open_https",{url:a.href}).catch(e=>alert(String(e)))},true);
  const invoke=(...args)=>window.__TAURI__.core.invoke(...args), original=window.fetch.bind(window);
  const res=(d,status=200)=>new Response(JSON.stringify(d),{status,headers:{"Content-Type":"application/json"}});
  window.fetch=async(input,opts={})=>{
