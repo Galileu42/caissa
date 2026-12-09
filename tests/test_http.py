@@ -43,8 +43,13 @@ with tempfile.TemporaryDirectory() as d:
         with patch.object(server.updates,'version',return_value='99.42.7'):
             assert_version('99.42.7')
         with urllib.request.urlopen(url+'/api/puzzles?theme=mateIn2') as r: assert len(json.load(r))==2
-        for path,headers,data,code in [('/api/status',{'Host':'evil.test'},None,403),('/api/import',{'Origin':'https://evil.test'},b'',403),('/api/profile',{'Sec-Fetch-Site':'cross-site'},None,403),('/api/profile',{'Origin':'https://evil.test'},None,403),('/api/analyze',{'Content-Type':'text/plain'},b'{}',415),('/api/update/local',{'Content-Type':'text/plain'},b'bad',415),('/api/analyze',{'Content-Type':'application/json','Transfer-Encoding':'chunked'},b'{}',400),('/missing',{},None,404)]:
+        for path,headers,data,code in [('/api/status',{'Host':'evil.test'},None,403),('/api/import',{'Origin':'https://evil.test'},b'',403),('/api/profile',{'Sec-Fetch-Site':'cross-site'},None,403),('/api/profile',{'Origin':'https://evil.test'},None,403),('/api/analyze',{'Content-Type':'text/plain'},b'{}',415),('/api/update/local',{'Content-Type':'text/plain'},b'bad',415),('/missing',{},None,404)]:
             try: urllib.request.urlopen(urllib.request.Request(url+path,headers=headers,data=data));raise AssertionError('unexpected success')
             except urllib.error.HTTPError as e: assert e.code==code,(e.code,code)
+        # Send the malformed headers together, without racing the server's early close.
+        import socket
+        with socket.create_connection(('127.0.0.1',http.server_port),timeout=5) as sock:
+            sock.sendall(('POST /api/analyze HTTP/1.1\r\nHost: 127.0.0.1:'+str(http.server_port)+'\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n').encode())
+            assert b' 400 ' in sock.recv(4096).split(b'\r\n',1)[0]
     finally: http.shutdown();http.server_close();t.join()
 print('HTTP: arquivos estáticos, API, filtros, host e origem OK')
