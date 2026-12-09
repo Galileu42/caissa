@@ -278,3 +278,5 @@ body[data-move-indicators="off"] .board .square.target::after{content:none!impor
 #academyClockBox{margin-bottom:6px}
 @media(max-width:850px){nav{flex-wrap:wrap;min-width:0}}
 @media(max-width:620px){.sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:3px}.sidebar nav button{justify-content:center;min-width:0;padding:6px 3px;white-space:nowrap}.sidebar nav button span{font-size:15px}#academyPlan,#academySkills{grid-template-columns:1fr}#page-academy .panel{padding:12px}#academyTabs button{flex:1 1 42%;white-space:normal}#academyEndingList{grid-template-columns:1fr}}
+
+body[data-academy-animations="off"] *,body[data-academy-animations="off"] *::before,body[data-academy-animations="off"] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
