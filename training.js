@@ -316,7 +316,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
 });
 
 /* Keep scroll state synchronized with the real application scroll container. */
-document.addEventListener('DOMContentLoaded',()=>{
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
  const main=document.getElementById('content');if(!main)return;
  const scrollHome=()=>{main.scrollTop=0;main.scrollLeft=0};
  const previousShow=window.showPage;
