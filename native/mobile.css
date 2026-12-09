@@ -1,23 +1,54 @@
-/* Android edge-to-edge fallback, readable persistent navigation, no status-bar overlap. */
-html.caissa-android{--android-top:max(32px,env(safe-area-inset-top,0px));--android-bottom:max(16px,env(safe-area-inset-bottom,0px))}
-html.caissa-android body{padding-top:var(--android-top);padding-bottom:var(--android-bottom);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
-.caissa-android .shell{display:block!important;min-height:calc(100dvh - var(--android-top) - var(--android-bottom))}
-.caissa-android .sidebar{position:sticky;top:var(--android-top);z-index:50;display:flex;flex-direction:column;align-items:stretch;gap:6px;height:auto;padding:8px 12px;background:var(--sidebar);border:0;border-bottom:1px solid var(--line)}
-.caissa-android .sidebar .brand{display:none}
-.caissa-android .sidebar .sidebar-end,.caissa-android .nav-label{display:none}
-.caissa-android .sidebar nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;width:100%}
-.caissa-android .sidebar nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:58px;padding:6px 2px;border-radius:10px;gap:4px;font-size:11px;white-space:normal;text-align:center;line-height:1.2}
-.caissa-android .sidebar nav button span{font-size:20px;line-height:1}
-.caissa-android .sidebar nav button[aria-current=page]{background:var(--panel2);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
-.caissa-android .topbar{margin:0 0 12px;padding:10px 0;min-height:44px}
-.caissa-android .mobile-notice{font-size:12px;line-height:1.5;margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
-.caissa-android main{padding-bottom:24px}
-.caissa-android.training-view .shell{display:flex!important;flex-direction:column;height:calc(100dvh - var(--android-top) - var(--android-bottom))}
-.caissa-android.training-view .sidebar{flex-shrink:0;position:relative;top:0}
-.caissa-android.training-view main{flex:1;min-height:0;height:auto}
+/* Android: safe area belongs to the viewport, not to the scrolling page. */
+html.caissa-android{
+ --android-top:max(32px,env(safe-area-inset-top,0px));
+ --android-bottom:max(32px,env(safe-area-inset-bottom,0px));
+ height:100%;overflow:hidden;overscroll-behavior:none;background:#20251e
+}
+html.caissa-android body{
+ height:100dvh;min-height:0;overflow:hidden;margin:0;
+ padding:var(--android-top) env(safe-area-inset-right,0px) var(--android-bottom) env(safe-area-inset-left,0px);
+}
+.caissa-android .shell,.caissa-android.training-view .shell{
+ display:grid!important;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);
+ height:100%;min-height:0;max-height:100%;overflow:hidden;align-items:stretch
+}
+.caissa-android .shell>.sidebar,.caissa-android.training-view .shell>.sidebar{
+ position:relative;inset:auto;z-index:auto;display:block;height:auto;min-height:0;
+ padding:6px 8px;background:var(--sidebar);border:0;border-bottom:1px solid var(--line);overflow:hidden
+}
+.caissa-android .sidebar .brand,.caissa-android .sidebar .sidebar-end,.caissa-android .nav-label{display:none}
+.caissa-android .shell>.sidebar nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;width:100%}
+.caissa-android .shell>.sidebar nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:54px;padding:5px 2px;border-radius:9px;gap:4px;font-size:11px;white-space:normal;text-align:center;line-height:1.2}
+.caissa-android .shell>.sidebar nav button span{font-size:20px;line-height:1;width:auto}
+.caissa-android .shell>.sidebar nav button[aria-current=page]{background:var(--panel2);color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+.caissa-android .shell>main,.caissa-android.training-view .shell>main{display:block;min-height:0;height:100%;max-height:100%;min-width:0;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:auto;scroll-padding:10px;padding:8px 14px 20px}
+.caissa-android .topbar{margin:0 0 10px;padding:8px 0;min-height:38px}
+.caissa-android .mobile-notice{font-size:12px;line-height:1.5;margin:0 0 12px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
 .caissa-android.training-view .mobile-notice{display:none}
+.caissa-android.training-view #page-train{display:block;min-height:0}
+.caissa-android.training-view #page-train .workspace{grid-template-columns:minmax(0,1fr);align-items:start}
+.caissa-android.training-view #page-train .trainer{padding:4px 0}
+.caissa-android.training-view #page-train .board-frame{max-width:min(100%,640px)}
+.caissa-android.training-view .training-side{height:auto;max-height:none}
+.caissa-android.training-view .training-side #sessionPane{display:block}
+.caissa-android.training-view .training-side #sessionPane,.caissa-android.training-view .training-side #filterPane,.caissa-android.training-view .session-extra{overflow:visible;max-height:none}
+.caissa-android.training-view .training-side #filterPane .filter-actions{position:static}
+.caissa-android .review-board-panel,.caissa-android .appearance-preview{position:static}
 .caissa-android #settingsLibrary .storage-location{margin:12px 0}
 .caissa-android #settingsLibrary .storage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .caissa-android #settingsLibrary .ux-section{margin-top:14px}
-@media(max-width:450px){.caissa-android .sidebar{padding-inline:6px}.caissa-android .sidebar nav button{font-size:10px;min-height:52px}.caissa-android .sidebar nav button span{font-size:18px}}
-@media(orientation:landscape) and (min-width:900px){.caissa-android .shell{display:grid!important;grid-template-columns:92px minmax(0,1fr)}.caissa-android .sidebar{height:calc(100dvh - var(--android-top) - var(--android-bottom));padding:8px;justify-content:flex-start}.caissa-android .sidebar nav{grid-template-columns:1fr}.caissa-android.training-view .shell{display:grid!important}.caissa-android.training-view .sidebar{height:100%;top:0}}
+.caissa-android body.lab-focus .shell{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.caissa-android body.lab-focus .shell>.sidebar{display:none!important}
+@media(min-width:700px) and (orientation:portrait){html.caissa-android{--android-bottom:max(48px,env(safe-area-inset-bottom,0px))}.caissa-android #page-home .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.caissa-android #page-home .activity-grid>:last-child{grid-column:auto}}
+@media(max-width:450px){.caissa-android .shell>.sidebar{padding-inline:4px}.caissa-android .shell>.sidebar nav button{font-size:10px;min-height:50px}.caissa-android .shell>.sidebar nav button span{font-size:18px}.caissa-android .shell>main{padding-inline:10px}}
+@media(max-width:350px){.caissa-android .shell>.sidebar nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(orientation:landscape) and (min-width:900px){
+ .caissa-android .shell,.caissa-android.training-view .shell{grid-template-columns:92px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+ .caissa-android .shell>.sidebar{height:100%;padding:6px;overflow-y:auto;border-right:1px solid var(--line);border-bottom:0}
+ .caissa-android .shell>.sidebar nav{grid-template-columns:minmax(0,1fr)}
+ .caissa-android .shell>.sidebar nav button{min-height:50px}
+ .caissa-android.training-view #page-train .workspace{grid-template-columns:minmax(0,1.2fr) minmax(245px,1fr);gap:12px}
+ .caissa-android.training-view #page-train .board-frame{max-width:min(100%,640px,max(250px,calc(100dvh - var(--android-top) - var(--android-bottom) - 130px)))}
+ .caissa-android #page-review .review-workspace{grid-template-columns:minmax(0,1fr) minmax(245px,1fr)}
+ .caissa-android #page-review .review-board-frame{max-width:min(100%,640px,max(250px,calc(100dvh - var(--android-top) - var(--android-bottom) - 155px)))}
+}
