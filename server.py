@@ -777,12 +777,23 @@ def broadcast_request(name):
         response.close();raise ValueError('Redirecionamento inesperado')
     return response
 
+BROADCAST_READER_LOCK=threading.Lock()
+
+# Serialize reader installation for both features.
+_original_tb_reader_install=tb_reader_install
+def tb_reader_install():
+    with BROADCAST_READER_LOCK:return _original_tb_reader_install()
+
 def broadcast_parser():
     reader=DATA/'syzygy-reader'
     if reader.is_dir() and str(reader) not in sys.path:sys.path.insert(0,str(reader))
     try:import chess.pgn
     except ImportError:
-        raise ValueError('Instale o leitor python-chess (python -m pip install python-chess) ou o conjunto Syzygy nas configurações e tente novamente.') from None
+        tb_reader_install()
+        if str(reader) not in sys.path:sys.path.insert(0,str(reader))
+        import importlib
+        importlib.invalidate_caches()
+        import chess.pgn
     return chess.pgn
 
 def broadcast_import_stream(stream,filename,digest,pgn_module):
@@ -863,6 +874,23 @@ def broadcast_loop():
         except Exception as exc:broadcast_progress(phase='error',message=str(exc))
         BROADCAST_WAKE.wait(BROADCAST_PERIOD)
 
+
+def official_study_read(id):
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
+        row=c.execute('SELECT pgn FROM official_studies WHERE game_id=?',(int(id),)).fetchone()
+        return {'pgn':row[0] if row else None}
+
+def official_study_write(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('pgn'),str) or not 1<=len(body['pgn'])<=150000:
+        raise ValueError('Estudo inválido')
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
+            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder='Oficial · Lichess'",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
+            c.execute('INSERT INTO official_studies VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET pgn=excluded.pgn',(body['id'],body['pgn']))
+    return {'saved':True}
+
 def study_tablebase_auto(fen):
     try:return study_tablebase(fen,False)
     except (ValueError,OSError,ImportError):
@@ -882,6 +910,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/syzygy/status':return self.reply(tb_status())
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -915,6 +944,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/study':
+                if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(official_study_write(json.loads(self.rfile.read(size))))
             if self.path=='/api/broadcast/config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(broadcast_config(d.get('enabled')))
