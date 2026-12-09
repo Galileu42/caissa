@@ -45,7 +45,8 @@ await page.locator('nav [data-nav=train]').click();await page.locator('#analyze'
  await page.locator('#puzzleAutoNext').uncheck();
  await page.locator('#puzzleEvalToggle').uncheck();assert.equal(await page.locator('#evaluation').isVisible(),false);
  await page.locator('#trainingFreeMode').click();assert.equal(await page.locator('#puzzleFreeToggle').isChecked(),true);
- await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7"]').click();
+ const initialFen=await page.evaluate(()=>C.fen(state));const corner=await page.locator('#board .square').first().getAttribute('aria-label');await page.locator('#flipBoard').click();assert.notEqual(await page.locator('#board .square').first().getAttribute('aria-label'),corner);assert.equal(await page.evaluate(()=>C.fen(state)),initialFen);await page.locator('#flipBoard').click();
+ await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7"]').click();const variantFen=await page.evaluate(()=>C.fen(state));assert.notEqual(variantFen,initialFen);await page.locator('#analysisBack').click();assert.equal(await page.evaluate(()=>C.fen(state)),initialFen);await page.locator('#analysisForward').click();assert.equal(await page.evaluate(()=>C.fen(state)),variantFen);
  await page.locator('#trainingFreeMode').click();
  await page.locator('#next').click();assert.match(await page.locator('#sessionLabel').textContent(),/2 \/ 2/);
  assert.deepEqual(await page.evaluate(()=>({rating:stats.rating,history:stats.history.length,results:results.length})),beforeNav);

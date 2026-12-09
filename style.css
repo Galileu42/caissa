@@ -593,3 +593,16 @@ body.lab-focus .shell>main{max-width:1400px}
 #openingBackToCatalog{margin-bottom:12px}
 @media(max-width:800px){.opening-nav{grid-template-columns:repeat(2,minmax(0,1fr))}.opening-filters{grid-template-columns:1fr 1fr}.opening-filters label:first-child{grid-column:1/-1}}
 @media(max-width:440px){.opening-filters{grid-template-columns:1fr}.opening-nav-item{padding:9px}.opening-nav-item small{font-size:11px}}
+
+/* v1.18 · tactical review navigation and compact live variants */
+.tactical-analysis-trail{display:grid;gap:3px;padding:10px 12px;margin:8px 0;border:1px solid var(--line);border-radius:9px;background:var(--panel2)}
+.tactical-analysis-trail small,.tactical-analysis-trail span{font-size:12px}
+#analysisTools .analysis-line{grid-template-columns:minmax(48px,auto) minmax(0,1fr) auto;padding:8px;gap:7px}
+#analysisTools .analysis-line strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+#analysisTools .analysis-line small{font-size:11px}
+#analysisTools .analysis-line:first-child{border-color:var(--accent)}
+#analysisTools .analysis-line:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#reviewFlip,#flipBoard{white-space:nowrap}
+#analysisTools .actions{flex-wrap:wrap}
+#analysisTools .actions button{min-width:0}
+@media(max-width:440px){#analysisTools .analysis-line{grid-template-columns:50px minmax(0,1fr)}#analysisTools .analysis-line small{grid-column:2}}

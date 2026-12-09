@@ -529,7 +529,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const button=(id,label,fn)=>{const b=el('button',label);b.type='button';if(id)b.id=id;b.onclick=fn;return b};
  const ready=()=>!!puzzle&&done&&!busy&&sessionMode!=='rush';
  const initial=()=>C.move(C.parse(puzzle.fen),line[0]);
- const analyze=button('tacticalAnalyze','Analisar posição',()=>{if(ready())launch(initial(),[],'Posição inicial do exercício')});
+ const analyze=button('tacticalAnalyze','Analisar no tabuleiro',()=>{if(ready()){openReview(initial());feedback('Análise livre · jogue qualquer lance legal e compare as variantes do Stockfish.')}});
  $('reviewPosition').after(analyze);
  const back=button('tacticalReviewReturn','← Voltar ao treino tático',()=>{
   if(!origin)return;
@@ -541,12 +541,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  });
  back.hidden=true;const context=el('p','','muted');context.id='tacticalReviewContext';context.hidden=true;$('reviewStatus').before(back,context);
  function launch(pos,moves,title){
-  if(!ready()||reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide){feedback('Encerre a análise atual antes de abrir a revisão.');return}
+  if(!ready()||reviewBusy||reviewLiveActive||practiceEvaluating||enginePracticeSide){feedback('Encerre a análise atual antes de abrir a revisão.');return}
   try{
    const fen=C.fen(pos),pgn=Training.tacticalReviewPGN(C,fen,moves);
    if(analysisMode)$('analysisExit').click();
    origin={token:sessionToken,fen,moves:moves.slice(),live:$('liveReviewEnabled').checked};back.hidden=false;context.hidden=false;context.textContent=title+' · avaliação do motor, sem alterar o rating tático.';
-   reviewModeSet(moves.length?'game':'position');$('reviewPGN').value=pgn;$('reviewFEN').value=fen;
+   reviewFlipped=(flipped?-orientation:orientation)===-1;reviewModeSet(moves.length?'game':'position');$('reviewPGN').value=pgn;$('reviewFEN').value=fen;
    $('liveReviewEnabled').checked=true;showPage('review');$('reviewRun').click();
   }catch(e){feedback(e.message,'bad')}
  }
@@ -563,9 +563,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   let p=initial();const solution=[...panel.querySelectorAll('.review-step:not(.wrong)')].slice(1);
   for(const [i,u] of line.slice(1).entries()){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;if(solution[i])addBadge(solution[i],key(C.fen(p),u));p=C.apply(p,m)}
   const actions=el('div','','tools');actions.id='tacticalReviewActions';
-  actions.append(button('tacticalClassify','Classificar solução com Stockfish',()=>launch(initial(),line.slice(1),'Solução de referência (não necessariamente todos os lances que você jogou)')));
+  actions.append(button('tacticalDetailed','Análise detalhada da posição',()=>launch(initial(),[],'Posição inicial do exercício')),button('tacticalClassify','Classificar solução com Stockfish',()=>launch(initial(),line.slice(1),'Solução de referência (não necessariamente todos os lances que você jogou)')));
   errors.forEach(x=>{const b=button(null,'Classificar '+x.san,()=>{try{launch(C.parse(x.fen),[x.uci],'Seu lance fora da solução: '+x.san)}catch(e){feedback(e.message,'bad')}});addBadge(b,key(x.fen,x.uci));actions.append(b)});
-  panel.append(el('small','★ / ✓ indicam a solução cadastrada; ? indica lance fora dela. As classificações coloridas abaixo são calculadas pelo Stockfish após o treino.'),actions);
+  panel.append(el('small','★ / ✓: solução cadastrada. ?: fora da solução, não necessariamente um erro do motor. Use a análise detalhada para comparar e classificar os lances.'),actions);
  };
  const oldControls=controls;controls=function(){oldControls();analyze.disabled=!ready()||analysisMode;if(origin&&origin.token!==sessionToken){origin=null;back.hidden=true;context.hidden=true}};
  // Existing "Rever solução/erro" also starts finite automatic evaluation without changing saved preferences.
@@ -775,4 +775,27 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  pane.addEventListener('click',e=>{if(e.target.closest('#reviewPosition,#tacticalAnalyze,#tacticalReviewActions,#reviewLine,#enginePractice,#favorite,#analysisTools,#hint,#solve,#skip')){cancelAdvance();cancelPost()}},true);
  $('board').addEventListener('pointerdown',()=>{if(done)cancelAdvance()},true);
  controls();
+});
+
+// Tactical analysis navigation, perspective and safe restoration.
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const back=$('analysisBack'),flip=$('flipBoard'),reviewFlip=$('reviewFlip');if(!back||!flip||!reviewFlip)return;
+ flip.textContent='↕ Inverter';flip.setAttribute('aria-label','Inverter tabuleiro');reviewFlip.textContent='↕ Inverter';reviewFlip.setAttribute('aria-label','Inverter tabuleiro de revisão');
+ const forward=el('button','Avançar lance');forward.id='analysisForward';forward.type='button';back.after(forward);
+ const trail=el('div','','tactical-analysis-trail');trail.id='analysisTrail';trail.setAttribute('aria-label','Histórico da variante');$('analysisCount').after(trail);
+ function sync(){
+  forward.disabled=!analysisMode||!analysisFuture.length||!!enginePracticeSide||busy;
+  back.disabled=!analysisMode||analysisHistory.length<=1||!!enginePracticeSide||busy;
+  flip.title=(flipped?-orientation:orientation)===1?'Brancas embaixo · inverter':'Pretas embaixo · inverter';
+  if(!analysisMode){trail.replaceChildren();return}
+  const count=analysisHistory.length-1,available=count+analysisFuture.length;
+  trail.replaceChildren(el('strong','Variante: '+count+' / '+available+' lances'),el('small','Volte ou avance sem alterar o exercício e seu rating.','muted'));
+  if(count>0){const p=analysisHistory[count-1],m=C.legal(p).find(x=>C.fen(C.apply(p,x))===C.fen(state));if(m)trail.append(el('span','Último lance: '+C.san(p,m)))}
+ }
+ forward.onclick=()=>{if(forward.disabled)return;stopEnginePractice();resetMarks();const p=state;state=analysisFuture.pop();analysisHistory.push(state);const m=C.legal(p).find(x=>C.fen(C.apply(p,x))===C.fen(state));if(m)lastMove=[m[0],m[1]];selection=-1;$('promotion').replaceChildren();analysisClear()};
+ const priorClear=analysisClear;analysisClear=function(){priorClear();sync()};
+ const priorControls=controls;controls=function(){priorControls();sync()};
+ const priorFlip=flip.onclick;flip.onclick=()=>{priorFlip();sync()};
+ const priorExit=$('analysisExit').onclick;$('analysisExit').onclick=()=>{priorExit();sync()};
+ sync();
 });
