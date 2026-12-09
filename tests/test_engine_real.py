@@ -83,3 +83,27 @@ engine.close_session()
 assert engine.session_diagnostics()['reader_threads']==0
 tracemalloc.stop()
 print('40 real searches: reused PID, one reader, bounded Python allocations, cleanup OK')
+
+
+# Progressive analysis actually emits snapshots before completion and preserves responsiveness.
+out=[]
+def live_search():
+    try:engine.analyze(fen,22,3,request_id='live-progress-test',live=True,continuous=True,threads=1,hash_mb=128)
+    except InterruptedError:out.append('cancelled')
+    except Exception as e:out.append(str(e))
+worker=threading.Thread(target=live_search);worker.start()
+deadline=time.monotonic()+15
+while time.monotonic()<deadline:
+    snapshot=engine.progress_read('live-progress-test')
+    if snapshot.get('lines'):break
+    time.sleep(.05)
+assert snapshot.get('status')=='running' and snapshot['lines'] and snapshot['fen']==fen,snapshot
+assert worker.is_alive()
+pid=engine._SESSION.p.pid
+engine.cancel_search('live-progress-test');worker.join(15)
+assert not worker.is_alive() and out==['cancelled'],out
+assert engine.progress_read('live-progress-test')['status']=='cancelled'
+assert engine.analyze_batch([fen],8,1)[0]['bestmove']
+assert engine._SESSION.p.pid==pid
+engine.close_session()
+print('Continuous analysis: real provisional scores, cancel, same PID, next position OK')
