@@ -4,7 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent; DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
 CONFIG=DATA/'update-config.json'; PENDING=DATA/'pending-update.zip'; MAX=25*1024*1024
 UPDATE_LOCK=threading.RLock()
-FILES={'server.py','app.js','chess.js','style.css','index.html','demo.csv','README.md','INICIAR_WINDOWS.bat','launcher.py','updates.py','engine.py','training.js','version.json','test.js','test_server.py','test_training.js','test_updates.py'}
+FILES={'openings.js','openings.json','server.py','app.js','chess.js','style.css','index.html','demo.csv','README.md','INICIAR_WINDOWS.bat','launcher.py','updates.py','engine.py','training.js','version.json','test.js','test_server.py','test_training.js','test_updates.py'}
 REQUIRED={'server.py','app.js','chess.js','style.css','index.html','demo.csv','launcher.py','updates.py','engine.py','training.js','version.json'}
 def version(): return json.loads((ROOT/'version.json').read_text())['version']
 def ver(s):
