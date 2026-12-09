@@ -818,3 +818,6 @@ Na revisão, mova uma peça por clique ou arraste para iniciar uma linha indepen
 
 ### 1.10.0 — encaixe de tela
 Navegação e conteúdo em regiões distintas do aplicativo, rolagem restrita à área principal (sem conteúdo passando por trás do menu), reinício da rolagem ao trocar de página, painel inicial compacto, áreas de toque consistentes e treino adaptado à orientação. Android reserva espaço para as barras do sistema, incluindo a barra de tarefas do tablet. Testes de regressão verificam os limites de cada região durante a rolagem e em diferentes dimensões. 
+
+### 1.11.0 — Treinador de revisão
+Explicações contextuais acima do tabuleiro para lances da partida e variantes hipotéticas, com classificação, avaliação, resposta e melhor alternativa exploráveis. Detalhes verificam lances legais, material, motivos táticos e estrutura; quando o motivo não é demonstrado, o treinador informa a limitação.
