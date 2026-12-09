@@ -42,6 +42,27 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
+
+  await page.locator('nav [data-nav=academy]').click();
+  await page.locator('#academyTabs [data-tab=academyOpenings]').click();
+  await page.locator('#openingResults .opening-result-row').first().waitFor();
+  assert.equal(await page.locator('#openingBoard .square').count(),64);
+  await page.locator('#openingQuery').fill('Siciliana');
+  await page.locator('#openingResults .opening-result-row').first().waitFor();
+  assert.match(await page.locator('#openingResults .opening-result-row').first().textContent(),/Sicilian/i);
+  await page.locator('#openingResults .opening-result-row').first().click();
+  await page.locator('#openingForward').click();
+  assert.match(await page.locator('#openingStep').textContent(),/Lance 1/);
+  await page.locator('#openingSaveWhite').click();
+  await page.locator('[data-opening-tab=repertoire]').click();
+  assert.equal(await page.locator('#openingBoard').isVisible(),false);
+  assert.ok(await page.locator('#academyOpeningList .tools').count()>0);
+  await page.locator('[data-opening-tab=catalogue]').click();
+  for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){
+    await page.setViewportSize(size);
+    assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2),'openings overflow '+size.width);
+    const board=await page.locator('#openingBoard').boundingBox();assert.ok(board&&Math.abs(board.width-board.height)<3);
+  }
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{if(browser)await browser.close();proc.kill()}
