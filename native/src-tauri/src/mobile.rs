@@ -25,7 +25,7 @@ fn db(p:&Path)->PathBuf{p.join("puzzles.sqlite")}
 fn open(p:&Path)->R<Connection>{let c=Connection::open_with_flags(db(p),rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;c.busy_timeout(Duration::from_secs(5))?;Ok(c)}
 fn count(c:&Connection)->R<u64>{Ok(c.query_row("SELECT count FROM meta",[],|r|r.get(0))?)}
 fn db_status(p:&Path)->R<Value>{
- let mut d=json!({"job":snap(&DB_JOB),"demo":true,"storage":{"puzzles":size(&db(p)),"free":free(p)},"data_path":"Biblioteca privada do Caissa no tablet"});
+ let mut d=json!({"job":snap(&DB_JOB),"demo":true,"storage":{"puzzles":size(&db(p)),"profile":size(&p.join("user.sqlite")),"free":free(p)},"data_path":"Biblioteca privada do Caissa no tablet"});
  if db(p).is_file(){let c=open(p)?;let mut s=c.prepare("SELECT tag,count FROM theme_counts ORDER BY tag")?;let rows=s.query_map([],|r|Ok(json!({"tag":r.get::<_,String>(0)?,"count":r.get::<_,u64>(1)?})))?.collect::<Result<Vec<_>,_>>()?;d["count"]=json!(count(&c)?);d["themes"]=json!(rows);d["demo"]=json!(false);d["source"]=json!("Lichess Open Database · offline");}
  Ok(d)
 }
@@ -255,7 +255,7 @@ fn migrate(p:&Path,b:&Value)->R<Value>{
  tx.execute("INSERT INTO migrations VALUES('webview-v1')",[])?;tx.commit()?;Ok(json!({"migrated":true,"added":added}))
 }
 fn diagnostics(p:&Path)->R<Value>{
- let _=user_db(p)?;let mut results=serde_json::Map::new();
+ let mut results=serde_json::Map::new();
  for (name,path) in [("perfil e biblioteca",p.join("user.sqlite")),("exercícios",db(p))]{let state=if !path.exists(){"ausente"}else{match Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c|c.query_row("PRAGMA quick_check(1)",[],|r|r.get::<_,String>(0))){Ok(x) if x=="ok"=>"ok",_=>"erro"}};results.insert(name.into(),json!({"state":state,"bytes":size(&path)}));}
  Ok(json!({"version":option_env!("CARGO_PKG_VERSION"),"databases":results,"free":free(p),"cpu":std::thread::available_parallelism().map(|x|x.get()).unwrap_or(1),"syzygy":tb_status(p)}))
 }
