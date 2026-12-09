@@ -1845,7 +1845,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in ('/api/chesscom/archives','/api/chesscom/games'):
                 q=parse_qs(u.query);name=q.get('username',[''])[0]
                 return self.reply(chess_archives(name) if u.path.endswith('/archives') else chess_games(name,q.get('month',[''])[0]))
-            files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css'),'/openings.js':('openings.js','text/javascript'),'/openings.json':('openings.json','application/json')}
+            files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css')}
             if u.path not in files: return self.send_error(404)
             name,ct=files[u.path]; data=(ROOT/name).read_bytes()
             if name=='index.html':
