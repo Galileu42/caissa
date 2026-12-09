@@ -53,3 +53,20 @@ console.log('Nested PGN import/export and strategic features OK');}
  assert(T.unifiedStudySearch({},'reti',T.extraLessons,T.classicGames).some(x=>x.type==='classic'));
  console.log('Expanded curriculum, historical game legality and normalized unified search OK');
 }
+
+{
+ const T=require('./training.js'),C=require('./chess.js'),assert=require('node:assert/strict');
+ const p=C.parse('1r4k1/8/1p1R4/8/8/8/8/6K1 w - - 0 1');
+ const before={type:'cp',score:0,pv:['d6d8','b8d8'],depth:14},after={type:'cp',score:500,pv:['b8b6','g1f2'],depth:14};
+ const r=T.reviewClassification(before,after,'d6b6');
+ const d=T.moveCoach(C,p,'d6b6',before,after,r);
+ assert.equal(d.kind,'blunder');assert.match(d.message,/torre em b6/);assert.match(d.message,/sem recaptura imediata legal/);assert.equal(d.replyUci,'b8b6');assert.equal(d.bestUci,'d6d8');
+ assert.equal(T.moveCoach(C,p,'d6b6',null,null,null).kind,'pending');
+ assert(!T.moveCoach(C,p,'d6b6',before,{...after,pv:['a1a8']},r).message.includes('capturar torre'));
+ const pos=T.positionCoach(C,C.apply(p,C.legal(p).find(x=>C.key(x)==='d6b6')),after);assert.match(pos.message,/capturar torre em b6/);
+ const mate=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
+ assert.match(T.moveCoach(C,mate,'g6g7',null,null,null).message,/Xeque-mate/);
+ const stall=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
+ assert.match(T.moveCoach(C,stall,'g6f7',null,null,null).message,/afogamento/);
+ console.log('Coach: legal PV, unrecapturable rook, illegal PV rejection, pending analysis, mate and stalemate OK');
+}
