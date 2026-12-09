@@ -1,0 +1,48 @@
+name: Caissa - previa tablet
+on:
+  push:
+    branches: [tablet-preview]
+permissions:
+  contents: write
+jobs:
+  build-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python scripts/build_tablet.py
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/test_tablet.cjs
+      - name: Publicar HTML independente na release existente
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp tablet-dist/index.html Caissa_Tablet_1.9.0.html
+          gh release upload v1.9.0 Caissa_Tablet_1.9.0.html --clobber
+          gh release view v1.9.0 --json url,assets --jq '{url,assets:[.assets[].name]}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caissa-tablet-preview
+          path: tablet-dist/index.html
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: tablet-dist
+  pages:
+    needs: build-preview
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment
