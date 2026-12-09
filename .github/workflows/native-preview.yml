@@ -1,7 +1,7 @@
 name: Caissa - compilacao nativa 2.0
 on:
   push:
-    branches: [native-2.0, coach-native-alpha4]
+    branches: [native-2.0, coach-native-alpha4, mobile-parity-alpha5]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,6 +10,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows:
+    if: ${{ github.ref_name != 'mobile-parity-alpha5' }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -152,7 +153,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: [windows, android]
-    if: ${{ always() && (needs.windows.result == 'success' || needs.android.result == 'success') }}
+    if: ${{ always() && needs.android.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
