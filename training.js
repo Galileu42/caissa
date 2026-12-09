@@ -620,9 +620,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  host.prepend(panel);
  $('openingCatalogCount').textContent=Training.openingCatalog.length.toLocaleString('pt-BR')+' linhas de referência · 500 códigos ECO · estudo offline';
  let page=0,found=[],entry=null,g=null,i=0,practice=false,side=1,selected=-1,hadError=false,start=0,recorded=false;
- function list(reset=false){if(reset)page=0;found=Training.openingSearch($('openingSearch').value,$('openingEco').value);const pages=Math.max(1,Math.ceil(found.length/12));page=Math.max(0,Math.min(page,pages-1));const out=$('openingResults');out.replaceChildren();for(const r of found.slice(page*12,page*12+12)){const b=el('button','','opening-result');b.type='button';b.append(el('small',r.eco,'opening-eco'),el('strong',r.label));b.onclick=()=>open(r);out.append(b)}if(!found.length)out.append(el('p','Nenhuma abertura encontrada. Tente o nome em inglês ou o código ECO.','muted'));$('openingPage').textContent=found.length+' linhas · '+(page+1)+' / '+pages;$('openingPrevPage').disabled=page===0;$('openingNextPage').disabled=page+1>=pages}
+ function list(reset=false){if(reset)page=0;found=Training.openingSearch($('openingSearch').value,$('openingEco').value).filter(r=>!$('openingFamily').value||r.name.split(':')[0]===$('openingFamily').value);const pages=Math.max(1,Math.ceil(found.length/12));page=Math.max(0,Math.min(page,pages-1));const out=$('openingResults');out.replaceChildren();for(const r of found.slice(page*12,page*12+12)){const b=el('button','','opening-result');b.type='button';const name=el('span','','opening-result-name');name.append(el('strong',r.label),el('small',r.pgn.split(' ').slice(0,9).join(' '),'muted'));b.append(el('small',r.eco,'opening-eco'),name);b.onclick=()=>open(r);out.append(b)}if(!found.length)out.append(el('p','Nenhuma abertura encontrada. Tente o nome em inglês ou o código ECO.','muted'));$('openingPage').textContent=found.length+' linhas · '+(page+1)+' / '+pages;$('openingPrevPage').disabled=page===0;$('openingNextPage').disabled=page+1>=pages}
  $('openingSearch').oninput=()=>list(true);$('openingEco').onchange=()=>list(true);$('openingPrevPage').onclick=()=>{page--;list()};$('openingNextPage').onclick=()=>{page++;list()};
- function open(r){try{g=Training.parseReviewPGN(r.pgn,C,START_FEN);entry=r;i=0;practice=false;selected=-1;$('openingStudy').hidden=false;$('openingTitle').textContent=r.eco+' · '+r.label;$('openingOriginal').textContent=r.name;$('openingFeedback').textContent='';render();$('openingStudy').scrollIntoView({block:'nearest'})}catch(e){$('openingPage').textContent=e.message}}
+ function open(r){try{g=Training.parseReviewPGN(r.pgn,C,START_FEN);entry=r;i=0;practice=false;selected=-1;$('openingStudy').hidden=false;$('openingBrowse').hidden=true;$('openingTitle').textContent=r.eco+' · '+r.label;$('openingOriginal').textContent=r.name;$('openingFeedback').textContent='';render();$('openingStudy').scrollIntoView({block:'nearest'})}catch(e){$('openingPage').textContent=e.message}}
  function own(){return practice&&i<g.moves.length&&g.positions[i].t===side}
  function complete(){if(!practice||recorded||i!==g.moves.length)return;recorded=true;const a=academyData();a.drills.push({kind:'opening',ok:!hadError,time:new Date().toISOString(),seconds:(Date.now()-start)/1000,answer:entry.eco+' '+entry.name});a.drills=a.drills.slice(-500);save();$('openingFeedback').textContent=hadError?'Linha concluída com ajuda ou erros.':'Linha concluída sem erros!'}
  function advance(){if(i>=g.moves.length)return;i++;selected=-1;render();complete()}
@@ -639,6 +639,50 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  $('openingCheck').onclick=()=>answer($('openingAnswer').value);$('openingAnswer').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();answer(e.target.value)}};$('openingReveal').onclick=()=>{if(own()){hadError=true;$('openingFeedback').textContent='Lance da referência revelado.';advance()}};
  $('openingEngine').onclick=()=>{if(!g||practice&&i<g.moves.length)return;try{$('liveReviewEnabled').checked=true;academyAnalyzeFen(C.fen(g.positions[i]))}catch(e){$('openingFeedback').textContent=e.message}};
  $('openingSaveLine').onclick=()=>{if(!g)return;$('academyOpeningName').value=entry.label.slice(0,80);$('academyOpeningSide').value=$('openingSide').value;$('academyOpeningPGN').value=entry.pgn;$('academyOpeningSave').click();$('openingFeedback').textContent=$('academyOpeningStatus').textContent};
+
+ // Keep each task in its own workspace, preserving existing controls and handlers.
+ const original=[...host.children].filter(n=>n!==panel);
+ const oldHeading=original.find(n=>n.tagName==='H2');
+ const separator=original.find(n=>n.tagName==='HR');
+ const intro=el('div','','opening-intro');
+ intro.append(el('h2','Aberturas'),el('p','Escolha uma abertura, estude os lances e construa seu repertório.','muted'));
+ const nav=el('div','','opening-nav');nav.setAttribute('role','group');nav.setAttribute('aria-label','Áreas de aberturas');
+ const rep=el('section','','opening-workspace'),explore=el('section','','opening-workspace'),reviews=el('section','','opening-workspace');
+ rep.id='openingRepertoire';explore.id='openingExplorer';reviews.id='openingReviews';
+ rep.append(el('h3','Meu repertório'),el('p','Suas linhas salvas para brancas e pretas.','muted'));
+ const form=el('details','','opening-manual');form.append(el('summary','Adicionar uma linha manualmente'));rep.append(form);
+ let exploring=false;
+ for(const n of original){if(n===oldHeading){n.remove();continue}if(n===separator){exploring=true;n.remove();continue}
+  if(exploring)explore.append(n);
+  else if(n.id==='academyOpeningList'||n.id==='academyOpeningStatus')rep.append(n);
+  else form.append(n);
+ }
+ const reviewList=el('div','','opening-review-list');reviewList.id='openingDueList';
+ reviews.append(el('h3','Revisões de memória'),el('p','Treine as linhas vencidas ou volte às próximas revisões quando quiser.','muted'),reviewList);
+ const areas=[['catalog','Catálogo','Encontre e estude variantes',panel],['repertoire','Meu repertório','Gerencie suas linhas',rep],['explorer','Explorador','Compare partidas e mestres',explore],['reviews','Revisões','Pratique e memorize',reviews]];
+ function renderDue(){reviewList.replaceChildren();const rows=[...academyData().repertoire].sort((a,b)=>(a.due||0)-(b.due||0));const now=Date.now(),pending=rows.filter(r=>!r.due||r.due<=now).length;
+  reviewList.append(el('p',pending+' pendentes · '+rows.length+' linhas no repertório','muted'));
+  if(!rows.length){reviewList.append(el('p','Seu repertório ainda está vazio. Salve uma linha do catálogo para começar.'));return}
+  for(const r of rows){const item=el('div','','opening-review-row'),info=el('div');info.append(el('strong',r.name),el('small',(r.side===1?'Brancas':'Pretas')+' · '+(!r.due||r.due<=now?'Revisão pendente':'Próxima revisão: '+new Date(r.due).toLocaleDateString('pt-BR')),'muted'));const b=el('button','Treinar');b.type='button';b.onclick=()=>academyOpeningTrain(r);item.append(info,b);reviewList.append(item)}
+ }
+ function showArea(key){for(const [id,,,pane] of areas){pane.hidden=id!==key;const b=nav.querySelector('[data-opening-area="'+id+'"]');b.setAttribute('aria-pressed',String(id===key))}if(key==='reviews')renderDue()}
+ for(const [id,name,desc] of areas){const b=el('button','','opening-nav-item');b.type='button';b.dataset.openingArea=id;b.append(el('strong',name),el('small',desc));b.onclick=()=>showArea(id);nav.append(b)}
+ host.prepend(intro,nav);host.append(rep,explore,reviews);
+ const browse=el('div');browse.id='openingBrowse';
+ const study=$('openingStudy');
+ for(const n of [...panel.children])if(n!==study&&n.tagName!=='DETAILS')browse.append(n);
+ panel.prepend(browse);
+ const filters=panel.querySelector('.opening-filters'),familyLabel=el('label','Família'),family=el('select');family.id='openingFamily';
+ const all=el('option','Todas as famílias');all.value='';family.append(all);
+ const families=[...new Set(Training.openingCatalog.map(r=>r[1].split(':')[0]))].sort((a,b)=>Training.openingName(a).localeCompare(Training.openingName(b),'pt-BR'));
+ for(const f of families){const o=el('option',Training.openingName(f));o.value=f;family.append(o)}
+ familyLabel.append(family);filters.append(familyLabel);family.onchange=()=>list(true);
+ const clear=el('button','Limpar filtros');clear.type='button';clear.onclick=()=>{$('openingSearch').value='';$('openingEco').value='';family.value='';list(true)};filters.after(clear);
+ const back=el('button','‹ Voltar ao catálogo');back.type='button';back.id='openingBackToCatalog';back.onclick=()=>{practice=false;selected=-1;study.hidden=true;browse.hidden=false;$('openingSearch').focus()};study.prepend(back);
+ const explorePosition=el('button','Explorar esta posição');explorePosition.type='button';explorePosition.id='openingExplorePosition';explorePosition.onclick=()=>{if(!g||practice&&i<g.moves.length)return;$('academyExplorerLine').value=g.moves.slice(0,i).map(m=>m.uci).join(' ');showArea('explorer');$('academyExplorerRun').click()};$('openingSaveLine').after(explorePosition);
+ const originalRender=render;render=function(){originalRender();explorePosition.disabled=practice&&i<g.moves.length};
+ const refreshReviews=new MutationObserver(()=>{if(!reviews.hidden)renderDue()});refreshReviews.observe($('academyOpeningList'),{childList:true});
+ showArea('catalog');
  list();
 });
 
