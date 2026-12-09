@@ -11,7 +11,13 @@ mod desktop {
     pub struct Backend { client: reqwest::Client, hello: Hello, child: Mutex<(Child, Option<ChildStdin>)> }
     impl Drop for Backend {
         fn drop(&mut self) {
-            if let Ok((child, stdin)) = self.child.get_mut() {
+            self.stop();
+        }
+    }
+    impl Backend {
+        fn stop(&self) {
+            if let Ok(mut guard) = self.child.lock() {
+                let (child,stdin)=&mut *guard;
                 drop(stdin.take());
                 for _ in 0..30 {
                     if matches!(child.try_wait(), Ok(Some(_))) { return; }
@@ -20,8 +26,6 @@ mod desktop {
                 let _ = child.kill(); let _ = child.wait();
             }
         }
-    }
-    impl Backend {
         pub fn start() -> Result<Self, Box<dyn std::error::Error>> {
             let exe = std::env::current_exe()?.with_file_name("caissa-backend.exe");
             let mut child=Command::new(exe).creation_flags(0x08000000)
@@ -61,9 +65,11 @@ mod desktop {
     #[tauri::command]
     pub async fn native_install_update(app:AppHandle)->Result<(),String>{
         if option_env!("CAISSA_SIGNED_UPDATER")!=Some("1"){return Err("Canal assinado ainda não configurado.".into())}
-        let update=app.updater().map_err(|e|e.to_string())?.check().await.map_err(|e|e.to_string())?.ok_or("Não há atualização disponível")?;
+        let handle=app.clone();
+        let updater=app.updater_builder().on_before_exit(move || handle.state::<Backend>().stop()).build().map_err(|e|e.to_string())?;
+        let update=updater.check().await.map_err(|e|e.to_string())?.ok_or("Não há atualização disponível")?;
         update.download_and_install(|_,_|{},||{}).await.map_err(|e|e.to_string())?;
-        app.restart()
+        Ok(())
     }
     pub fn configure(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri::Wry>{
         builder.plugin(tauri_plugin_updater::Builder::new().build())
