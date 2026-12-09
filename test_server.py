@@ -95,3 +95,27 @@ with tempfile.TemporaryDirectory() as tmp:
         assert server.profile_read()['state']==state
         assert (Path(restored['quarantine'])/'profile.sqlite').read_bytes()==b'corrupted database bytes'
 print('Physical SQLite recovery with explicit confirmation and quarantine OK')
+
+import io
+
+# Installer checksum validation and resumable files, no real network in unit tests.
+import hashlib
+names=[f'K{x}vK.rtb{ext}' for x in 'QRBNP' for ext in 'wz']
+manifest='\n'.join('a'*64+'  3-4-5-'+('wdl' if x.endswith('w') else 'dtz')+'/'+x for x in names)
+assert len(server.tb_manifest(manifest,3))==10
+try:server.tb_manifest(manifest,5)
+except ValueError:pass
+else:raise AssertionError('Incomplete tablebase manifest accepted')
+with tempfile.TemporaryDirectory() as tmp:
+    target=Path(tmp)/'KQvK.rtbw';payload=b'tablebase test';digest=hashlib.sha256(payload).hexdigest()
+    with patch.object(server,'tb_request',side_effect=lambda url:io.BytesIO(payload)) as fetch:
+        server.TB_STOP.clear()
+        assert server.tb_download(server.TB_BASE+'3-4-5-wdl/KQvK.rtbw',target,digest,1024)
+        assert target.read_bytes()==payload
+        assert not server.tb_download(server.TB_BASE+'3-4-5-wdl/KQvK.rtbw',target,digest,1024)
+        assert fetch.call_count==1
+        try:server.tb_download(server.TB_BASE+'3-4-5-wdl/KQvK.rtbw',target,'b'*64,1024)
+        except ValueError:pass
+        else:raise AssertionError('Invalid checksum accepted')
+        assert target.read_bytes()==payload and not target.with_name(target.name+'.part').exists()
+print('Syzygy checksum validation, file reuse and atomic replacement OK')
