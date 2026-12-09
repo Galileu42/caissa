@@ -46,6 +46,21 @@ try:engine.analyze_batch([fen],8,3,request_id='test-pre-cancel')
 except InterruptedError:pass
 else:raise AssertionError('Cancelled search was executed')
 assert engine.analyze_batch([fen],8,3,request_id='test-fresh')[0]['bestmove']
+import threading,time
+out=[]
+def deep_search():
+    try:engine.analyze_batch([fen],22,3,request_id='test-active-cancel')
+    except InterruptedError:out.append('cancelled')
+    except Exception as e:out.append(str(e))
+    else:out.append('completed')
+worker=threading.Thread(target=deep_search);worker.start()
+deadline=time.monotonic()+5
+while not engine.LOCK.locked() and worker.is_alive() and time.monotonic()<deadline:time.sleep(.005)
+engine.cancel_search('test-active-cancel')
+worker.join(15)
+assert not worker.is_alive(), 'Cancelled search did not stop'
+assert out==['cancelled'],out
+assert engine.analyze_batch([fen],8,3,request_id='test-after-cancel')[0]['bestmove']
 engine.close_session()
 assert engine._SESSION is None
 print('Persistent UCI and targeted cancellation OK')
