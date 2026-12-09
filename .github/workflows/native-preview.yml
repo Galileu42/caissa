@@ -12,10 +12,6 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 45
-    env:
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      CAISSA_UPDATER_PUBLIC_KEY: ${{ vars.CAISSA_UPDATER_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -31,19 +27,27 @@ jobs:
       - name: Package private API
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --onefile --name caissa-backend --paths . --add-data "demo.csv:." --add-data "version.json:." --collect-submodules chess --hidden-import zstandard native/backend.py
+          python -m PyInstaller --noconfirm --clean --onefile --name caissa-backend --paths . --add-data "demo.csv:." --add-data "version.json:." --add-data "native/version.json:native" --collect-submodules chess --hidden-import zstandard native/backend.py
           New-Item -ItemType Directory -Force native/src-tauri/binaries | Out-Null
           Copy-Item dist/caissa-backend.exe native/src-tauri/binaries/caissa-backend-x86_64-pc-windows-msvc.exe
       - name: Verify packaged service
         run: python native/test_backend.py dist/caissa-backend.exe
-      - run: python native/configure_updater.py
-      - name: Build Windows installer
+      - name: Prepare frontend tooling
         working-directory: native
-        shell: pwsh
         run: |
           npm install
           npx tauri icon icon.png
-          npx tauri build --bundles nsis
+      - run: python native/configure_updater.py
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CAISSA_UPDATER_PUBLIC_KEY: ${{ vars.CAISSA_UPDATER_PUBLIC_KEY }}
+      - name: Build Windows installer
+        working-directory: native
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --bundles nsis
       - uses: actions/upload-artifact@v4
         with:
           name: caissa-windows-preview
@@ -67,8 +71,8 @@ jobs:
       - uses: android-actions/setup-android@v3
       - name: Android toolchain
         run: |
-          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
       - run: python native/build_assets.py android
       - name: Build Android preview
@@ -78,15 +82,51 @@ jobs:
           npx tauri icon icon.png
           npx tauri android init --ci
           npx tauri icon icon.png
-          npx tauri android build --debug --apk --target aarch64
-      - name: Verify APK signature
+      - name: Select Android signing mode
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+        run: |
+          if [[ -n "$ANDROID_KEYSTORE_BASE64" && -n "$ANDROID_KEY_ALIAS" && -n "$ANDROID_KEY_PASSWORD" && -n "$ANDROID_STORE_PASSWORD" ]]; then
+            echo "CAISSA_ANDROID_SIGNED=1" >> "$GITHUB_ENV"
+          else
+            echo "CAISSA_ANDROID_SIGNED=0" >> "$GITHUB_ENV"
+          fi
+          echo "CAISSA_ANDROID_VERSION_CODE=$(python -c 'import json;print(json.load(open("native/version.json"))["androidVersionCode"])')" >> "$GITHUB_ENV"
+      - name: Compile Android application
+        working-directory: native
+        run: |
+          if [[ "$CAISSA_ANDROID_SIGNED" == 1 ]]; then
+            npx tauri android build --apk --target aarch64
+          else
+            npx tauri android build --debug --apk --target aarch64
+          fi
+      - name: Sign or verify APK
         shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           apk=$(find native/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -1)
           test -n "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p native-release
-          cp "$apk" native-release/Caissa_Android_ARM64_preview.apk
+          if [[ "$CAISSA_ANDROID_SIGNED" == 1 ]]; then
+            key="$RUNNER_TEMP/caissa-signing.jks"
+            trap 'rm -f "$key"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$key"
+            chmod 600 "$key"
+            "$tools/zipalign" -P 16 -f 4 "$apk" "$RUNNER_TEMP/caissa-aligned.apk"
+            "$tools/apksigner" sign --ks "$key" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_STORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --out native-release/Caissa_Android_ARM64.apk "$RUNNER_TEMP/caissa-aligned.apk"
+            "$tools/apksigner" verify --verbose native-release/Caissa_Android_ARM64.apk
+          else
+            "$tools/apksigner" verify "$apk"
+            cp "$apk" native-release/Caissa_Android_ARM64_preview.apk
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: caissa-android-preview
@@ -106,11 +146,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=native-v2.0.0-alpha.1
+          version=$(python -c 'import json;print(json.load(open("native/version.json"))["version"])')
+          tag="native-v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Preview already released; increment version for a new public build."
             exit 0
           fi
           mapfile -t files < <(find bundles -type f \( -name '*.exe' -o -name '*.apk' -o -name '*.sig' \))
           test "${#files[@]}" -ge 2
-          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false --title "Caissa 2.0 alpha.1 — prévia nativa" --notes "Windows: instalador experimental sem Python externo, dados separados. Android: APK de teste ARM64, sem Stockfish ou banco integral; exporte o perfil antes de reinstalar. Não substitui o canal estável 1.9."
+          gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --prerelease --latest=false --title "Caissa $version — prévia nativa" --notes "Windows: instalador experimental sem Python externo, dados separados. Android: APK de teste ARM64, sem Stockfish ou banco integral; exporte o perfil antes de reinstalar. Não substitui o canal estável 1.9."
+          python native/create_update_manifests.py bundles
+          if compgen -G 'native-manifests/*.json' >/dev/null; then
+            if ! gh release view native-preview-channel >/dev/null 2>&1; then
+              gh release create native-preview-channel --target "$GITHUB_SHA" --prerelease --latest=false --title "Canal de atualizações nativas" --notes "Manifestos do canal experimental; não altera a versão 1.x."
+            fi
+            gh release upload native-preview-channel native-manifests/*.json --clobber
+          fi
