@@ -41,6 +41,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert server.profile_write({'revision':0,'state':state})['backup']
         dates=server.profile_backups()['dates'];assert len(dates)==1
         assert server.profile_backup_read(dates[0])==state
+        newer={'rating':1300,'history':[],'preferences':{}}
+        assert server.profile_write({'revision':1,'state':newer})['saved']
+        import sqlite3
+        with sqlite3.connect(data/'profile.sqlite') as c:
+            c.execute("UPDATE profile SET payload='invalid-json' WHERE id=1")
+        restored=server.profile_read();assert restored['recovered']=='revisão anterior' and restored['state']==state
+        with sqlite3.connect(data/'profile.sqlite') as c:
+            c.execute("UPDATE profile SET previous='invalid-json' WHERE id=1")
+        restored=server.profile_read();assert restored['recovered'].startswith('profile-') and restored['state']==state
+
         assert server.cached_review_batch([FEN],14)[0]['lines'][0]['depth']==14
         assert server.cached_review_batch([FEN,FEN],14)[0]['bestmove']=='e2e4'
         assert len(calls)==1
