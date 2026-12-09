@@ -413,7 +413,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,reques
                 for key,value in zip(missing,values):
                     if value.get('lines') and all(x.get('depth',0)>=depth for x in value['lines']):
                         c.execute('INSERT OR REPLACE INTO evaluations VALUES(?,?,?)',(key,json.dumps(value,separators=(',',':')),time.time_ns()))
-                c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 4096)')
+                c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 100000)')
                 c.commit()
         except (sqlite3.Error,OSError,ValueError,TypeError):pass
     engine.check_cancel(request_id)
@@ -1377,6 +1377,238 @@ def recent_loop():
         RECENT_WAKE.wait(RECENT_PERIOD)
 
 
+
+# Advanced local catalogue. Metadata and position indexes are built incrementally;
+# the original games and per-game studies are never rewritten.
+CAT_FOLDERS=("Oficial · Lichess","Histórico · PGN","Histórico · Figshare","Histórico · Não comercial")
+CAT_SQL="('Oficial · Lichess','Histórico · PGN','Histórico · Figshare','Histórico · Não comercial')"
+CAT_LOCK=threading.Lock()
+CAT_WAKE=threading.Event()
+CAT_STATE={'phase':'idle','message':'Índice incremental disponível.'}
+
+def catalogue_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_meta(game_id INTEGER PRIMARY KEY,wn TEXT NOT NULL,bn TEXT NOT NULL,year INTEGER,wr INTEGER,br INTEGER,eco TEXT NOT NULL,opening TEXT NOT NULL,signature TEXT NOT NULL,plies INTEGER NOT NULL)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_white ON catalogue_meta(wn,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_black ON catalogue_meta(bn,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_eco ON catalogue_meta(eco,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_signature ON catalogue_meta(signature)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_positions(game_id INTEGER NOT NULL,ply INTEGER NOT NULL,k BLOB NOT NULL,next_move TEXT NOT NULL,PRIMARY KEY(game_id,ply)) WITHOUT ROWID')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_pos_key ON catalogue_positions(k,game_id)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_indexed(game_id INTEGER PRIMARY KEY)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_settings(id INTEGER PRIMARY KEY CHECK(id=1),positions INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_collections(name TEXT NOT NULL,game_id INTEGER NOT NULL,PRIMARY KEY(name,game_id))')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_watch(k BLOB PRIMARY KEY,fen TEXT NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL)')
+
+def catalogue_name(name):
+    import unicodedata
+    return ' '.join(re.findall(r'\w+',unicodedata.normalize('NFKC',name).casefold()))
+
+def catalogue_key(board):
+    import hashlib
+    return hashlib.blake2b(position_key(board).encode('ascii'),digest_size=16).digest()
+
+def catalogue_rating(x):
+    return int(x) if isinstance(x,str) and re.fullmatch(r'\d{1,4}',x) and 0<int(x)<=4000 else None
+
+def catalogue_record(row,parser,positions=False):
+    import hashlib
+    g=parser.read_game(io.StringIO(row['pgn']))
+    if g is None or g.errors:return None,[]
+    h=g.headers;board=g.board();moves=list(g.mainline_moves())
+    match=re.match(r'^(\d{4})\.',h.get('Date',''))
+    year=int(match[1]) if match and 1<=int(match[1])<=9999 else None
+    wn,bn=catalogue_name(row['white']),catalogue_name(row['black'])
+    # A conservative candidate identity for review; do not delete or merge studies automatically.
+    signature=hashlib.sha256(json.dumps([wn,bn,year,h.get('Result'),position_key(board),[m.uci() for m in moves]],separators=(',',':')).encode()).hexdigest()
+    eco=h.get('ECO','').upper()
+    if not re.fullmatch(r'[A-E]\d{2}',eco):eco=''
+    meta=(row['id'],wn,bn,year,catalogue_rating(h.get('WhiteElo')),catalogue_rating(h.get('BlackElo')),eco,h.get('Opening','')[:200],signature,len(moves))
+    keys=[]
+    if positions:
+        for i,m in enumerate(moves):
+            keys.append((row['id'],i,catalogue_key(board),m.uci()));board.push(m)
+        keys.append((row['id'],len(moves),catalogue_key(board),''))
+    return meta,keys
+
+def catalogue_enabled():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        row=c.execute('SELECT positions FROM catalogue_settings WHERE id=1').fetchone()
+    return bool(row and row[0])
+
+def catalogue_status():
+    enabled=catalogue_enabled()
+    with CAT_LOCK:d=dict(CAT_STATE)
+    with closing(game_library_conn()) as c:
+        total=c.execute('SELECT COUNT(*) FROM games WHERE folder IN '+CAT_SQL).fetchone()[0]
+        d.update(total=total,metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta').fetchone()[0],indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed').fetchone()[0],positions=enabled,free=shutil.disk_usage(DATA).free)
+    return d
+
+def catalogue_config(body):
+    if not isinstance(body,dict) or type(body.get('positions')) is not bool:raise ValueError('Configuração inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            c.execute('INSERT INTO catalogue_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET positions=excluded.positions',(int(body['positions']),))
+    CAT_WAKE.set()
+    return catalogue_status()
+
+def catalogue_batch(parser,positions=False,limit=100):
+    target='catalogue_indexed' if positions else 'catalogue_meta'
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+    if not rows:return 0
+    meta=[];keys=[];done=[]
+    for row in rows:
+        m,k=catalogue_record(row,parser,positions)
+        # Mark malformed legacy records as processed, but don't fabricate metadata.
+        if m:meta.append(m);keys.extend(k)
+        else:meta.append((row['id'],catalogue_name(row['white']),catalogue_name(row['black']),None,None,None,'','','invalid:'+str(row['id']),0))
+        if positions:done.append((row['id'],))
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            c.executemany('INSERT OR IGNORE INTO catalogue_meta VALUES(?,?,?,?,?,?,?,?,?,?)',meta)
+            if positions:
+                c.executemany('INSERT OR IGNORE INTO catalogue_positions VALUES(?,?,?,?)',keys)
+                c.executemany('INSERT OR IGNORE INTO catalogue_indexed VALUES(?)',done)
+    return len(rows)
+
+def catalogue_loop():
+    while True:
+        CAT_WAKE.clear()
+        try:
+            if shutil.disk_usage(DATA).free<2*1024**3:raise ValueError('Indexação pausada: menos de 2 GiB livres')
+            with closing(game_library_conn()) as c:
+                catalogue_schema(c)
+                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()
+            enabled=catalogue_enabled()
+            if pending or enabled:
+                parser=broadcast_parser()
+                n=catalogue_batch(parser,False) if pending else 0
+                p=catalogue_batch(parser,True,25) if enabled else 0
+            else:n=p=0
+            with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
+            CAT_WAKE.wait(.5 if n or p else 30)
+        except Exception as exc:
+            with CAT_LOCK:CAT_STATE.update(phase='error',message=str(exc))
+            CAT_WAKE.wait(60)
+
+def catalogue_collection(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('name'),str) or not 1<=len(body['name'].strip())<=80 or type(body.get('add')) is not bool:raise ValueError('Coleção inválida')
+    name=body['name'].strip();gid=body['id']
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            if not c.execute('SELECT 1 FROM games WHERE id=?',(gid,)).fetchone():raise ValueError('Partida não encontrada')
+            if body['add']:c.execute('INSERT OR IGNORE INTO catalogue_collections VALUES(?,?)',(name,gid))
+            else:c.execute('DELETE FROM catalogue_collections WHERE name=? AND game_id=?',(name,gid))
+    return {'saved':True}
+
+def catalogue_collections():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        return {'rows':[dict(r) for r in c.execute('SELECT name,COUNT(*) AS games FROM catalogue_collections GROUP BY name ORDER BY name LIMIT 1000')]}
+
+def catalogue_player(q):
+    name=catalogue_name(q.get('name',[''])[0][:200])
+    if not name:raise ValueError('Informe o nome exato conforme o PGN')
+    color=q.get('color',['all'])[0]
+    if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color];args=[name]*(2 if color=='all' else 1)
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute('SELECT CASE WHEN m.wn=? THEN 1 ELSE 0 END AS white,g.result,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE '+expr+' GROUP BY 1,g.result',[name]+args).fetchall()
+        openings=[dict(x) for x in c.execute("SELECT m.eco,m.opening,COUNT(*) n FROM catalogue_meta m WHERE "+expr+" AND m.eco<>'' GROUP BY m.eco,m.opening ORDER BY n DESC LIMIT 20",args)]
+        years=[dict(x) for x in c.execute('SELECT m.year,ROUND(AVG(CASE WHEN m.wn=? THEN m.wr ELSE m.br END),1) rating,COUNT(CASE WHEN m.wn=? THEN m.wr ELSE m.br END) rated FROM catalogue_meta m WHERE '+expr+' AND m.year IS NOT NULL GROUP BY m.year ORDER BY m.year',[name,name]+args)]
+    result={'white':{'wins':0,'draws':0,'losses':0,'unknown':0},'black':{'wins':0,'draws':0,'losses':0,'unknown':0}}
+    for x in rows:
+        key='white' if x['white'] else 'black';r=x['result']
+        outcome='draws' if r=='1/2-1/2' else 'wins' if r==('1-0' if x['white'] else '0-1') else 'losses' if r in ('1-0','0-1') else 'unknown'
+        result[key][outcome]+=x['n']
+    return {'name':name,'results':result,'openings':openings,'years':years,'scope':'Partidas indexadas no acervo local; não é histórico oficial de ratings FIDE.'}
+
+def catalogue_board(fen):
+    if not isinstance(fen,str) or len(fen)>150:raise ValueError('FEN inválida')
+    broadcast_parser()
+    import chess
+    b=chess.Board(fen)
+    if not b.is_valid():raise ValueError('Posição ilegal')
+    return b
+
+def catalogue_explorer(body):
+    b=catalogue_board(body.get('fen'));key=catalogue_key(b)
+    name=catalogue_name(str(body.get('name',''))[:200]);color=body.get('color','all')
+    if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    where="p.k=? AND p.next_move<>''";args=[key]
+    if name:
+        expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color]
+        where+=' AND '+expr;args.extend([name]*(2 if color=='all' else 1))
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        # Use first occurrence in each game so repetitions do not inflate counts.
+        rows=[dict(r) for r in c.execute("WITH first AS (SELECT game_id,MIN(ply) ply FROM catalogue_positions WHERE k=? GROUP BY game_id) SELECT p.next_move uci,COUNT(*) n,SUM(g.result='1-0') white,SUM(g.result='1/2-1/2') draws,SUM(g.result='0-1') black FROM first f JOIN catalogue_positions p ON p.game_id=f.game_id AND p.ply=f.ply JOIN games g ON g.id=p.game_id JOIN catalogue_meta m ON m.game_id=g.id WHERE "+where+" GROUP BY p.next_move ORDER BY n DESC LIMIT 30",[key]+args)]
+    return {'moves':rows,'source':'Índice local (cobertura parcial até concluir a indexação)'}
+
+def catalogue_pattern(board,mode):
+    if mode=='pawns':return tuple((s,p.symbol()) for s,p in sorted(board.piece_map().items()) if p.piece_type==1)
+    if mode=='material':return tuple(len(board.pieces(p,color)) for color in (True,False) for p in range(1,7))
+    if mode=='pieces':return board.board_fen()
+    return position_key(board)
+
+def catalogue_watch(body):
+    if not isinstance(body,dict) or type(body.get('add')) is not bool:raise ValueError('Operação inválida')
+    b=catalogue_board(body.get('fen'));key=catalogue_key(b);label=str(body.get('label','Repertório'))[:100]
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            if body['add']:c.execute('INSERT OR IGNORE INTO catalogue_watch VALUES(?,?,?,?)',(key,b.fen(),label,int(time.time())))
+            else:c.execute('DELETE FROM catalogue_watch WHERE k=?',(key,))
+    return {'saved':True}
+
+def catalogue_watch_news():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=[dict(r) for r in c.execute("SELECT DISTINCT w.label,g.id,g.white,g.black,g.event,g.date,g.result FROM catalogue_watch w JOIN catalogue_positions p ON p.k=w.k JOIN games g ON g.id=p.game_id WHERE g.date>=? ORDER BY g.date DESC,g.id DESC LIMIT 100",((datetime.now(timezone.utc).date().isoformat()[:7]).replace('-','.')+'.01',))]
+    return {'rows':rows,'scope':'Partidas indexadas do mês atual; correspondência exata, não necessariamente novidade teórica.'}
+
+def catalogue_duplicates():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=[dict(r) for r in c.execute("SELECT MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
+    return {'rows':rows,'scope':'Possíveis duplicatas entre fontes; nenhuma partida ou estudo é removido.'}
+
+def catalogue_backup(full=False):
+    import tempfile
+    folder=DATA/'database-backups';folder.mkdir(exist_ok=True)
+    dest=folder/('games-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.sqlite' if full else 'studies-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.json')
+    if full:
+        if shutil.disk_usage(DATA).free<(DATA/'games.sqlite').stat().st_size+512*1024**2:raise ValueError('Espaço insuficiente para backup integral')
+        temp=dest.with_suffix('.tmp')
+        try:
+            with closing(game_library_conn()) as source,closing(sqlite3.connect(temp)) as out:source.backup(out,pages=256,sleep=.05)
+            os.replace(temp,dest)
+        finally:temp.unlink(missing_ok=True)
+    else:
+        with closing(game_library_conn()) as c:
+            catalogue_schema(c)
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+            studies=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn original,s.pgn study FROM official_studies s JOIN games g ON g.id=s.game_id')]
+            collections=[dict(r) for r in c.execute('SELECT c.name,g.digest,g.folder,g.pgn FROM catalogue_collections c JOIN games g ON g.id=c.game_id')]
+            watches=[dict(r) for r in c.execute('SELECT fen,label,created FROM catalogue_watch')]
+        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
+    return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
+
+def catalogue_backup_loop():
+    while True:
+        try:
+            # Daily snapshot only if personal studies exist; no token or account secrets.
+            catalogue_backup(False)
+        except Exception as exc:print('Backup de estudos:',exc,flush=True)
+        time.sleep(86400)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
@@ -1395,6 +1627,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
+            if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
+            if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
+            if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
+            if u.path=='/api/catalogue/news':return self.reply(catalogue_watch_news())
+            if u.path=='/api/catalogue/duplicates':return self.reply(catalogue_duplicates())
             if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
             if u.path=='/api/broadcast/startup':
                 from launcher import startup_shortcut
@@ -1452,6 +1689,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path in ('/api/catalogue/config','/api/catalogue/collection','/api/catalogue/explorer','/api/catalogue/watch','/api/catalogue/backup'):
+                if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if self.path.endswith('/config'):return self.reply(catalogue_config(d))
+                if self.path.endswith('/collection'):return self.reply(catalogue_collection(d))
+                if self.path.endswith('/explorer'):return self.reply(catalogue_explorer(d))
+                if self.path.endswith('/watch'):return self.reply(catalogue_watch(d))
+                return self.reply(catalogue_backup(d.get('full') is True))
             if self.path=='/api/broadcast/startup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size))
@@ -1517,6 +1762,8 @@ if __name__=='__main__':
         start_import(automatic=True)
         threading.Thread(target=broadcast_loop,name='CAISSA-Broadcast-Sync',daemon=True).start()
         threading.Thread(target=recent_loop,name='CAISSA-Recent-Games',daemon=True).start()
+        threading.Thread(target=catalogue_loop,name='CAISSA-Catalogue',daemon=True).start()
+        threading.Thread(target=catalogue_backup_loop,name='CAISSA-Study-Backup',daemon=True).start()
     if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
     if not opts.no_browser:
         threading.Timer(.5,lambda:webbrowser.open(url)).start()
