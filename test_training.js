@@ -43,3 +43,13 @@ console.log('Nested PGN import/export and strategic features OK');}
  assert(!T.candidateFeedback({type:'cp',score:400},{type:'cp',score:400}).acceptable);
  console.log('PGN collection, historical game, calendar, confidence interval and candidate evaluation OK');
 }
+
+
+{const T=require('./training.js'),C=require('./chess.js'),assert=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ assert(T.extraLessons.length>=24);
+ for(const l of T.extraLessons){const p=C.parse(l[2]);assert(!C.checked(p,-p.t),l[1]+': illegal initial position');assert(l[5]>=0&&l[5]<l[4].length,l[1]);}
+ for(const g of T.classicGames){const p=T.parseReviewPGN(T.classicPGN(g),C,start);assert(C.mate(p.positions.at(-1)),g.title);assert(p.tags.Result==='1-0');}
+ const rows=T.unifiedStudySearch({repertoire:[{name:'Siciliana',moves:['e2e4','c7c5']}],errors:[],games:[]},'siciliana',T.extraLessons,T.classicGames);assert.equal(rows[0].type,'repertoire');
+ assert(T.unifiedStudySearch({},'reti',T.extraLessons,T.classicGames).some(x=>x.type==='classic'));
+ console.log('Expanded curriculum, historical game legality and normalized unified search OK');
+}
