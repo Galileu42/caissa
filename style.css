@@ -339,3 +339,71 @@ main{padding-bottom:24px}
 @media(max-width:480px){.mode-grid{grid-template-columns:1fr}.mode-card{grid-template-columns:36px minmax(0,1fr);min-height:78px}.hero h1{font-size:32px}.stats strong{font-size:23px}.stats>div{padding:12px}.section-head{flex-wrap:wrap}.section-tabs{flex-wrap:wrap}.section-tabs button{white-space:normal}.sidebar nav button{min-height:42px}.topbar{margin-bottom:16px}}
 @media(pointer:coarse){button:not(.square):not(.theme-card):not(.theme-choice),select,input:not([type=checkbox]):not([type=range]),summary{min-height:44px}.check{min-height:44px}.check input{width:20px;height:20px;flex-shrink:0}.theme{min-height:44px}.sidebar nav button{min-height:44px}.square{touch-action:none}#academyTabs button,#labTabs button{min-height:68px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important}}
+
+/* 1.10 — application viewport: navigation and scroll area never overlap. */
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+.shell,.training-view .shell{height:100dvh;min-height:0;overflow:hidden;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:stretch}
+.shell>.sidebar,.training-view .shell>.sidebar{position:relative;top:auto;z-index:auto;height:auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;flex-shrink:0;padding:22px 14px}
+.shell>main,.training-view .shell>main{height:100%;min-height:0;max-height:100%;overflow-y:auto;overflow-x:hidden;overscroll-behavior-y:contain;scrollbar-gutter:stable;scroll-padding:12px;min-width:0}
+.shell>.sidebar nav button{min-height:44px;border-radius:9px;line-height:1.3}
+.shell>.sidebar nav button[aria-current=page]{color:var(--accent);box-shadow:inset 3px 0 var(--accent)}
+.brand{margin-bottom:36px}
+.page{min-height:0}
+.topbar{margin-bottom:18px;padding:14px 0;min-height:46px}
+#page-home .hero{min-height:0;padding:24px 28px}
+#page-home .hero h1{font-size:clamp(30px,3.3vw,46px);line-height:1.12}
+#page-home .hero p:not(.eyebrow){margin:10px 0 8px}
+#page-home .stats{margin:14px 0 18px}
+#page-home .activity-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+#page-home .activity-grid>:last-child{grid-column:auto}
+#page-home .activity-panel{min-width:0;padding:14px;display:flex;flex-direction:column;align-items:flex-start}
+#page-home .activity-panel p{margin:5px 0 12px}
+#page-home .activity-panel button{margin-top:auto;max-width:100%;white-space:normal;text-align:left}
+#page-home .activity-bars{height:64px;width:100%;margin-top:auto}
+#page-home .activity-panel .track{width:100%}
+#page-home .ux-section{padding:12px;margin:12px 0}
+#page-home .mode-card{min-height:94px;column-gap:10px;align-items:center}
+#page-home .mode-card strong,#page-home .mode-card small{overflow-wrap:anywhere}
+.section-tabs{gap:4px}
+.section-tabs button{min-width:0;white-space:normal;overflow-wrap:anywhere;min-height:42px}
+.review-side,.training-side,.appearance-options,.appearance-preview{min-width:0}
+#page-review .review-board-panel{scroll-margin-top:12px}
+body.lab-focus .shell{grid-template-columns:minmax(0,1fr)}
+body.lab-focus .shell>.sidebar{display:none!important}
+body.lab-focus .shell>main{max-width:1400px}
+@media(max-width:1100px){.shell,.training-view .shell{grid-template-columns:180px minmax(0,1fr)}}
+@media(max-width:850px){
+ .shell,.training-view .shell{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+ .shell>.sidebar,.training-view .shell>.sidebar{padding:6px 8px;display:block;overflow:visible;border-right:0;border-bottom:1px solid var(--line)}
+ .sidebar .brand,.sidebar .nav-label,.sidebar .sidebar-end{display:none}
+ .shell>.sidebar nav{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));width:100%;gap:4px}
+ .shell>.sidebar nav button{min-width:0;min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:5px 2px;font-size:11px;text-align:center;white-space:normal;line-height:1.2}
+ .shell>.sidebar nav button span{font-size:19px;line-height:1;width:auto}
+ .shell>.sidebar nav button[aria-current=page]{box-shadow:inset 0 -2px var(--accent)}
+ .shell>main,.training-view .shell>main{scrollbar-gutter:auto}
+ #page-home .hero{padding:20px}
+ #page-home .activity-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #page-home .activity-grid>:last-child{grid-column:1/-1}
+ .training-view .shell>main{display:block;overflow-y:auto;padding-top:8px;padding-bottom:24px}
+ .training-view #page-train{display:block;min-height:0}
+ .training-view #page-train .workspace{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+ .training-view #page-train .trainer{padding:4px 0}
+ .training-view .training-side{height:auto;max-height:none}
+ .training-view .training-side #sessionPane,.training-view .training-side #filterPane,.training-view .session-extra{overflow:visible;max-height:none}
+ .training-view .training-side #sessionPane{display:block}
+ .training-view .training-side #filterPane .filter-actions{position:static}
+ .training-view #page-train .board-frame{max-width:min(100%,640px)}
+ .review-board-panel,.appearance-preview{position:static}
+ body.lab-focus .shell{grid-template-rows:minmax(0,1fr)}
+}
+@media(max-width:480px){
+ .shell>.sidebar nav button{font-size:10px;min-height:50px}
+ .shell>.sidebar nav button span{font-size:18px}
+ #page-home .activity-grid{grid-template-columns:minmax(0,1fr)}
+ #page-home .activity-grid>:last-child{grid-column:auto}
+ #page-home .hero{padding:16px}
+ #page-home .hero h1{font-size:30px}
+ #page-home .hero-piece{opacity:.10}
+ #page-home .mode-card{grid-template-columns:36px minmax(0,1fr);min-height:76px}
+}
+@media(max-width:350px){.shell>.sidebar nav{grid-template-columns:repeat(3,minmax(0,1fr))}}
