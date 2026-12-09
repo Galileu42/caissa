@@ -250,7 +250,8 @@ def profile_write(body):
         if revision!=body['revision']: return {'conflict':True,'revision':revision}
         c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,row[1] if row else None))
         c.commit()
-        return {'revision':revision+1,'saved':True}
+        backup=daily_profile_backup(row[1] if row else payload)
+        return {'revision':revision+1,'saved':True,'backup':backup}
 
 def storage_info():
     def size(path):
@@ -330,6 +331,142 @@ def chess_games(name,month):
     games.sort(key=lambda g:g['end_time'],reverse=True)
     return {'username':name,'month':month,'games':games}
 
+
+# Persistent review cache and daily profile snapshots. Disk failures do not block analysis.
+def daily_profile_backup(payload):
+    try:
+        directory=DATA/'backups';directory.mkdir(parents=True,exist_ok=True)
+        dest=directory/('profile-'+datetime.now(timezone.utc).date().isoformat()+'.json')
+        if not dest.exists():
+            temp=dest.with_suffix('.tmp')
+            with temp.open('w',encoding='utf-8') as f:
+                f.write(payload);f.flush();os.fsync(f.fileno())
+            os.replace(temp,dest)
+        for old in sorted(directory.glob('profile-????-??-??.json'),reverse=True)[14:]:
+            old.unlink(missing_ok=True)
+        return True
+    except OSError:return False
+
+def profile_backups():
+    directory=DATA/'backups'
+    return {'directory':str(directory),'dates':[p.stem[8:] for p in sorted(directory.glob('profile-????-??-??.json'),reverse=True)]}
+
+def profile_backup_read(date):
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',date):raise ValueError('Data inválida')
+    path=DATA/'backups'/('profile-'+date+'.json')
+    if not path.is_file():raise ValueError('Backup não encontrado')
+    return json.loads(path.read_text(encoding='utf-8'))
+
+def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
+    if not isinstance(fens,list) or not 1<=len(fens)<=4:raise ValueError('Bloco de revisão deve ter 1 a 4 posições')
+    for fen in fens:engine.validate_fen(fen)
+    if type(multipv) is not int or multipv not in (1,3):raise ValueError('Variantes de revisão inválidas')
+    if threads is not None and (type(threads) is not int or not 1<=threads<=min(16,os.cpu_count() or 1)):raise ValueError('Quantidade de threads indisponível')
+    if hash_mb is not None and (type(hash_mb) is not int or hash_mb not in (128,256,512,1024)):raise ValueError('Memória Hash inválida')
+    depth=max(8,min(22,int(depth)))
+    path=engine.binary()
+    if not path:return engine.analyze_batch(fens,depth,multipv,threads,hash_mb)
+    stat=Path(path).stat()
+    identity=[str(Path(path).resolve()),stat.st_size,stat.st_mtime_ns,updates.version(),depth,multipv,threads,hash_mb]
+    keys=[json.dumps(identity+[fen],separators=(',',':')) for fen in fens]
+    db=DATA/'review-cache.sqlite'
+    hits={}
+    try:
+        with closing(sqlite3.connect(db,timeout=5)) as c:
+            c.execute('CREATE TABLE IF NOT EXISTS evaluations(k TEXT PRIMARY KEY,payload TEXT NOT NULL,used INTEGER NOT NULL)')
+            for key in set(keys):
+                row=c.execute('SELECT payload FROM evaluations WHERE k=?',(key,)).fetchone()
+                if row:
+                    value=json.loads(row[0])
+                    if value.get('lines') and all(x.get('depth',0)>=depth for x in value['lines']):
+                        hits[key]=value
+                        c.execute('UPDATE evaluations SET used=? WHERE k=?',(time.time_ns(),key))
+            c.commit()
+    except (sqlite3.Error,OSError,ValueError,TypeError):hits={}
+    missing=list(dict.fromkeys(key for key in keys if key not in hits))
+    if missing:
+        values=engine.analyze_batch([fens[keys.index(k)] for k in missing],depth,multipv,threads,hash_mb)
+        hits.update(zip(missing,values))
+        try:
+            with closing(sqlite3.connect(db,timeout=5)) as c:
+                c.execute('CREATE TABLE IF NOT EXISTS evaluations(k TEXT PRIMARY KEY,payload TEXT NOT NULL,used INTEGER NOT NULL)')
+                for key,value in zip(missing,values):
+                    if value.get('lines') and all(x.get('depth',0)>=depth for x in value['lines']):
+                        c.execute('INSERT OR REPLACE INTO evaluations VALUES(?,?,?)',(key,json.dumps(value,separators=(',',':')),time.time_ns()))
+                c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 4096)')
+                c.commit()
+        except (sqlite3.Error,OSError,ValueError,TypeError):pass
+    return [hits[k] for k in keys]
+
+# External queries are explicit and restricted to the official public services.
+class StudyRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        if urlparse(newurl).scheme!='https' or urlparse(newurl).hostname!=urlparse(req.full_url).hostname:
+            raise ValueError('Redirecionamento externo bloqueado')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def study_online(base,fen):
+    from urllib.parse import urlencode
+    engine.validate_fen(fen)
+    url=base+'?'+urlencode({'fen':fen})
+    opener=urllib.request.build_opener(StudyRedirect())
+    try:
+        with opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version(),'Accept':'application/json'}),timeout=15) as r:
+            raw=r.read(2*1024*1024+1)
+        if len(raw)>2*1024*1024:raise ValueError('Resposta externa excede o limite')
+        d=json.loads(raw)
+    except urllib.error.HTTPError as e:raise ValueError('Serviço externo indisponível (HTTP '+str(e.code)+')') from None
+    except urllib.error.URLError as e:raise ValueError('Serviço externo indisponível; verifique a conexão') from None
+    if not isinstance(d,dict):raise ValueError('Resposta externa inválida')
+    return d
+
+def study_masters(fen):
+    d=study_online('https://explorer.lichess.ovh/masters',fen)
+    rows=[]
+    for m in d.get('moves',[])[:30]:
+        if not isinstance(m,dict) or not re.fullmatch(r'[a-h][1-8][a-h][1-8][qrbn]?',str(m.get('uci',''))):continue
+        if not all(type(m.get(k)) is int and m[k]>=0 for k in ('white','draws','black')):continue
+        rows.append({k:m[k] for k in ('uci','white','draws','black')})
+    opening=d.get('opening') or {}
+    return {'source':'Lichess Masters','opening':str(opening.get('name',''))[:150] if isinstance(opening,dict) else '', 'moves':rows}
+
+def study_tablebase(fen,online=False):
+    engine.validate_fen(fen)
+    parts=fen.split()
+    if parts[2]!='-' or sum(x.isalpha() for x in parts[0])>7:
+        raise ValueError('Syzygy exige até sete peças e nenhum direito de roque')
+    if online:
+        d=study_online('https://tablebase.lichess.ovh/standard',fen)
+        return {'source':'Lichess Syzygy online','category':str(d.get('category','unknown')),'dtz':d.get('dtz'),'moves':[{'uci':m.get('uci'),'category':m.get('category'),'dtz':m.get('dtz')} for m in d.get('moves',[])[:218] if isinstance(m,dict) and re.fullmatch(r'[a-h][1-8][a-h][1-8][qrbn]?',str(m.get('uci','')))]}
+    directory=DATA/'syzygy'
+    if not directory.is_dir():raise ValueError('Para consulta offline, coloque as tabelas Syzygy em '+str(directory))
+    try:
+        import chess
+        import chess.syzygy
+    except ImportError:raise ValueError('Consulta local requer o pacote python-chess (pip install python-chess)') from None
+    board=chess.Board(fen)
+    if not board.is_valid():raise ValueError('Posição ilegal')
+    categories={-2:'loss',-1:'blessed-loss',0:'draw',1:'cursed-win',2:'win'}
+    try:
+        with chess.syzygy.open_tablebase(str(directory)) as tb:
+            def probe(b):
+                if b.is_checkmate():return 'loss',0
+                if b.is_stalemate() or b.is_insufficient_material():return 'draw',0
+                try:wdl=categories[tb.probe_wdl(b)]
+                except KeyError:return 'unknown',None
+                try:dtz=tb.probe_dtz(b)
+                except KeyError:dtz=None
+                return wdl,dtz
+            category,dtz=probe(board);rows=[]
+            if category=='unknown':raise ValueError('Tabela necessária não instalada para essa posição')
+            for move in list(board.legal_moves):
+                board.push(move)
+                try:c,d=probe(board);rows.append({'uci':move.uci(),'category':c,'dtz':d})
+                finally:board.pop()
+            return {'source':'Syzygy local','category':category,'dtz':dtz,'moves':rows}
+    except OSError as e:raise ValueError('Não foi possível ler as tabelas Syzygy locais: '+str(e)) from None
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
@@ -341,6 +478,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path=='/api/status': return self.reply(status())
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/profile/backups': return self.reply(profile_backups())
+            if u.path=='/api/profile/backup': return self.reply(profile_backup_read(parse_qs(u.query).get('date',[''])[0]))
             if u.path=='/favicon.ico':
                 from launcher import icon_file
                 data=icon_file().read_bytes();self.send_response(200);self.send_header('Content-Type','image/x-icon');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
@@ -371,10 +510,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/update/download': return self.reply(updates.download())
             if self.path=='/api/update/restart': return self.reply(request_restart())
             if self.path=='/api/engine/install': return self.reply(engine.start_install())
+            if self.path in ('/api/study/masters','/api/study/tablebase'):
+                if size>2048: return self.send_error(413)
+                d=json.loads(self.rfile.read(size))
+                return self.reply(study_masters(d['fen']) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
             if self.path=='/api/analyze/batch':
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
-                return self.reply({'results':engine.analyze_batch(d['fens'],d.get('depth',14),d.get('multipv',3),d.get('threads'),d.get('hash_mb'))})
+                return self.reply({'results':cached_review_batch(d['fens'],d.get('depth',14),d.get('multipv',3),d.get('threads'),d.get('hash_mb'))})
             if self.path in ('/api/update/config','/api/analyze'):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
