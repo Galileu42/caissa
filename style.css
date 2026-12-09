@@ -434,3 +434,57 @@ body.lab-focus .shell>main{max-width:1400px}
 @media(max-width:850px){#page-review .review-workspace{grid-template-columns:minmax(0,1fr)}#page-review .review-board-frame{max-width:min(100%,640px)}}
 @media(max-width:480px){.review-coach{padding:9px;gap:5px}.review-coach-avatar{flex-basis:30px;height:30px;font-size:21px}.review-coach-title strong{font-size:14px}.review-coach-message{font-size:13px}.review-coach-actions button{min-height:40px}}
 @media(pointer:coarse){.review-coach-actions button{min-height:44px}.review-coach-details summary{display:flex;align-items:center;min-height:36px}}
+
+
+/* Academy dashboard: goal history, readable skill cards and actionable themes. */
+#academyOverview #academySkills{grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:10px}
+.dash-skill,.dash-panel,.dash-metric,.dash-calendar-card,.dash-theme-row{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
+.dash-skill{padding:13px;display:grid;gap:8px}
+.dash-skill-head,.dash-heading,.dash-inline,.dash-goal{display:flex;align-items:center;gap:12px}
+.dash-skill-value{font-size:24px;line-height:1.2;font-variant-numeric:tabular-nums}
+.dash-icon{display:inline-grid;flex:none;place-items:center;width:34px;height:34px;border-radius:9px;background:color-mix(in srgb,var(--accent) 16%,var(--panel));color:var(--accent);font-size:21px;line-height:1}
+.academy-dashboard{display:grid;gap:16px;margin:16px 0}
+.dash-panel{padding:clamp(12px,2vw,20px);background:var(--panel)}
+.dash-heading{align-items:flex-start;margin-bottom:16px}
+.dash-heading h3{margin:0;font-size:clamp(16px,2vw,21px)}
+.dash-heading p,.dash-help p{margin:3px 0;color:var(--muted);font-size:13px}
+.dash-calendar-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px}
+.dash-metrics{display:grid;gap:8px}
+.dash-metric{display:grid;gap:7px;padding:12px}
+.dash-metric strong{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.dash-metric small,.dash-skill small,.dash-theme-row small{display:block;color:var(--muted);font-size:12px}
+.dash-inline,.dash-goal{display:flex;justify-content:space-between;flex-wrap:wrap}
+.dash-goal select,.dash-sort select{width:auto;max-width:100%;margin:0}
+.dash-metric progress{width:100%;height:9px;accent-color:var(--accent)}
+.dash-calendar-card{padding:12px;background:var(--panel);align-self:start}
+#labCalendarRange{display:block;text-align:center;margin:4px 0 12px;font-size:13px}
+.dash-weekdays,#labCalendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dash-weekdays span{font-size:11px;text-align:center;color:var(--muted)}
+#labCalendar{margin:6px 0 12px}
+#labCalendar .lab-day{min-width:0;width:100%;min-height:34px;margin:0;padding:5px 0;border-radius:7px;color:var(--text);font-size:12px}
+#labCalendar .lab-day[data-level="1"],.dash-legend i[data-level="1"]{background:color-mix(in srgb,var(--accent) 30%,var(--panel));color:var(--text)}
+#labCalendar .lab-day[data-level="3"],.dash-legend i[data-level="3"]{background:var(--accent);color:var(--onaccent)}
+#labCalendar .lab-day[aria-current="date"],.dash-legend i.dash-today{border:2px solid var(--accent)}
+#labCalendar .lab-day[aria-pressed="true"]{outline:2px solid var(--text);outline-offset:-4px}
+.dash-legend{display:flex;flex-wrap:wrap;gap:7px 12px;font-size:11px;color:var(--muted)}
+.dash-legend span{display:inline-flex;align-items:center;gap:5px}
+.dash-legend i{display:inline-block;width:12px;height:12px;border:1px solid var(--line);border-radius:3px;background:var(--panel2)}
+.dash-day-detail{font-size:12px;margin:12px 0 0;min-height:2.8em}
+.dash-help{margin-top:12px;color:var(--muted);font-size:12px}
+.dash-help summary{cursor:pointer;color:var(--text);font-weight:600}
+.dash-focus{background:color-mix(in srgb,var(--accent) 10%,var(--panel));border:1px solid var(--line);padding:10px 12px;border-radius:9px;font-size:13px}
+.dash-sort{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin:12px 0}
+.dash-sort label{font-size:12px;color:var(--muted)}
+.dash-theme-row,.dash-theme-head{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.1fr) minmax(0,1fr) minmax(0,.85fr) minmax(0,.75fr) auto;align-items:center;gap:12px;padding:10px}
+.dash-theme-head{font-size:11px;color:var(--muted)}
+#labWeaknesses{display:grid;gap:6px}
+.dash-theme-name,.dash-theme-accuracy,.dash-theme-stat{min-width:0;overflow-wrap:anywhere}
+.dash-theme-accuracy strong,.dash-theme-stat span{font-variant-numeric:tabular-nums}
+.dash-theme-row button{margin:0;padding:6px 10px;white-space:nowrap;font-size:12px}
+.dash-bar{height:7px;border-radius:6px;background:var(--line);overflow:hidden;margin:4px 0}
+.dash-bar span{display:block;height:100%;border-radius:inherit;background:var(--accent)}
+.dash-bar[data-tone="low"] span{background:#d97578}.dash-bar[data-tone="mid"] span{background:#d5a75f}
+.dash-theme-row .dash-mobile-label{display:none}
+.dash-empty{padding:16px;color:var(--muted);text-align:center}
+@media(max-width:1050px){.dash-calendar-layout{grid-template-columns:1fr}.dash-theme-head{display:none}.dash-theme-row{grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}.dash-theme-name{grid-column:span 2}.dash-theme-row .dash-mobile-label{display:block}.dash-theme-row button{justify-self:start}}
+@media(max-width:460px){.dash-theme-row{grid-template-columns:repeat(2,minmax(0,1fr))}.dash-theme-name{grid-column:1/-1}.dash-sort{justify-content:flex-start}.dash-calendar-card{padding:8px}.dash-weekdays span{font-size:10px}.dash-legend{gap:6px 8px}.dash-heading{gap:8px}.dash-goal select{max-width:100%}}

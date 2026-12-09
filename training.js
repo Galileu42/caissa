@@ -106,6 +106,15 @@ function recentThemeStats(history,now=Date.now(),days=30){
  for(const t of new Set((h.puzzle.themes||'').split(' ').filter(Boolean))){const r=out[t]||{n:0,correct:0,seconds:0,timed:0};r.n++;r.correct+=+!!h.ok;if(Number.isFinite(h.seconds)&&h.seconds>=0){r.seconds+=h.seconds;r.timed++}out[t]=r}}
  return Object.entries(out).map(([theme,r])=>{const p=r.correct/r.n,z=1.96,d=1+z*z/r.n,center=(p+z*z/(2*r.n))/d,margin=z*Math.sqrt(p*(1-p)/r.n+z*z/(4*r.n*r.n))/d;return {theme,n:r.n,correct:r.correct,accuracy:Math.round(p*100),lower:Math.max(0,Math.round((center-margin)*100)),upper:Math.min(100,Math.round((center+margin)*100)),meanSeconds:r.timed?Math.round(r.seconds/r.timed):null}}).sort((a,b)=>b.n-a.n);
 }
+
+function goalSummary(days,goal){
+ const target=goal*60,completed=days.filter(x=>x.seconds>=target).length;
+ let i=days.length-1,streak=0;
+ if(i>=0&&days[i].seconds<target)i--;
+ for(;i>=0&&days[i].seconds>=target;i--)streak++;
+ return {completed,streak,remaining:Math.max(0,target-(days.at(-1)?.seconds||0))};
+}
+
 function studyCalendar(history,drills,days=35,now=new Date()){
  const dates=new Map();const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
  for(let i=days-1;i>=0;i--){const d=new Date(now);d.setDate(d.getDate()-i);dates.set(key(d),{date:key(d),attempts:0,seconds:0})}
@@ -177,7 +186,7 @@ function ratingHistory(history,limit=0,now=Date.now()){
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
  return Number(limit)>0?rows.slice(-Number(limit)):rows;
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges,recentThemeStats,studyCalendar,splitPGNGames,candidateFeedback,extraLessons,classicGames,classicPGN,unifiedStudySearch};if(typeof module!=='undefined')module.exports=root.Training;
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges,recentThemeStats,studyCalendar,goalSummary,splitPGNGames,candidateFeedback,extraLessons,classicGames,classicPGN,unifiedStudySearch};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);
 
 // Academy Lab: isolated extension using existing chess, profile and review interfaces.
@@ -250,9 +259,67 @@ globalThis.CaissaLab=function academyLab(){
  // Alternative grading for personal calculation exercises; never pretend a different line is proved equivalent.
  const alt=button('Avaliar primeiro lance alternativo com Stockfish',async()=>{const x=academyDrill;if(!x||!['error','calculation'].includes(x.kind)||labBusy||reviewBusy||reviewLiveActive||busy||enginePracticeSide||analysisRunning)return;try{const p=C.parse(x.fen),m=legalMove(p,$('academyAnswer').value.trim().split(/\s+/)[0]),ref=C.legal(p).find(y=>C.key(y)===x.solution[0]);if(!m||!ref)throw Error('Informe o primeiro lance legal.');const settings={threads:Number($('reviewThreads').value),hash:Number($('reviewHash').value),engine:$('engineStatus').textContent};labBusy=true;alt.disabled=true;const q=C.apply(p,m),scores=await reviewBlock([p,q],Number($('reviewDepth').value),settings);if(academyDrill!==x)return;const r=reviewModel.candidateFeedback(scores[0].lines[0],scores[1].lines[0]);$('academyDrillResult').textContent=r.label+' · '+Math.round(r.loss*100)+' pp · resposta '+reviewLineSAN(q,scores[1].lines[0])+'. Avalia apenas o primeiro lance, não toda a linha.'}catch(e){$('academyDrillResult').textContent=e.message}finally{labBusy=false;alt.disabled=false}});$('academyCheck').after(alt);
  // Theme statistics and calendar with observed training durations.
- const analytics=el('div','','storage-location');analytics.innerHTML='<h3>Calendário e metas</h3><label for="labGoal">Meta diária (minutos)</label><select id="labGoal"><option>15</option><option>30</option><option>60</option><option>120</option></select><div id="labCalendar" class="lab-calendar"></div><p id="labGoalStatus"></p><h3>Erros recorrentes · últimos 30 dias</h3><div id="labWeaknesses"></div><p class="muted">Intervalos binomiais de Wilson de 95%; amostras de problemas distintos, não rating competitivo.</p>';$('academySkills').after(analytics);
- function analyticsRender(){const a=prefs(),goal=Number(a.goal||30),days=reviewModel.studyCalendar(stats.history,d().drills);$('labGoal').value=String(goal);$('labCalendar').replaceChildren(...days.map(x=>{const b=el('div',x.date.slice(-2),'lab-day');b.title=x.date+' · '+x.attempts+' tentativas · '+Math.round(x.seconds/60)+' min';b.dataset.level=x.seconds>=goal*60?'3':x.attempts>0?'1':'0';return b}));const today=days.at(-1);$('labGoalStatus').textContent='Hoje: '+Math.round(today.seconds/60)+' / '+goal+' min registrados. '+days.filter(x=>x.seconds>=goal*60).length+' dias de meta cumprida em 35 dias.';const rows=reviewModel.recentThemeStats(stats.history).filter(x=>x.n>=3).sort((a,b)=>a.accuracy-b.accuracy||b.n-a.n).slice(0,12);$('labWeaknesses').replaceChildren(...rows.map(x=>text(themeName(x.theme)+' · '+x.accuracy+'% ('+x.lower+'–'+x.upper+'%) · '+x.n+' · '+(x.meanSeconds===null?'sem tempo':x.meanSeconds+' s'))));if(!rows.length)$('labWeaknesses').append(text('Ainda não há três problemas distintos recentes de um tema.'))}
- const ar=academyRender;academyRender=function(){ar();analyticsRender()};$('labGoal').onchange=()=>{prefs().goal=Number($('labGoal').value);save();analyticsRender()};
+
+ const analytics=el('div','','academy-dashboard');
+ analytics.innerHTML='<section class="dash-panel"><header class="dash-heading"><span class="dash-icon" aria-hidden="true">▦</span><div><h3>Calendário e metas</h3><p>Acompanhe a regularidade do seu estudo e a meta diária.</p></div></header><div class="dash-calendar-layout"><div class="dash-metrics"><div class="dash-metric dash-goal"><div><label for="labGoal">Meta diária</label><small>Tempo de treino registrado por dia</small></div><select id="labGoal"><option value="15">15 min</option><option value="30">30 min</option><option value="60">60 min</option><option value="120">120 min</option></select></div><div class="dash-metric"><div><small>Hoje</small><strong id="labGoalStatus"></strong></div><progress id="labGoalProgress" aria-label="Progresso da meta de hoje"></progress><small id="labGoalRemaining"></small></div><div class="dash-metric dash-inline"><div><small>Sequência de metas</small><strong id="labGoalStreak"></strong></div><span aria-hidden="true" class="dash-icon">↗</span></div><div class="dash-metric"><div><small>Últimos 35 dias</small><strong id="labGoalDays"></strong></div><progress id="labGoalHistory" max="35" aria-label="Dias com meta atingida"></progress><small>Dias com a meta atual atingida</small></div></div><div class="dash-calendar-card"><strong id="labCalendarRange"></strong><div class="dash-weekdays" aria-hidden="true"><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div><div id="labCalendar" class="lab-calendar" aria-label="Histórico dos últimos 35 dias"></div><div class="dash-legend"><span><i data-level="0"></i>Sem registro</span><span><i data-level="1"></i>Treinou</span><span><i data-level="3"></i>Meta atingida</span><span><i class="dash-today"></i>Hoje</span></div><p id="labDayDetail" class="dash-day-detail" role="status"></p></div></div><details class="dash-help"><summary>Como o tempo é contado?</summary><p>Somamos a duração registrada de exercícios e práticas concluídas. Não é o tempo total com o aplicativo aberto. Ao mudar a meta, o calendário é recalculado usando a nova meta.</p></details></section><section class="dash-panel"><header class="dash-heading"><span class="dash-icon" aria-hidden="true">◎</span><div><h3>Pontos a melhorar</h3><p>Acertos sem ajuda nos primeiros testes de problemas distintos, nos últimos 30 dias.</p></div></header><p id="labFocusSuggestion" class="dash-focus"></p><div class="dash-sort"><label for="labThemeSort">Ordenar por</label><select id="labThemeSort"><option value="accuracy">Menor taxa de acertos</option><option value="errors">Mais erros</option><option value="attempts">Mais tentativas</option></select></div><div class="dash-theme-head" aria-hidden="true"><span>Tema</span><span>Acertos</span><span>Faixa de confiança</span><span>Tentativas</span><span>Tempo médio</span><span></span></div><div id="labWeaknesses"></div><details class="dash-help"><summary>Como interpretar os números?</summary><p>Acertos: percentual de problemas resolvidos sem erro ou ajuda. Faixa de confiança: intervalo de Wilson de 95%, uma estimativa da incerteza da taxa de acertos. Quanto menor a amostra, maior a incerteza. Tempo médio: duração dos exercícios com tempo registrado. Um problema pode ter vários temas; por isso os totais não devem ser somados. Estes dados não são Elo competitivo.</p></details><p id="labThemeMessage" role="status" class="muted"></p></section>';
+ $('academySkills').after(analytics);
+ let chosenDay=null,themeBusy=false;
+ const dateOf=s=>new Date(s+'T12:00:00'),dateLabel=s=>dateOf(s).toLocaleDateString('pt-BR',{day:'numeric',month:'short',year:'numeric'});
+ const count=(n,one,many)=>n+' '+(n===1?one:many);
+ function bar(value){const wrap=el('div','','dash-bar');const fill=el('span');fill.style.width=Math.max(0,Math.min(100,value))+'%';wrap.dataset.tone=value<60?'low':value<80?'mid':'high';wrap.append(fill);return wrap}
+ function renderSkillCards(){
+  const icons={'Tática':'♞','Cálculo':'↗','Aberturas':'▤','Finais':'♔','Estratégia':'◇','Defesa':'⛨'};
+  $('academySkills').replaceChildren(...academyMetrics().map(x=>{
+   const card=el('article','','dash-skill'),head=el('div','','dash-skill-head');
+   head.append(el('span',icons[x.name]||'◇','dash-icon'),el('strong',x.name));
+   const value=el('strong',x.accuracy===null?'—':x.accuracy+'%','dash-skill-value');
+   card.append(head,value);
+   if(x.accuracy!==null)card.append(bar(x.accuracy));
+   card.append(el('small',x.n?count(x.n,'tentativa','tentativas')+' · '+(x.n<10?'Amostra pequena':x.accuracy>=80?'Bom desempenho observado':'A desenvolver'):'Ainda sem dados'));
+   return card;
+  }));
+ }
+ function analyticsRender(){
+  renderSkillCards();
+  const goal=[15,30,60,120].includes(Number(prefs().goal))?Number(prefs().goal):30;
+  const days=reviewModel.studyCalendar(stats.history,d().drills),today=days.at(-1),summary=reviewModel.goalSummary(days,goal);
+  $('labGoal').value=String(goal);$('labGoalStatus').textContent=Math.floor(today.seconds/60)+' / '+goal+' min';
+  $('labGoalProgress').max=goal*60;$('labGoalProgress').value=Math.min(today.seconds,goal*60);
+  $('labGoalRemaining').textContent=summary.remaining===0?'Meta de hoje atingida!':'Faltam '+Math.ceil(summary.remaining/60)+' min para a meta.';
+  $('labGoalStreak').textContent=count(summary.streak,'dia','dias');$('labGoalDays').textContent=summary.completed+' / '+days.length+' dias';$('labGoalHistory').value=summary.completed;
+  $('labCalendarRange').textContent=dateLabel(days[0].date)+' – '+dateLabel(today.date);
+  if(!days.some(x=>x.date===chosenDay))chosenDay=today.date;
+  const calendar=$('labCalendar');calendar.replaceChildren();
+  const offset=(dateOf(days[0].date).getDay()+6)%7;
+  for(let i=0;i<offset;i++){const spacer=el('span');spacer.setAttribute('aria-hidden','true');calendar.append(spacer)}
+  function pickDay(x){
+   chosenDay=x.date;for(const b of calendar.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.date===chosenDay));
+   $('labDayDetail').textContent=dateLabel(x.date)+' · '+count(x.attempts,'atividade','atividades')+' · '+Math.floor(x.seconds/60)+' min · '+(x.seconds>=goal*60?'Meta atingida':x.attempts?'Meta não atingida':'Sem registro');
+  }
+  for(const x of days){
+   const b=el('button',x.date.slice(-2),'lab-day');b.type='button';b.dataset.date=x.date;b.dataset.level=x.seconds>=goal*60?'3':x.attempts>0?'1':'0';
+   if(x.date===today.date)b.setAttribute('aria-current','date');
+   b.setAttribute('aria-label',dateLabel(x.date)+' · '+count(x.attempts,'atividade','atividades')+' · '+Math.floor(x.seconds/60)+' min');b.onclick=()=>pickDay(x);calendar.append(b);
+  }
+  pickDay(days.find(x=>x.date===chosenDay));
+  const all=reviewModel.recentThemeStats(stats.history),sort=$('labThemeSort').value,errors=x=>x.n-x.correct;
+  const focus=all.filter(x=>x.n>=10&&errors(x)>0).sort((a,b)=>a.accuracy-b.accuracy||errors(b)-errors(a))[0];
+  $('labFocusSuggestion').textContent=focus?'Foco sugerido: '+themeName(focus.theme)+' · '+errors(focus)+' erros em '+focus.n+' problemas.':all.length?'Continue treinando. Ainda não há uma amostra de 10 problemas com erros em um tema para sugerir foco.':'Resolva alguns problemas para receber um diagnóstico personalizado.';
+  const rows=all.slice().sort((a,b)=>(sort==='errors'?errors(b)-errors(a):sort==='attempts'?b.n-a.n:a.accuracy-b.accuracy)||b.n-a.n).slice(0,12);
+  const list=$('labWeaknesses');list.replaceChildren();
+  if(!rows.length)list.append(el('p','Seus temas aparecerão aqui depois dos primeiros exercícios.','dash-empty'));
+  for(const x of rows){
+   const row=el('article','','dash-theme-row'),theme=el('div','','dash-theme-name'),accuracy=el('div','','dash-theme-accuracy'),interval=el('div','','dash-theme-stat'),attempts=el('div','','dash-theme-stat'),duration=el('div','','dash-theme-stat');
+   theme.append(el('strong',themeName(x.theme)),el('small',x.n<10?'Amostra pequena':errors(x)===0?'Sem erros registrados':count(errors(x),'erro','erros')));
+   accuracy.append(el('small','Acertos','dash-mobile-label'),el('strong',x.accuracy+'%'),bar(x.accuracy));
+   interval.append(el('small','Faixa de confiança','dash-mobile-label'),el('span',x.lower+'–'+x.upper+'%'));
+   attempts.append(el('small','Tentativas','dash-mobile-label'),el('span',x.correct+'/'+x.n+' certos'));
+   duration.append(el('small','Tempo médio','dash-mobile-label'),el('span',x.meanSeconds===null?'—':x.meanSeconds+' s'));
+   const train=button('Treinar',async()=>{if(themeBusy)return;themeBusy=true;train.disabled=true;try{$('labThemeMessage').textContent='Buscando exercícios de '+themeName(x.theme)+'…';const p=await academyPuzzles(20,[x.theme]);if($('page-academy').hidden||$('academyOverview').hidden)return;if(!p.length)throw Error('Não há exercícios desse tema na faixa atual.');startSession(p,'normal');$('labThemeMessage').textContent=''}catch(e){$('labThemeMessage').textContent=e.message}finally{themeBusy=false;train.disabled=false}});
+   train.setAttribute('aria-label','Treinar '+themeName(x.theme));row.append(theme,accuracy,interval,attempts,duration,train);list.append(row);
+  }
+ }
+ const ar=academyRender;academyRender=function(){ar();analyticsRender()};$('labGoal').onchange=()=>{prefs().goal=Number($('labGoal').value);save();analyticsRender()};$('labThemeSort').onchange=analyticsRender;
  // Token is ephemeral, transmitted to local API only on a master query, never saved in the profile.
  const token=el('input');token.type='password';token.id='labLichessToken';token.autocomplete='off';token.placeholder='Opcional · token Lichess';$('academyMasters').after(token);
  const oldMasters=$('academyMasters').onclick;$('academyMasters').onclick=async()=>{if(!token.value.trim()){await oldMasters();return}const root=$('academyMastersResult');root.textContent='Consultando Lichess Masters…';try{const g=reviewModel.parseReviewPGN($('academyExplorerLine').value,C,START_FEN),p=g.positions.at(-1),r=await api('/api/study/masters',{fen:C.fen(p),token:token.value.trim()});root.replaceChildren(el('h3',r.source+(r.opening?' · '+r.opening:'')));for(const x of r.moves||[]){const m=C.legal(p).find(y=>C.key(y)===x.uci);if(m)root.append(button(C.san(p,m)+' · '+(x.white+x.draws+x.black)+' partidas · '+x.white+' B / '+x.draws+' E / '+x.black+' P',()=>{$('academyExplorerLine').value=[...g.moves.map(x=>x.uci),x.uci].join(' ');academyExplorer();$('academyMasters').click()}))}if(!r.moves?.length)root.append(text('Nenhum lance registrado.'))}catch(e){root.textContent=e.message}};
