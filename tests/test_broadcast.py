@@ -170,6 +170,70 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.recent_preferences(),(False,'testtoken_12345'))
             self.assertFalse(server.recent_config({'enabled':True,'token':''})['token_configured'])
 
+    def test_catalogue_index_filters_and_repertoire(self):
+        pgn=PGN.replace('[Result "1-0"]','[Result "1-0"]\n[WhiteElo "2550"]\n[BlackElo "2450"]\n[ECO "C20"]\n[Opening "King Pawn Game"]')
+        server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn,server.HIST_FOLDER)
+        self.assertEqual(server.catalogue_batch(chess.pgn,False),1)
+        self.assertEqual(server.catalogue_batch(chess.pgn,True),1)
+        self.assertEqual(server.catalogue_batch(chess.pgn,True),0)
+        stats=server.catalogue_status()
+        self.assertEqual((stats['metadata'],stats['indexed'],stats['total']),(1,1,1))
+        filtered=server.library_query({'player':['ALICE'],'color':['white'],'eco':['C20'],'rating':['2400'],'from':['2026'],'to':['2026']})
+        self.assertEqual(filtered['total'],1)
+        self.assertEqual(server.library_query({'rating':['2500']})['total'],0)
+        gid=filtered['rows'][0]['id']
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            board=chess.Board()
+            board.push_san('e4')
+            exact=server.library_positions({'fen':board.fen(),'indexed':True})
+            self.assertEqual((exact['rows'][0]['id'],exact['rows'][0]['ply']),(gid,1))
+            self.assertTrue(exact['indexed'])
+            pawns=server.library_positions({'fen':board.fen(),'mode':'pawns'})
+            self.assertEqual(pawns['rows'][0]['id'],gid)
+            material=server.library_positions({'fen':board.fen(),'mode':'material'})
+            self.assertEqual(material['rows'][0]['ply'],0)
+            self.assertEqual(server.catalogue_explorer({'fen':board.fen(),'name':'Alice','color':'white'})['moves'][0]['uci'],'e7e5')
+            self.assertEqual(server.catalogue_explorer({'fen':board.fen(),'name':'Alice','color':'black'})['moves'],[])
+            self.assertTrue(server.catalogue_watch({'fen':board.fen(),'label':'My opening','add':True})['saved'])
+        player=server.catalogue_player({'name':['Alice']})
+        self.assertEqual(player['results']['white']['wins'],1)
+        self.assertEqual(player['years'][0]['rating'],2550)
+        self.assertTrue(server.catalogue_collection({'id':gid,'name':'Favorites','add':True})['saved'])
+        self.assertEqual(server.library_query({'collection':['Favorites']})['total'],1)
+        self.assertEqual(server.catalogue_collections()['rows'][0]['games'],1)
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
+        self.assertEqual(server.library_query({'collection':['Favorites']})['total'],0)
+
+    def test_catalogue_saved_analysis_and_backup(self):
+        import json
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        row=server.library_query({})['rows'][0]
+        gid=row['id']
+        scores=[{'lines':[{'type':'cp','score':10,'depth':18,'pv':[]}]} for _ in range(5)]
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'catalogue_analysis_identity',return_value='engine-one'):
+            self.assertTrue(server.catalogue_analysis_save({'id':gid,'scores':scores})['saved'])
+            self.assertEqual(server.catalogue_analysis_read(gid)['scores'],scores)
+            self.assertTrue(server.catalogue_analysis_read(gid)['compatible'])
+            with self.assertRaises(ValueError):
+                server.catalogue_analysis_save({'id':gid,'scores':scores[:-1]})
+        with patch.object(server,'catalogue_analysis_identity',return_value='engine-two'):
+            self.assertFalse(server.catalogue_analysis_read(gid)['compatible'])
+        server.official_study_write({'id':gid,'pgn':PGN})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':True})
+        backup=server.catalogue_backup()
+        payload=json.loads(Path(backup['path']).read_text())
+        self.assertEqual(len(payload['studies']),1)
+        self.assertEqual(len(payload['collections']),1)
+        self.assertEqual(len(payload['analyses']),1)
+        self.assertNotIn('token',payload)
+
+    def test_catalogue_cross_source_duplicates_are_not_deleted(self):
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Other source')),None,None,chess.pgn,server.HIST_FOLDER)
+        server.catalogue_batch(chess.pgn,False)
+        self.assertEqual(server.catalogue_duplicates()['rows'][0]['n'],2)
+        self.assertEqual(server.library_query({})['total'],2)
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
