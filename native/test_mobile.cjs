@@ -23,5 +23,12 @@ const server=http.createServer((req,res)=>{const p=path.resolve(root,'.'+new URL
   await page.locator('.sidebar [data-nav=settings]').click();assert.equal((await snapshot()).scroll,0);
   await page.locator('.sidebar [data-nav=home]').click();assert.equal((await snapshot()).scroll,0);
  }
- console.log('Real Stockfish WASM, safe area, isolated content scroll and Android navigation passed');
+ await page.setViewportSize({width:800,height:1100});await page.locator('.sidebar [data-nav=review]').click();
+ await page.locator('#reviewPGN').fill('1.e4 e5 *');await page.locator('#reviewDepth').selectOption('10');await page.locator('#reviewRun').click();
+ await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor({timeout:120000});
+ await page.locator('#reviewNext').click();assert.match(await page.locator('#reviewCoach .review-coach-title strong').textContent(),/e4/);
+ assert.ok((await page.locator('#reviewCoach .review-coach-message').textContent()).length>15);
+ await page.locator('#reviewFirst').click();await page.locator('#reviewCoach button').filter({hasText:'Ver ideia do motor'}).click();await page.locator('#reviewVariationTools').waitFor();await page.locator('#reviewCoach button').filter({hasText:'Voltar à partida'}).click();
+ assert.equal(await page.locator('#reviewVariationTools').isVisible(),false);
+ console.log('Real Stockfish WASM, safe areas, navigation and coach review passed');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
