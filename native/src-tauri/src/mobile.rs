@@ -5,6 +5,7 @@ use rusqlite::{Connection,params,params_from_iter,types::Value as Sql};
 use sha2::{Digest,Sha256};
 use shakmaty::{fen::Fen,Chess,CastlingMode,Position};
 use shakmaty_syzygy::{Tablebase,AmbiguousWdl};
+#[cfg(target_os="android")]
 use tauri::Manager;
 type R<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 static DB_JOB: OnceLock<Mutex<Value>>=OnceLock::new();
@@ -16,6 +17,7 @@ fn set(slot:&OnceLock<Mutex<Value>>,v:Value){*job(slot).lock().unwrap()=v;}
 fn snap(slot:&OnceLock<Mutex<Value>>)->Value{job(slot).lock().unwrap().clone()}
 fn active(v:&Value)->bool{matches!(v["phase"].as_str(),Some("starting"|"manifest"|"download"|"import"|"indexing"|"verify"))}
 fn client()->R<reqwest::blocking::Client>{Ok(reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(30)).timeout(Duration::from_secs(7200)).redirect(reqwest::redirect::Policy::custom(|a|{if a.url().scheme()=="https"&&a.previous().len()<5{a.follow()}else{a.stop()}})).user_agent("Caissa Android/2.0").build()?)}
+#[cfg(target_os="android")]
 fn data(app:&tauri::AppHandle)->R<PathBuf>{let p=app.path().app_data_dir()?.join("library");fs::create_dir_all(&p)?;Ok(p)}
 fn size(p:&Path)->u64{p.metadata().map(|m|m.len()).unwrap_or(0)}
 fn free(p:&Path)->u64{fs2::available_space(p).unwrap_or(0)}
@@ -147,6 +149,7 @@ fn tablebase(p:&Path,body:&Value)->R<Value>{
  let mut rows=vec![];for m in pos.legal_moves(){let uci=shakmaty::uci::UciMove::from_move(m,CastlingMode::Standard).to_string();let next=pos.clone().play(m)?;let(c,d)=probe(&tb,&next).unwrap_or(("unknown",None));rows.push(json!({"uci":uci,"category":c,"dtz":d}));}
  Ok(json!({"source":"Syzygy local","category":category,"dtz":dtz,"moves":rows}))
 }
+#[cfg(target_os="android")]
 #[tauri::command]
 pub async fn mobile_request(app:tauri::AppHandle,path:String,body:Option<Value>)->Result<Value,String>{
  if path.len()>32768{return Err("Solicitação muito longa".into())}
