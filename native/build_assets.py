@@ -27,7 +27,7 @@ if mode=="android":
     h=h.replace("</body>",'<script src="android.js"></script></body>')
     h=h.replace("No Windows, a base e o perfil são separados da pasta do programa. Atualizações não precisam baixar a base novamente. Para migrar dados antigos, atualize a instalação que já contém a base antes de abrir outra cópia.","Os exercícios ficam no armazenamento privado do aplicativo. Atualizações assinadas com a mesma chave preservam esses dados. Exporte seu progresso antes de desinstalar uma prévia.")
     h=h.replace("A instalação inicial é automática. Reserve ao menos 15 GB livres e mantenha o CAISSA aberto. Após concluir, os problemas funcionam offline.","Download opcional. Reserve pelo menos 15 GB livres, use Wi-Fi e mantenha o aplicativo aberto até concluir. Depois, os exercícios funcionam offline.")
-    h=h.replace("O Stockfish 19 oficial é baixado automaticamente no Windows no primeiro início, quando necessário. Depois de instalado, funciona offline. O motor fica na biblioteca permanente do CAISSA.","Stockfish 19 Lite (WebAssembly, uma thread) está incluído e funciona offline. As consultas aos finais Syzygy usam um leitor próprio; o motor Lite não usa as tabelas durante a busca.")
+    h=h.replace("O Stockfish 19 oficial é baixado automaticamente no Windows no primeiro início, quando necessário. Depois de instalado, funciona offline. O motor fica na biblioteca permanente do CAISSA.","Stockfish 19 Lite e completo (WebAssembly, uma thread) estão incluídos e funcionam offline. As consultas aos finais Syzygy usam um leitor próprio.")
     h=h.replace("Tentar instalar novamente","Reiniciar motor offline")
     (out/"index.html").write_text(h,encoding="utf-8")
 else:
