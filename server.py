@@ -591,7 +591,7 @@ def diagnostics():
                 answer=c.execute('PRAGMA quick_check(1)').fetchone()[0]
             results[name]={'state':'ok' if answer=='ok' else 'erro','bytes':path.stat().st_size}
         except (sqlite3.Error,OSError):results[name]={'state':'erro'}
-    return {'version':updates.version(),'cpu':os.cpu_count() or 1,'engine':engine.engine_info().get('state'),'databases':results,'free':shutil.disk_usage(DATA).free}
+    return {'version':updates.version(),'cpu':os.cpu_count() or 1,'engine':engine.engine_info().get('state'),'engine_session':engine.session_diagnostics(),'databases':results,'free':shutil.disk_usage(DATA).free}
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
