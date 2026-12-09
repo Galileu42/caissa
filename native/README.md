@@ -17,3 +17,6 @@ Menu adaptado à área segura Android, seis ações por toque e barra lateral em
 
 ### Android 2.0 alpha.3 — encaixe de tela
 Navegação e conteúdo em regiões distintas do aplicativo, rolagem restrita à área principal (sem conteúdo passando por trás do menu), reinício da rolagem ao trocar de página, painel inicial compacto, áreas de toque consistentes e treino adaptado à orientação. Android reserva espaço para as barras do sistema, incluindo a barra de tarefas do tablet. Testes de regressão verificam os limites de cada região durante a rolagem e em diferentes dimensões. 
+
+### Alpha 4 — Treinador de revisão
+Cartão contextual acima do tabuleiro, análise de lances e posição, classificação local, linhas alternativas e resposta do adversário. As explicações verificam legalidade da PV, material, capturas, mate e recapturas; motivos não demonstrados são tratados como indeterminados. Funciona offline com o motor da edição. Não equivale a uma explicação humana completa.
