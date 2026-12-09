@@ -98,6 +98,46 @@ class BroadcastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.historic_metadata()
 
+    def test_lumbra_large_import_session_and_license(self):
+        old=PGN.replace('2026.12.01','2017.12.01')
+        data=old.encode('utf-8')
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')), patch.object(server,'LUMBRA_SESSION',None), patch.object(server,'LUMBRA_STOP',__import__('threading').Event()), patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            with self.assertRaises(ValueError):
+                server.lumbra_begin({'accepted':False,'name':'games.pgn','size':len(data)})
+            with self.assertRaises(ValueError):
+                server.lumbra_begin({'accepted':True,'name':'games.7z','size':len(data)})
+            session=server.lumbra_begin({'accepted':True,'name':'games.pgn','size':len(data)})
+            token=session['token']
+            with self.assertRaises(ValueError):
+                server.lumbra_chunk('bad',0,data)
+            with self.assertRaises(ValueError):
+                server.lumbra_chunk(token,2,data)
+            with self.assertRaises(ValueError):
+                server.lumbra_finish({'token':token})
+            half=len(data)//2
+            self.assertEqual(server.lumbra_chunk(token,0,data[:half])['offset'],half)
+            self.assertEqual(server.lumbra_chunk(token,half,data[half:])['offset'],len(data))
+            self.assertTrue(server.lumbra_finish({'token':token})['accepted'])
+            import time
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and server.lumbra_status()['phase']=='import':
+                time.sleep(.02)
+            status=server.lumbra_status()
+            self.assertEqual(status['phase'],'done',status)
+            self.assertEqual(status['games'],1)
+            row=server.library_query({'folder':[server.LUMBRA_FOLDER]})['rows'][0]
+            imported=server.library_game(row['id'])['pgn']
+            self.assertIn('CC BY-NC 4.0',imported)
+            self.assertIn('Michael Jansen',imported)
+            self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(old),None,None,chess.pgn,server.LUMBRA_FOLDER),(0,0))
+            # A restricted copy must not suppress an independently licensed copy.
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(old),None,None,chess.pgn,server.HIST_FOLDER),(1,0))
+            session=server.lumbra_begin({'accepted':True,'name':'games.pgn','size':len(data)})
+            self.assertTrue(server.lumbra_pause()['accepted'])
+            self.assertEqual(server.lumbra_status()['phase'],'paused')
+            self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
