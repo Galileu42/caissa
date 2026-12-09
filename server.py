@@ -796,9 +796,9 @@ def broadcast_parser():
         import chess.pgn
     return chess.pgn
 
-def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess'):
+def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
     import hashlib
-    added=0; rejected=0; processed=0
+    added=0; rejected=0; processed=0; seen=0
     with closing(game_library_conn()) as c:
         with c:
             c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
@@ -807,6 +807,13 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
                 game=pgn_module.read_game(stream)
                 if game is None:break
                 h=game.headers
+                seen+=1
+                if stop and stop.is_set():raise InterruptedError('Importação pausada')
+                if progress and seen%1000==0:
+                    c.commit();progress(seen,added,rejected)
+                if before_year is not None:
+                    year=re.match(r'^(\d{4})\.',h.get('Date',''))
+                    if not year or not 1<=int(year[1])<before_year:rejected+=1;continue
                 if game.errors or h.get('Result') not in ('1-0','0-1','1/2-1/2') or h.get('Variant','Standard') not in ('Standard','Chess','Normal') or not game.board().is_valid():
                     rejected+=1;continue
                 moves=' '.join(m.uci() for m in game.mainline_moves())
@@ -814,6 +821,9 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
                 meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
                 identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
                 key=hashlib.sha256(('official-broadcast\0'+identity).encode()).hexdigest()
+                if attribution:
+                    game.headers['CaissaSource']=attribution[0]
+                    game.headers['CaissaLicense']=attribution[1]
                 pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
                 if len(pgn)>150000:rejected+=1;continue
                 before=c.total_changes
@@ -899,7 +909,7 @@ def official_study_write(body):
     with closing(game_library_conn()) as c:
         with c:
             c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
-            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder IN ('Oficial · Lichess','Histórico · PGN')",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
+            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder IN ('Oficial · Lichess','Histórico · PGN','Histórico · Figshare','Histórico · Não comercial')",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
             c.execute('INSERT INTO official_studies VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET pgn=excluded.pgn',(body['id'],body['pgn']))
     return {'saved':True}
 
@@ -916,6 +926,128 @@ def history_import(body):
     pgn=broadcast_parser()
     added,rejected=broadcast_import_stream(io.StringIO(body['pgn']),None,None,pgn,'Histórico · PGN')
     return {'added':added,'rejected':rejected}
+
+
+# Open historic corpus: fetch pinned dataset version metadata, verify publisher MD5,
+# retain the downloaded archive until a successful import and keep source attribution.
+HIST_ARTICLE='https://api.figshare.com/v2/articles/4276523/versions/1'
+HIST_FOLDER='Histórico · Figshare'
+HIST_SOURCE='Schaigorodsky, Perotti & Billoni (2016), Chess Database, doi:10.6084/m9.figshare.4276523.v1; linha principal adaptada'
+HIST_LICENSE='CC BY 4.0 https://creativecommons.org/licenses/by/4.0/'
+HIST_LIMIT=4*1024**3
+HIST_LOCK=threading.Lock()
+HIST_STOP=threading.Event()
+HIST_STATE={'phase':'idle','message':'Acervo histórico de 1783–2009 disponível para importação.','bytes':0,'total_bytes':0,'seen':0,'added':0,'rejected':0}
+
+class HistoricRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        parsed=urlparse(newurl);host=parsed.hostname or ''
+        if parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443) or not (host=='figshare.com' or host.endswith('.figshare.com') or host.endswith('.figshareusercontent.com') or (host.endswith('.amazonaws.com') and ('s3' in host or 'figshare' in host))):
+            raise ValueError('Redirecionamento de arquivo histórico não autorizado')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def historic_open(url):
+    opener=urllib.request.build_opener(HistoricRedirect())
+    return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=60)
+
+def historic_metadata():
+    with historic_open(HIST_ARTICLE) as response:raw=response.read(512*1024+1)
+    if len(raw)>512*1024:raise ValueError('Metadados excedem limite')
+    d=json.loads(raw);license=d.get('license') or {}
+    if not isinstance(license,dict) or not ('creativecommons.org/licenses/by/4.0' in str(license.get('url','')) or license.get('name')=='CC BY 4.0'):
+        raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
+    files=[x for x in d.get('files',[]) if isinstance(x,dict) and x.get('name')=='all.pgn.zip']
+    if len(files)!=1:raise ValueError('Arquivo histórico não localizado')
+    file=files[0];fid=file.get('id');size=file.get('size');digest=file.get('computed_md5') or file.get('supplied_md5')
+    if type(fid) is not int or fid<=0 or type(size) is not int or not 0<size<=HIST_LIMIT or not isinstance(digest,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',digest):
+        raise ValueError('Metadados do arquivo histórico inválidos')
+    return {'url':'https://figshare.com/ndownloader/files/'+str(fid),'size':size,'md5':digest.lower()}
+
+def historic_progress(**changes):
+    with HIST_LOCK:HIST_STATE.update(changes)
+
+def historic_status():
+    with HIST_LOCK:result=dict(HIST_STATE)
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
+        result['complete']=bool(c.execute("SELECT 1 FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone())
+        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(HIST_FOLDER,)).fetchone()[0]
+    return result
+
+def historic_download(meta,dest):
+    import hashlib
+    def verified(path):
+        if not path.is_file() or path.stat().st_size!=meta['size']:return False
+        h=hashlib.md5()
+        with path.open('rb') as f:
+            for block in iter(lambda:f.read(1024*1024),b''):
+                if HIST_STOP.is_set():raise InterruptedError('Importação pausada')
+                h.update(block)
+        return h.hexdigest()==meta['md5']
+    if verified(dest):return
+    if shutil.disk_usage(DATA).free<max(10*1024**3,meta['size']*3):raise ValueError('Reserve pelo menos 10 GiB livres para arquivo e banco histórico')
+    temp=dest.with_suffix('.part');h=hashlib.md5();size=0
+    try:
+        with historic_open(meta['url']) as response,temp.open('wb') as out:
+            for block in iter(lambda:response.read(1024*1024),b''):
+                if HIST_STOP.is_set():raise InterruptedError('Download pausado')
+                size+=len(block)
+                if size>meta['size']:raise ValueError('Arquivo maior que o tamanho informado')
+                h.update(block);out.write(block)
+                historic_progress(bytes=size,total_bytes=meta['size'])
+        if size!=meta['size'] or h.hexdigest()!=meta['md5']:raise ValueError('Tamanho ou MD5 não corresponde à fonte')
+        os.replace(temp,dest)
+    finally:temp.unlink(missing_ok=True)
+
+def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None):
+    import zipfile
+    added=rejected=0
+    with zipfile.ZipFile(path) as archive:
+        entries=[x for x in archive.infolist() if not x.is_dir() and x.filename.lower().endswith('.pgn')]
+        if not entries or len(entries)>200 or sum(x.file_size for x in entries)>16*1024**3:raise ValueError('ZIP histórico inválido ou acima do limite de 16 GiB descomprimidos')
+        for item in entries:
+            # No extraction to filesystem; PGN is streamed from the archive.
+            with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
+                a,b=broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=attribution,progress=progress,stop=stop)
+                added+=a;rejected+=b
+    return added,rejected
+
+def historic_run():
+    try:
+        historic_progress(phase='metadata',message='Consultando Figshare…')
+        meta=historic_metadata()
+        with closing(game_library_conn()) as c:
+            c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
+            row=c.execute("SELECT digest FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone()
+            if row and row[0]==meta['md5']:
+                historic_progress(phase='done',message='Acervo Figshare já importado.');return
+        parser=broadcast_parser();dest=DATA/'figshare-4276523-v1.zip'
+        historic_progress(phase='download',message='Baixando acervo de 1783–2009…',total_bytes=meta['size'])
+        historic_download(meta,dest)
+        historic_progress(phase='import',message='Validando PGNs e importando partidas anteriores a 2020…',bytes=meta['size'])
+        def progress(seen,added,rejected):
+            historic_progress(seen=seen,added=added,rejected=rejected)
+            if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço em disco insuficiente; importação interrompida com segurança')
+        added,rejected=historic_import_zip(dest,parser,stop=HIST_STOP,progress=progress)
+        with closing(game_library_conn()) as c:
+            with c:
+                c.execute("INSERT INTO historic_archives VALUES('figshare-4276523-v1',?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest",(meta['md5'],))
+        dest.unlink(missing_ok=True)
+        historic_progress(phase='done',added=added,rejected=rejected,message='Acervo Figshare importado; partidas inválidas e duplicadas não foram adicionadas.')
+    except InterruptedError as exc:historic_progress(phase='paused',message=str(exc))
+    except Exception as exc:historic_progress(phase='error',message=str(exc))
+
+def historic_start():
+    with HIST_LOCK:
+        if HIST_STATE['phase'] in ('starting','metadata','download','import'):return dict(HIST_STATE)
+        HIST_STOP.clear();HIST_STATE.update(phase='starting',message='Preparando acervo histórico…',bytes=0,total_bytes=0,seen=0,added=0,rejected=0)
+        threading.Thread(target=historic_run,name='CAISSA-Historical',daemon=True).start()
+        return dict(HIST_STATE)
+
+def historic_pause():
+    HIST_STOP.set()
+    return {'accepted':True}
+
 
 def position_key(board):
     # Halfmove and fullmove counters do not change the searchable position.
@@ -1023,6 +1155,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/broadcast/events':return self.reply(live_events())
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
+            if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -1056,6 +1189,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause'):
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                self.rfile.read(size)
+                return self.reply(historic_start() if self.path.endswith('/start') else historic_pause())
             if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
                 if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
