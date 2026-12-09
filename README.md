@@ -748,3 +748,6 @@ Nova área Análise: importação PGN padrão (linha principal, até 400 meios-l
 
 ## CAISSA 1.3.16 — importação Chess.com
 Na área Análise, informe seu usuário público Chess.com, selecione o mês e filtre por ritmo/resultado. A API oficial de leitura fornece somente partidas públicas concluídas de xadrez padrão. Cada partida pode ser carregada na revisão local. O usuário é lembrado neste dispositivo; arquivos mensais são mantidos em cache temporário em memória (até oito), e requisições são serializadas. Sem senha, token, scraping ou acesso a partidas ao vivo. Se a API estiver indisponível, importe PGN manualmente. CAISSA não é afiliado ao Chess.com. A revisão e os ícones são implementações independentes do CAISSA.
+
+## CAISSA 1.3.17 — histórico de rating interativo
+Eixos com rating e datas, seleção por ponteiro ou controle de histórico, filtros por 7/30 dias, últimos 60 ou histórico completo. Mostra data/hora, rating, variação, resultado e dificuldade registrados (sem inventar dados antigos ausentes). O eixo horizontal representa a ordem dos exercícios. Amostragem visual apenas acima de 1500 registros; todos continuam selecionáveis. Atalho de Análise na página inicial. Corrige supressão de clique após arrastar peças.

@@ -21,3 +21,5 @@ const sample=Array.from({length:80},(_,i)=>({puzzle:{id:'e'+i,rating:1400,themes
  require('node:assert/strict').equal(R.reviewClassification(a,b,'e2e4').kind,'best');
  require('node:assert/strict').equal(R.reviewClassification(a,{type:'cp',score:-100,pv:[]},'d2d4').kind,'best');
 }
+
+{const R=require('./training.js'),assert=require('node:assert/strict');const h=[{rated:true,ratingAfter:1210,ratingBefore:1200,time:'2026-12-01T10:00:00Z',ok:true},{rated:false,ratingAfter:1210},{rated:true,ratingAfter:1190,ratingBefore:1210,time:'2026-12-08T10:00:00Z',ok:false},{rated:true}];assert.deepEqual(R.ratingHistory(h).map(x=>x.rating),[1210,1190]);assert.equal(R.ratingHistory(h,1)[0].index,2);assert.equal(R.ratingHistory(h,'7d',Date.parse('2026-12-08T12:00:00Z')).length,1);}
