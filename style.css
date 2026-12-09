@@ -411,3 +411,26 @@ body.lab-focus .shell>main{max-width:1400px}
  .training-view #page-train .board-frame{max-width:min(100%,640px)}
 }
 @media(min-width:621px) and (min-height:480px) and (orientation:landscape){.training-view .shell>main{overflow-y:hidden;scrollbar-gutter:auto}}
+
+/* Coach card: concise explanation above the board; optional evidence stays collapsed. */
+.review-coach{display:grid;gap:7px;margin:0 auto 10px;width:100%;max-width:780px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);box-shadow:var(--shadow);min-width:0}
+.review-coach-head{display:flex;align-items:center;gap:10px;min-width:0}
+.review-coach-avatar{flex:0 0 36px;height:36px;border-radius:10px;display:grid;place-items:center;background:var(--panel2);color:var(--accent);font-size:25px;line-height:1}
+.review-coach-title{display:flex;flex:1;flex-direction:column;gap:2px;min-width:0}
+.review-coach-title small{font-size:10px;letter-spacing:1px;font-weight:700}
+.review-coach-title strong{font-size:16px;line-height:1.3;overflow-wrap:anywhere}
+.review-coach-eval{font-variant-numeric:tabular-nums;background:var(--panel2);padding:5px 9px;border-radius:6px;font-size:13px;font-weight:700}
+.review-coach-message{font-size:14px;line-height:1.45;margin:0;overflow-wrap:anywhere}
+.review-coach-actions{display:flex;flex-wrap:wrap;gap:6px}
+.review-coach-actions button{flex:1 1 115px;font-size:12px;min-height:34px;padding:5px 8px;white-space:normal}
+.review-coach-details{border-top:1px solid var(--line);padding-top:6px;min-width:0}
+.review-coach-details summary{cursor:pointer;font-size:12px;color:var(--muted);font-weight:650}
+.review-coach-details p{font-size:12px;line-height:1.5;margin:6px 0;overflow-wrap:anywhere}
+.review-coach[data-kind=blunder],.review-coach[data-kind=miss]{border-left:4px solid #ca3431}
+.review-coach[data-kind=mistake],.review-coach[data-kind=inaccuracy]{border-left:4px solid #e6ae43}
+.review-coach[data-kind=best],.review-coach[data-kind=excellent],.review-coach[data-kind=good],.review-coach[data-kind=great],.review-coach[data-kind=brilliant],.review-coach[data-kind=book]{border-left:4px solid var(--accent)}
+#page-review .review-board-panel{position:static}
+@media(min-width:851px) and (min-height:750px){#page-review .review-board-panel{position:sticky;top:8px}#page-review .review-board-panel:has(.review-coach-details[open]){position:static}#page-review .review-board-frame{max-width:min(100%,780px,max(280px,calc(100dvh - 350px)))}}
+@media(max-width:850px){#page-review .review-workspace{grid-template-columns:minmax(0,1fr)}#page-review .review-board-frame{max-width:min(100%,640px)}}
+@media(max-width:480px){.review-coach{padding:9px;gap:5px}.review-coach-avatar{flex-basis:30px;height:30px;font-size:21px}.review-coach-title strong{font-size:14px}.review-coach-message{font-size:13px}.review-coach-actions button{min-height:40px}}
+@media(pointer:coarse){.review-coach-actions button{min-height:44px}.review-coach-details summary{display:flex;align-items:center;min-height:36px}}
