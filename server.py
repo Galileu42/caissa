@@ -637,9 +637,20 @@ def study_tablebase(fen,online=False):
 
 
 # Large personal PGN library, separate from the learning profile.
+LIBRARY_INIT_LOCK=threading.Lock()
+LIBRARY_INITIALIZED=set()
+
 def game_library_conn():
-    c=sqlite3.connect(DATA/'games.sqlite',timeout=15)
+    path=DATA/'games.sqlite'
+    c=sqlite3.connect(path,timeout=30)
     c.row_factory=sqlite3.Row
+    c.execute('PRAGMA busy_timeout=30000')
+    # WAL allows study reads while imports commit small batches. Initialize once per database.
+    with LIBRARY_INIT_LOCK:
+        if path not in LIBRARY_INITIALIZED:
+            c.execute('PRAGMA journal_mode=WAL')
+            LIBRARY_INITIALIZED.add(path)
+    c.execute('PRAGMA synchronous=NORMAL')
     c.execute('CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, folder TEXT NOT NULL, white TEXT NOT NULL, black TEXT NOT NULL, event TEXT NOT NULL, date TEXT NOT NULL, result TEXT NOT NULL, pgn TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id)')
     return c
@@ -816,41 +827,52 @@ def broadcast_parser():
 
 def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
     import hashlib
-    added=0; rejected=0; processed=0; seen=0
-    with closing(game_library_conn()) as c:
-        with c:
-            c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
-            # A digest includes the played moves, initial position and event identity; comments do not affect it.
-            while True:
-                game=pgn_module.read_game(stream)
-                if game is None:break
-                h=game.headers
-                seen+=1
-                if stop and stop.is_set():raise InterruptedError('Importação pausada')
-                if progress and seen%1000==0:
-                    c.commit();progress(seen,added,rejected)
-                if before_year is not None:
-                    year=re.match(r'^(\d{4})\.',h.get('Date',''))
-                    if not year or not 1<=int(year[1])<before_year:rejected+=1;continue
-                if game.errors or h.get('Result') not in ('1-0','0-1','1/2-1/2') or h.get('Variant','Standard') not in ('Standard','Chess','Normal') or not game.board().is_valid():
-                    rejected+=1;continue
-                moves=' '.join(m.uci() for m in game.mainline_moves())
-                if not moves:rejected+=1;continue
-                meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
-                identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
-                key=hashlib.sha256((('lumbra-nc\0' if folder=='Histórico · Não comercial' else 'official-broadcast\0')+identity).encode()).hexdigest()
-                if attribution:
-                    game.headers['CaissaSource']=attribution[0]
-                    game.headers['CaissaLicense']=attribution[1]
-                pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
-                if len(pgn)>150000:rejected+=1;continue
+    added=rejected=seen=0
+    batch=[]
+    def flush():
+        nonlocal added
+        if not batch:return
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço insuficiente; lotes anteriores preservados')
+        with closing(game_library_conn()) as c:
+            with c:
                 before=c.total_changes
-                c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(key,folder,*meta,pgn))
+                c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',batch)
                 added+=c.total_changes-before
-                processed+=1
-                # Keep write locks short; a failed file is safely retried using unique digests.
-                if processed%250==0:c.commit()
-            if filename:c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
+        batch.clear()
+    # Parse outside write transactions, preserving interactive analysis during imports.
+    while True:
+        if stop and stop.is_set():flush();raise InterruptedError('Importação pausada')
+        game=pgn_module.read_game(stream)
+        if game is None:break
+        seen+=1
+        if seen%1000==0:
+            flush()
+            if progress:progress(seen,added,rejected)
+        h=game.headers
+        if before_year is not None:
+            year=re.match(r'^(\d{4})\.',h.get('Date',''))
+            if not year or not 1<=int(year[1])<before_year:rejected+=1;continue
+        if game.errors or h.get('Result') not in ('1-0','0-1','1/2-1/2') or h.get('Variant','Standard') not in ('Standard','Chess','Normal') or not game.board().is_valid():
+            rejected+=1;continue
+        moves=' '.join(m.uci() for m in game.mainline_moves())
+        if not moves:rejected+=1;continue
+        meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
+        identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
+        key=hashlib.sha256((('lumbra-nc\0' if folder=='Histórico · Não comercial' else 'official-broadcast\0')+identity).encode()).hexdigest()
+        if attribution:
+            game.headers['CaissaSource']=attribution[0]
+            game.headers['CaissaLicense']=attribution[1]
+        pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
+        if len(pgn)>150000:rejected+=1;continue
+        batch.append((key,folder,*meta,pgn))
+        if len(batch)>=100:flush()
+    flush()
+    if progress:progress(seen,added,rejected)
+    if filename:
+        with closing(game_library_conn()) as c:
+            with c:
+                c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+                c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
     return added,rejected
 
 def broadcast_import_file(name,digest,pgn_module):
@@ -867,7 +889,7 @@ def broadcast_import_file(name,digest,pgn_module):
         temp.seek(0)
         with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
             with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
-                return broadcast_import_stream(stream,name,digest,pgn_module)
+                return broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE)
 
 def broadcast_progress(**changes):
     with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
@@ -1702,10 +1724,10 @@ def _catalogue_backup(full=False):
 def catalogue_backup_loop():
     while True:
         try:
-            # Daily snapshot only if personal studies exist; no token or account secrets.
+            # Create initial backup and refresh the daily snapshot periodically.
             catalogue_backup(False)
         except Exception as exc:print('Backup de estudos:',exc,flush=True)
-        time.sleep(86400)
+        time.sleep(3600)
 
 
 class Handler(BaseHTTPRequestHandler):
