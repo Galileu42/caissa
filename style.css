@@ -296,3 +296,46 @@ body[data-academy-animations="off"] *,body[data-academy-animations="off"] *::bef
 body.lab-focus .sidebar{display:none}body.lab-focus .shell{display:block}body.lab-focus main{max-width:1400px;margin:auto}
 @media(min-width:761px){.review-workspace{grid-template-columns:minmax(0,var(--review-board-share,54%)) minmax(0,1fr)}}
 @media(max-width:620px){.lab-grid{grid-template-columns:1fr}#labTabs button{flex:1 1 40%}.topbar{flex-wrap:wrap}#labCalendar{gap:2px}}
+
+/* v1.9 — hierarchy, readable copy and responsive touch targets. */
+main{padding-bottom:24px}
+.page-head{max-width:75ch;margin-bottom:24px}
+.page-head h1{font-size:clamp(28px,3.2vw,38px);letter-spacing:-1.1px}
+.page-head p:not(.eyebrow){max-width:68ch;font-size:14px;line-height:1.65}
+.hero{min-height:225px;padding:30px 34px}
+.hero h1{font-size:clamp(32px,4vw,52px);letter-spacing:-1.5px}
+.hero p:not(.eyebrow){font-size:15px;max-width:52ch}
+.stats>div{padding:16px 18px}
+.mode-card{min-height:108px}
+.mode-card small,.ux-guide,.ux-details p{font-size:13px;line-height:1.55}
+.ux-guide{color:var(--muted);margin:8px 0 16px;max-width:70ch}
+.ux-section{border:1px solid var(--line);border-radius:12px;padding:16px;margin:14px 0;min-width:0}
+.ux-section>h3:first-child{margin-top:0}
+.ux-details{border:1px solid var(--line);border-radius:10px;margin:12px 0;padding:10px 14px;min-width:0}
+.ux-details>summary{cursor:pointer;font-weight:650;padding:4px 0;line-height:1.5}
+.ux-details>summary:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.ux-details[open]>summary{margin-bottom:10px}
+.ux-details .tools{flex-wrap:wrap}
+#academyTabs,#labTabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,142px),1fr));gap:8px;margin:12px 0 18px}
+#academyTabs button,#labTabs button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;justify-content:center;white-space:normal;line-height:1.35;padding:11px 12px;min-height:62px;overflow-wrap:anywhere}
+#academyTabs button small,#labTabs button small{font-size:11px;font-weight:400;margin-top:4px;line-height:1.4;color:var(--muted)}
+#academyTabs button[aria-pressed=true],#labTabs button[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
+#page-academy .panel{margin:16px 0;max-width:1000px}
+#page-academy .panel>h2{font-size:21px}
+#page-academy .panel>hr{margin:26px 0;border:0;border-top:1px solid var(--line)}
+#academyPlan p,#academySkills p{font-size:14px;padding:13px}
+#labBody{min-width:0}
+#labBody .lab-grid button{line-height:1.45;padding:12px;overflow-wrap:anywhere}
+#syzygyManager{padding:16px;border:1px solid var(--line);border-radius:12px;margin-top:24px}
+#syzygyManager .tools,#settingsUpdates .tools{flex-wrap:wrap}
+#tbLocation,#enginePath,#dataLocation{overflow-wrap:anywhere}
+#settingsUpdates #checkUpdate,#settingsUpdates #downloadUpdate{min-height:44px}
+#labHome{margin:18px 0}
+.review-settings summary,.advanced-filters summary{font-size:13px;line-height:1.5}
+.review-board-tools button,.review-board-tools select{min-height:36px}
+.review-side,.training-side,.review-board-panel,.panel,.topbar{min-width:0}
+@media(max-width:1050px){main{padding-inline:18px}.hero{padding:24px}.stats{gap:8px}.stats strong{font-size:25px}#academyTabs,#labTabs{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}}
+@media(max-width:760px){main{padding-inline:12px}.hero{min-height:0;padding:20px}.hero-piece{opacity:.12;right:0}.stats{grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0 20px}.mode-card{padding:14px 28px 14px 14px;min-height:94px}.mode-card strong{font-size:16px}.callout,.session-foot{flex-wrap:wrap}.panel{padding:14px}.page-head{margin-bottom:16px}.page-head h1{font-size:28px}.review-board-tools{gap:8px}.review-board-tools button,.review-board-tools select{min-height:44px}.review-navigation button{min-width:44px;min-height:44px}.review-navigation{flex-wrap:wrap}.ux-section{padding:12px}.ux-details{padding:9px 12px}}
+@media(max-width:480px){.mode-grid{grid-template-columns:1fr}.mode-card{grid-template-columns:36px minmax(0,1fr);min-height:78px}.hero h1{font-size:32px}.stats strong{font-size:23px}.stats>div{padding:12px}.section-head{flex-wrap:wrap}.section-tabs{flex-wrap:wrap}.section-tabs button{white-space:normal}.sidebar nav button{min-height:42px}.topbar{margin-bottom:16px}}
+@media(pointer:coarse){button:not(.square):not(.theme-card):not(.theme-choice),select,input:not([type=checkbox]):not([type=range]),summary{min-height:44px}.check{min-height:44px}.check input{width:20px;height:20px;flex-shrink:0}.theme{min-height:44px}.sidebar nav button{min-height:44px}.square{touch-action:none}#academyTabs button,#labTabs button{min-height:68px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important}}
