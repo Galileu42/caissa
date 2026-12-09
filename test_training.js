@@ -70,3 +70,11 @@ console.log('Nested PGN import/export and strategic features OK');}
  assert.match(T.moveCoach(C,stall,'g6f7',null,null,null).message,/afogamento/);
  console.log('Coach: legal PV, unrecapturable rook, illegal PV rejection, pending analysis, mate and stalemate OK');
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict');
+ const fen='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 12';
+ const pgn=T.tacticalReviewPGN(C,fen,['e7e5','e2e4']);const g=T.parseReviewPGN(pgn,C,fen);
+ a.deepEqual(g.moves.map(m=>m.uci),['e7e5','e2e4']);a.equal(g.moves[0].number,12);a.equal(g.moves[0].side,-1);
+ a.throws(()=>T.tacticalReviewPGN(C,fen,['e2e4']),/ilegal/);a.equal(T.parseReviewPGN(T.tacticalReviewPGN(C,fen,[]),C,fen).moves.length,0);
+ console.log('Tactical review PGN: black-to-move, legal moves and empty analysis OK');
+}

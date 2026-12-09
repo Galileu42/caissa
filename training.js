@@ -444,3 +444,70 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const previous=renderGameReview;renderGameReview=function(...args){const result=previous.apply(this,args);renderCoach();return result};
  renderCoach();
 });
+
+
+// Tactical post-game review: reuse the same verified engine review and keep scored attempts isolated.
+(function(root){
+ const T=root.Training;
+ T.tacticalReviewPGN=function(C,fen,ucis){
+  let p=C.parse(fen);const start=C.fen(p),san=[];
+  for(const u of ucis){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)throw Error('Lance ilegal na revisão tática: '+u);san.push((p.t===1?p.full+'. ':p.full+'... ')+C.san(p,m));p=C.apply(p,m)}
+  return '[FEN "'+start+'"]\n\n'+san.join(' ')+' *';
+ };
+})(typeof window!=='undefined'?window:globalThis);
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ if(typeof renderReview!=='function'||!$('reviewPosition')||!$('liveReviewEnabled'))return;
+ let origin=null,labels=new Map(),labelToken=-1,freePrefs=null;
+ const key=(fen,uci)=>fen+' '+uci;
+ const button=(id,label,fn)=>{const b=el('button',label);b.type='button';if(id)b.id=id;b.onclick=fn;return b};
+ const ready=()=>!!puzzle&&done&&!busy&&sessionMode!=='rush';
+ const initial=()=>C.move(C.parse(puzzle.fen),line[0]);
+ const analyze=button('tacticalAnalyze','Analisar posição',()=>{if(ready())launch(initial(),[],'Posição inicial do exercício')});
+ $('reviewPosition').after(analyze);
+ const back=button('tacticalReviewReturn','← Voltar ao treino tático',()=>{
+  if(!origin)return;
+  if(reviewBusy){$('reviewStatus').textContent='Cancele ou conclua a classificação antes de voltar ao treino.';return}
+  if(origin.token===sessionToken&&reviewGame.positions.length&&C.fen(reviewGame.positions[0])===origin.fen&&reviewGame.moves.map(m=>m.uci).join(' ')===origin.moves.join(' ')){
+   for(let i=0;i<reviewRows.length;i++){const r=reviewRows[i];if(r&&reviewKinds[r.kind])labels.set(key(C.fen(reviewGame.positions[i]),r.uci),r.kind)}
+  }
+  $('liveReviewEnabled').checked=origin.live;origin=null;back.hidden=true;context.hidden=true;showPage('train');renderReview();
+ });
+ back.hidden=true;const context=el('p','','muted');context.id='tacticalReviewContext';context.hidden=true;$('reviewStatus').before(back,context);
+ function launch(pos,moves,title){
+  if(!ready()||reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide){feedback('Encerre a análise atual antes de abrir a revisão.');return}
+  try{
+   const fen=C.fen(pos),pgn=Training.tacticalReviewPGN(C,fen,moves);
+   if(analysisMode)$('analysisExit').click();
+   origin={token:sessionToken,fen,moves:moves.slice(),live:$('liveReviewEnabled').checked};back.hidden=false;context.hidden=false;context.textContent=title+' · avaliação do motor, sem alterar o rating tático.';
+   reviewModeSet(moves.length?'game':'position');$('reviewPGN').value=pgn;$('reviewFEN').value=fen;
+   $('liveReviewEnabled').checked=true;showPage('review');$('reviewRun').click();
+  }catch(e){feedback(e.message,'bad')}
+ }
+ function errorsForPuzzle(){
+  const previous=stats.history.slice().reverse().find(h=>h.puzzle.id===puzzle.id&&Array.isArray(h.mistakes)&&h.mistakes.length)?.mistakes||[];
+  return [...new Map([...mistakes,...previous].filter(x=>x&&typeof x.fen==='string'&&typeof x.uci==='string').map(x=>[key(x.fen,x.uci),x])).values()].slice(0,20);
+ }
+ function addBadge(b,k){const kind=labels.get(k);if(!kind||!reviewKinds[kind])return;const badge=reviewMark(kind);b.prepend(badge);b.title=reviewKinds[kind][1];}
+ const oldRender=renderReview;renderReview=function(){
+  oldRender();if(!ready())return;
+  if(labelToken!==sessionToken){labels=new Map();labelToken=sessionToken}
+  const panel=$('reviewLine'),errors=errorsForPuzzle(),wrong=[...panel.querySelectorAll('.review-step.wrong')];
+  errors.forEach((x,i)=>{if(wrong[i])addBadge(wrong[i],key(x.fen,x.uci))});
+  let p=initial();const solution=[...panel.querySelectorAll('.review-step:not(.wrong)')].slice(1);
+  for(const [i,u] of line.slice(1).entries()){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;if(solution[i])addBadge(solution[i],key(C.fen(p),u));p=C.apply(p,m)}
+  const actions=el('div','','tools');actions.id='tacticalReviewActions';
+  actions.append(button('tacticalClassify','Classificar solução com Stockfish',()=>launch(initial(),line.slice(1),'Solução de referência (não necessariamente todos os lances que você jogou)')));
+  errors.forEach(x=>{const b=button(null,'Classificar '+x.san,()=>{try{launch(C.parse(x.fen),[x.uci],'Seu lance fora da solução: '+x.san)}catch(e){feedback(e.message,'bad')}});addBadge(b,key(x.fen,x.uci));actions.append(b)});
+  panel.append(el('small','★ / ✓ indicam a solução cadastrada; ? indica lance fora dela. As classificações coloridas abaixo são calculadas pelo Stockfish após o treino.'),actions);
+ };
+ const oldControls=controls;controls=function(){oldControls();analyze.disabled=!ready()||analysisMode;if(origin&&origin.token!==sessionToken){origin=null;back.hidden=true;context.hidden=true}};
+ // Existing "Rever solução/erro" also starts finite automatic evaluation without changing saved preferences.
+ const oldOpen=openReview;openReview=function(pos,wrong=null){
+  if(ready()&&!analysisMode){freePrefs={auto:$('autoAnalyze').checked,infinite:$('liveInfinite').checked};$('autoAnalyze').checked=true;$('liveInfinite').checked=false}
+  oldOpen(pos,wrong);
+ };
+ function restore(){if(freePrefs){$('autoAnalyze').checked=freePrefs.auto;$('liveInfinite').checked=freePrefs.infinite;freePrefs=null}}
+ const oldExit=$('analysisExit').onclick;$('analysisExit').onclick=()=>{oldExit();restore()};
+ const oldLoad=load;load=function(i){restore();oldLoad(i)};
+ controls();
+});
