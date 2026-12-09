@@ -36,3 +36,20 @@ assert not should_restart({'pending':True,'restart_requested':True},False,True)
 assert not should_restart({'pending':True,'restart_requested':True},True,False)
 assert not should_restart({'pending':True,'restart_requested':False},False,False)
 assert not should_restart({'pending':False,'restart_requested':True},False,False)
+
+
+with tempfile.TemporaryDirectory() as d:
+    root=Path(d);data=root/'data';data.mkdir()
+    with patch.object(updates,'ROOT',root),patch.object(updates,'DATA',data),patch.object(updates,'PENDING',data/'pending.zip'):
+        for n in updates.REQUIRED:(root/n).write_text(json.dumps({'version':'1.0.0'}) if n=='version.json' else 'old')
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            for n in updates.REQUIRED:z.writestr(n,json.dumps({'version':'1.1.0'}) if n=='version.json' else 'new')
+        (data/'profile.sqlite').write_bytes(b'keep')
+        updates.stage(buf.getvalue());assert updates.apply_pending()=='1.1.0'
+        assert updates.previous_version()=='1.0.0'
+        assert updates.rollback_previous()=='1.0.0'
+        assert (root/'app.js').read_text()=='old'
+        assert (data/'rollback-from-1.1.0'/'app.js').read_text()=='new'
+        assert (data/'profile.sqlite').read_bytes()==b'keep'
+print('Offline rollback: previous version and library preservation OK')
