@@ -1200,7 +1200,11 @@ def live_request(path,accept,limit,ttl):
         if now<LIVE_RETRY:raise ValueError('Lichess pediu uma pausa; aguarde pelo menos um minuto.')
         opener=urllib.request.build_opener(StudyRedirect())
         try:
-            req=urllib.request.Request('https://lichess.org'+path,headers={'Accept':accept,'User-Agent':'CAISSA/'+updates.version()})
+            headers={'Accept':accept,'User-Agent':'CAISSA/'+updates.version()}
+            if path.startswith('/api/broadcast/round/'):
+                token=os.environ.get('CAISSA_LICHESS_TOKEN') or recent_preferences()[1]
+                if token:headers['Authorization']='Bearer '+token
+            req=urllib.request.Request('https://lichess.org'+path,headers=headers)
             with opener.open(req,timeout=20) as response:raw=response.read(limit+1)
         except urllib.error.HTTPError as exc:
             if exc.code==429:LIVE_RETRY=time.monotonic()+60
@@ -1246,6 +1250,132 @@ def live_round(id):
     return {'rows':rows,'source':'Lichess Broadcast','round':id}
 
 
+
+# Personal near-real-time collection; durable round queue, no cloud or account service.
+RECENT_PERIOD=60
+RECENT_LOCK=threading.Lock()
+RECENT_WAKE=threading.Event()
+RECENT_STATE={'phase':'idle','message':'Coleta recente automática ao iniciar o Caissa.','added':0,'last_success':None}
+RECENT_MAX_ROUNDS=30
+RECENT_SOURCE=('Lichess Broadcast https://lichess.org/broadcast ; linha principal adaptada','CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/')
+
+def recent_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS recent_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL,token TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS recent_rounds(id TEXT PRIMARY KEY,event TEXT NOT NULL,finished INTEGER NOT NULL,seen INTEGER NOT NULL,checked INTEGER NOT NULL DEFAULT 0,complete INTEGER NOT NULL DEFAULT 0)')
+    c.execute('CREATE INDEX IF NOT EXISTS recent_due ON recent_rounds(complete,checked)')
+
+def recent_preferences():
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        row=c.execute('SELECT enabled,token FROM recent_settings WHERE id=1').fetchone()
+    return (bool(row[0]),row[1]) if row else (True,'')
+
+def recent_status():
+    enabled,token=recent_preferences()
+    with RECENT_LOCK:result=dict(RECENT_STATE)
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        result['pending']=c.execute('SELECT COUNT(*) FROM recent_rounds WHERE complete=0').fetchone()[0]
+        result['rounds']=c.execute('SELECT COUNT(*) FROM recent_rounds WHERE complete=1').fetchone()[0]
+    result.update(enabled=enabled,token_configured=bool(token or os.environ.get('CAISSA_LICHESS_TOKEN')))
+    return result
+
+def recent_config(body):
+    if not isinstance(body,dict) or type(body.get('enabled')) is not bool:raise ValueError('Configuração inválida')
+    _,token=recent_preferences()
+    if 'token' in body:
+        token=body['token']
+        if not isinstance(token,str) or (token and not re.fullmatch(r'[A-Za-z0-9_-]{10,200}',token)):raise ValueError('Token inválido')
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.execute('INSERT INTO recent_settings VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,token=excluded.token',(int(body['enabled']),token))
+    # Invalidate round caches when credentials change, without exposing credentials to status.
+    if 'token' in body:
+        with LIVE_LOCK:
+            for key in list(LIVE_CACHE):
+                if key.startswith('/api/broadcast/round/'):LIVE_CACHE.pop(key,None)
+    RECENT_WAKE.set()
+    return recent_status()
+
+def recent_discover(raw,now):
+    rows={}
+    for line in raw.decode('utf-8').splitlines():
+        if not line.strip():continue
+        obj=json.loads(line)
+        if not isinstance(obj,dict):continue
+        tour=obj.get('tour') or {}
+        rounds=obj.get('rounds') or []
+        if not isinstance(tour,dict) or not isinstance(rounds,list):continue
+        for rnd in rounds:
+            if not isinstance(rnd,dict):continue
+            rid=rnd.get('id');finished=rnd.get('finished') is True
+            if not isinstance(rid,str) or not re.fullmatch(r'[A-Za-z0-9]{8}',rid):continue
+            if not (finished or rnd.get('ongoing') is True):continue
+            rows[rid]=(rid,str(tour.get('name',''))[:200],int(finished),now)
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.executemany('INSERT INTO recent_rounds(id,event,finished,seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET event=excluded.event,finished=excluded.finished,seen=excluded.seen,complete=CASE WHEN recent_rounds.finished<>excluded.finished THEN 0 ELSE recent_rounds.complete END',rows.values())
+    return len(rows)
+
+def recent_due(now):
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        # Oldest checks first; completed rounds get one delayed recheck to catch corrections.
+        return [dict(row) for row in c.execute('SELECT * FROM recent_rounds WHERE (complete=0 AND checked<=?) OR (complete=1 AND finished=1 AND checked<=? AND seen>=?) ORDER BY complete ASC,checked ASC LIMIT ?', (now-RECENT_PERIOD,now-86400,now-7*86400,RECENT_MAX_ROUNDS))]
+
+def recent_import_round(row,parser,now):
+    rid=row['id']
+    raw=live_request('/api/broadcast/round/'+rid+'.pgn','application/x-chess-pgn',8*1024*1024,20)
+    # Existing importer rejects unfinished (*) games, invalid PGNs and exact duplicates.
+    added,rejected=broadcast_import_stream(io.StringIO(raw.decode('utf-8-sig')),None,None,parser,attribution=RECENT_SOURCE)
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.execute('UPDATE recent_rounds SET checked=?,complete=? WHERE id=?',(now,int(bool(row['finished'])),rid))
+    return added,rejected
+
+def recent_progress(**changes):
+    with RECENT_LOCK:RECENT_STATE.update(changes)
+
+def recent_cycle():
+    now=int(time.time())
+    recent_progress(phase='running',message='Descobrindo campeonatos oficiais…',added=0)
+    try:
+        raw=live_request('/api/broadcast?nb=100','application/x-ndjson',8*1024*1024,60)
+        recent_discover(raw,now)
+        due=recent_due(now)
+        if due:
+            parser=broadcast_parser()
+        added=0;failures=[]
+        for row in due:
+            if not recent_preferences()[0]:
+                recent_progress(phase='idle',message='Coleta recente pausada.');return
+            recent_progress(message='Consultando '+row['event'])
+            try:
+                a,_=recent_import_round(row,parser,int(time.time()));added+=a
+                recent_progress(added=added)
+            except Exception as exc:
+                msg=str(exc);failures.append(msg)
+                # Record attempts to avoid starving other rounds. Pending rows are retried.
+                with closing(game_library_conn()) as c:
+                    with c:c.execute('UPDATE recent_rounds SET checked=? WHERE id=?',(int(time.time()),row['id']))
+                if 'HTTP 429' in msg or 'HTTP 401' in msg or 'HTTP 403' in msg or 'pediu uma pausa' in msg:break
+            if RECENT_WAKE.wait(1):break
+        if failures:recent_progress(phase='error',message=f'{added} novas partidas; haverá nova tentativa. '+failures[0])
+        else:recent_progress(phase='done',message=f'{added} novas partidas nesta coleta.',last_success=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:recent_progress(phase='error',message=str(exc))
+
+def recent_loop():
+    while True:
+        RECENT_WAKE.clear()
+        try:
+            if recent_preferences()[0]:recent_cycle()
+        except Exception as exc:recent_progress(phase='error',message=str(exc))
+        RECENT_WAKE.wait(RECENT_PERIOD)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
@@ -1264,6 +1394,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
+            if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -1317,6 +1448,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/recent/config':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(recent_config(json.loads(self.rfile.read(size))))
             if self.path=='/api/broadcast/config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(broadcast_config(d.get('enabled')))
@@ -1372,6 +1506,7 @@ if __name__=='__main__':
     if not opts.no_auto_import and (opts.managed or not opts.no_browser):
         start_import(automatic=True)
         threading.Thread(target=broadcast_loop,name='CAISSA-Broadcast-Sync',daemon=True).start()
+        threading.Thread(target=recent_loop,name='CAISSA-Recent-Games',daemon=True).start()
     if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
     if not opts.no_browser:
         threading.Timer(.5,lambda:webbrowser.open(url)).start()
