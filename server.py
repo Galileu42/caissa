@@ -1012,6 +1012,21 @@ def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,
                 added+=a;rejected+=b
     return added,rejected
 
+
+def historic_local_import(path,noncommercial=False):
+    # Local CLI only: no remote HTTP endpoint may read arbitrary local paths.
+    path=Path(path)
+    if not path.is_file() or path.suffix.lower() not in ('.pgn','.zip'):raise ValueError('Selecione um PGN ou ZIP já extraído de uma fonte autorizada')
+    folder='Histórico · Não comercial' if noncommercial else 'Histórico · PGN'
+    source=('Lumbra’s Gigabase © Michael Jansen https://lumbrasgigabase.com/; linha principal adaptada','CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/') if noncommercial else None
+    parser=broadcast_parser()
+    def progress(seen,added,rejected):
+        print(f'{seen} lidas | {added} novas | {rejected} ignoradas',flush=True)
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
+    if path.suffix.lower()=='.zip':return historic_import_zip(path,parser,folder,source,progress=progress)
+    with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
+        return broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=source,progress=progress)
+
 def historic_run():
     try:
         historic_progress(phase='metadata',message='Consultando Figshare…')
@@ -1240,9 +1255,12 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({'ok':True})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
     AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
     if opts.port==8765: use_permanent_library()
+    if opts.import_historic:
+        added,rejected=historic_local_import(opts.import_historic,opts.lumbra_noncommercial)
+        print(f'{added} adicionadas, {rejected} ignoradas');sys.exit(0)
     if (DATA/'syzygy').is_dir():engine.configure_tablebases(DATA/'syzygy')
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:
