@@ -34,7 +34,7 @@ def main():
         try: sys.stdin.buffer.read()
         finally: http.shutdown()
     threading.Thread(target=parent_watch,daemon=True).start()
-    engine.start_install()
+    if "--no-engine" not in sys.argv: engine.start_install()
     try: http.serve_forever()
     finally: http.server_close();engine.close_session()
 if __name__=="__main__":main()
