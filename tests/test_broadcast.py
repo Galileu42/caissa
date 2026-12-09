@@ -58,6 +58,12 @@ class BroadcastTests(unittest.TestCase):
             self.assertFalse(result['more'])
             self.assertEqual(server.library_positions({'fen':board.fen(),'cursor':result['cursor']})['rows'],[])
 
+    def test_live_events(self):
+        import json
+        fixture={'tour':{'name':'Championship'},'rounds':[{'id':'abcdefgh','name':'Round 1','ongoing':True},{'id':'ijklmnop','name':'Round 2','finished':True}]}
+        with patch.object(server,'live_request',return_value=json.dumps(fixture).encode()):
+            self.assertEqual(server.live_events()['rows'],[{'id':'abcdefgh','event':'Championship','round':'Round 1'}])
+
     def test_live_round(self):
         with patch.object(server,'broadcast_parser',return_value=chess.pgn), patch.object(server,'live_request',return_value=PGN.encode()) as request:
             result=server.live_round('abcdefgh')
