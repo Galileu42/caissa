@@ -371,6 +371,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/update/download': return self.reply(updates.download())
             if self.path=='/api/update/restart': return self.reply(request_restart())
             if self.path=='/api/engine/install': return self.reply(engine.start_install())
+            if self.path=='/api/analyze/batch':
+                if size>8192: return self.send_error(413)
+                d=json.loads(self.rfile.read(size))
+                return self.reply({'results':engine.analyze_batch(d['fens'],d.get('depth',14),d.get('multipv',3))})
             if self.path in ('/api/update/config','/api/analyze'):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))

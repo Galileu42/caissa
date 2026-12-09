@@ -120,47 +120,76 @@ def binary():
             for p in sorted(folder.glob('stockfish*')):
                 if p.is_file() and ((os.name=='nt' and p.suffix.lower()=='.exe') or (os.name!='nt' and os.access(p,os.X_OK))): return str(p)
     return shutil.which('stockfish') or ('/usr/games/stockfish' if Path('/usr/games/stockfish').is_file() else None)
-def analyze(fen,depth=16,multipv=3,skill=20):
-    if type(skill) is not int or not 0<=skill<=20: raise ValueError('Nível Stockfish inválido: use 0 a 20')
-    if skill!=20 and multipv!=1: raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
+def validate_fen(fen):
     if not isinstance(fen,str) or not re.fullmatch(r'[prnbqkPRNBQK1-8/]+ [wb] (?:-|K?Q?k?q?) (?:-|[a-h][36]) \d{1,6} \d{1,6}',fen): raise ValueError('FEN inválida')
     rows=fen.split()[0].split('/')
     if len(rows)!=8 or any(sum(int(x) if x.isdigit() else 1 for x in row)!=8 for row in rows) or fen.split()[0].count('K')!=1 or fen.split()[0].count('k')!=1: raise ValueError('FEN inválida')
+
+def search_positions(fens,depth,multipv,skill,review=False):
+    for fen in fens: validate_fen(fen)
+    if type(skill) is not int or not 0<=skill<=20: raise ValueError('Nível Stockfish inválido: use 0 a 20')
+    if skill!=20 and multipv!=1: raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
+    depth=max(8,min(22,int(depth)));multipv=int(multipv)
+    if multipv not in (0,1,3,5,10,20): raise ValueError('Quantidade de variantes inválida')
     path=binary()
     if not path: raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
     verify_engine(path)
-    multipv=int(multipv)
-    if multipv not in (0,1,3,5,10,20): raise ValueError('Quantidade de variantes inválida')
-    count=218 if multipv==0 else multipv
     if not LOCK.acquire(False): raise RuntimeError('Análise já em andamento')
     p=None
     try:
         p=subprocess.Popen([path],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,bufsize=1,cwd=Path(path).resolve().parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         q=queue.Queue()
         def pump():
-            for line in p.stdout: q.put(line.strip())
+            for line in p.stdout:q.put(line.strip())
             q.put(None)
         threading.Thread(target=pump,daemon=True).start()
-        def send(s): p.stdin.write(s+'\n');p.stdin.flush()
-        def wait(prefix,timeout=10):
+        def send(s):p.stdin.write(s+'\n');p.stdin.flush()
+        def receive(end):
+            remaining=end-time.monotonic()
+            if remaining<=0:raise TimeoutError('Stockfish excedeu o limite de segurança; profundidade não concluída')
+            try:line=q.get(timeout=remaining)
+            except queue.Empty:raise TimeoutError('Stockfish não respondeu') from None
+            if line is None:raise RuntimeError('Stockfish encerrou inesperadamente')
+            return line
+        def wait(prefix,timeout=15):
             end=time.monotonic()+timeout
             while True:
-                line=q.get(timeout=max(.01,end-time.monotonic()))
-                if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
-                if line.startswith(prefix): return line
-                if time.monotonic()>end: raise TimeoutError('Stockfish não respondeu')
-        send('uci');wait('uciok');send('setoption name Threads value '+str(max(1,min(4,(os.cpu_count() or 2)//2))));send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('setoption name Skill Level value '+str(skill));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 10000 if int(depth)>=20 else 5000))
-        search_started=time.monotonic();lines={};end=search_started+25
-        while time.monotonic()<end:
-            line=q.get(timeout=max(.01,end-time.monotonic()))
-            if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
-            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-search_started)*1000)}
-            m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
-            if m:
-                d,k,typ,score,pv=m.groups();lines[int(k)]={'depth':int(d),'type':typ,'score':int(score),'pv':pv.split()}
-        raise TimeoutError('Análise excedeu o limite')
+                line=receive(end)
+                if line.startswith(prefix):return line
+        send('uci');wait('uciok')
+        threads=max(1,min(8 if review else 4,(os.cpu_count() or 2)//2))
+        hash_mb=256 if review else 128
+        send('setoption name Threads value '+str(threads))
+        send('setoption name Hash value '+str(hash_mb))
+        send('setoption name MultiPV value '+str(218 if multipv==0 else multipv))
+        send('setoption name Skill Level value '+str(skill));send('isready');wait('readyok')
+        budget=15000 if multipv==0 else 10000 if depth>=20 else 5000
+        results=[]
+        for fen in fens:
+            send('position fen '+fen)
+            send('go depth '+str(depth)+('' if review else ' movetime '+str(budget)))
+            started=time.monotonic();end=started+(180 if review else 25);lines={}
+            while True:
+                line=receive(end)
+                if line.startswith('bestmove'):
+                    results.append({'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-started)*1000),'threads':threads,'hash_mb':hash_mb,'target_depth':depth})
+                    break
+                m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
+                if m:
+                    d,k,typ,score,pv=m.groups();lines[int(k)]={'depth':int(d),'type':typ,'score':int(score),'pv':pv.split()}
+        return results
     finally:
-        if p:
-            p.kill() if p.poll() is None else None
-            p.wait(timeout=5)
-        LOCK.release()
+        try:
+            if p:
+                if p.poll() is None:p.kill()
+                p.wait(timeout=5)
+        finally:LOCK.release()
+
+def analyze(fen,depth=16,multipv=3,skill=20):
+    return search_positions([fen],depth,multipv,skill)[0]
+
+def analyze_batch(fens,depth=14,multipv=3):
+    """Reuse one process and transposition table. Full requested depth, no search-time cut."""
+    if not isinstance(fens,list) or not 1<=len(fens)<=4:raise ValueError('Bloco de revisão deve ter 1 a 4 posições')
+    if type(multipv) is not int or multipv not in (1,3):raise ValueError('Variantes de revisão inválidas')
+    return search_positions(fens,depth,multipv,20,review=True)

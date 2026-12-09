@@ -22,3 +22,9 @@ for skill in (-1,21,True,'8'):
     except ValueError: pass
     else: raise AssertionError('Invalid level accepted')
 print('Stockfish real: 20 lances iniciais e MultiPV 3 OK')
+
+batch=engine.analyze_batch([fen,fen.replace(' w ',' b ')],8,3)
+assert len(batch)==2 and all(len(x['lines'])==3 and x['target_depth']==8 and x['lines'][0]['depth']>=8 for x in batch)
+try: engine.analyze_batch([fen]*5,8,3)
+except ValueError: pass
+else: raise AssertionError('Unbounded batch')
