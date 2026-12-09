@@ -47,5 +47,13 @@ const server=http.createServer((req,res)=>{const p=path.resolve(root,'.'+new URL
  await page.setViewportSize({width:320,height:720});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
 
  await page.locator('#academyTabs [data-tab=academyOpenings]').click();await page.locator('#openingSearch').fill('Siciliana Najdorf');await page.locator('#openingResults button').first().click();await page.locator('#openingPractice').click();await page.locator('#openingAnswer').fill('e4');await page.locator('#openingCheck').click();assert.match(await page.locator('#openingFeedback').textContent(),/Correto/);await page.locator('#openingStudyMode').click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+
+ await page.setViewportSize({width:390,height:844});await page.locator('nav [data-nav=train]').click();
+ await page.evaluate(()=>{if(analysisMode)$('analysisExit').click();done=true;busy=false;startSession([0,1].map(i=>({id:'mobile-nav-'+i,fen:'6k1/8/5KQ1/8/8/8/8/8 b - - 0 1',moves:'g8h8 g6g7',rating:1200,popularity:100,themes:'mateIn1'})),'normal')});
+ await page.locator('#puzzleAutoNext').check();await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7"]').click();
+ await page.locator('#sessionLabel').filter({hasText:'2 / 2'}).waitFor({timeout:10000});
+ const oldRating=await page.evaluate(()=>stats.rating);await page.locator('#previousPuzzle').click();assert.match(await page.locator('#sessionLabel').textContent(),/1 \/ 2/);
+ await page.locator('#puzzleAutoNext').uncheck();await page.locator('#puzzleEvalToggle').uncheck();assert.equal(await page.locator('#evaluation').isVisible(),false);
+ await page.locator('#next').click();assert.equal(await page.evaluate(()=>stats.rating),oldRating);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  console.log('Real Stockfish WASM, safe areas, navigation and coach review passed');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
