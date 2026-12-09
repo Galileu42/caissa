@@ -8,6 +8,10 @@
     ]
   },
   "bundle": {
-    "targets": "all"
+    "targets": "all",
+    "android": {
+      "minSdkVersion": 24,
+      "debugApplicationIdSuffix": ".debug"
+    }
   }
 }
