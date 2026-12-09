@@ -11,7 +11,7 @@ LOG=DATA/'launcher.log'
 OPENER=build_opener(ProxyHandler({}))
 NO_WINDOW=getattr(subprocess,'CREATE_NO_WINDOW',0)
 APP_ID='Galileu42.Caissa.Desktop'
-ICON=DATA/'caissa-v2.ico'
+ICON=DATA/'caissa-v3.ico'
 def app_identity():
     if os.name=='nt':
         set_id=ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID
@@ -20,25 +20,31 @@ def app_identity():
 def icon_file():
     # Native multi-resolution ICO; generated locally, no external files.
     if ICON.exists() and ICON.stat().st_size>1000:return ICON
-    polygon=[(15,48),(16,40),(29,28),(19,32),(14,35),(9,29),(14,21),(23,14),(32,11),(35,6),(40,13),(47,17),(52,26),(54,37),(54,48)]
-    def inside(x,y):
+    # Bold knight silhouette, high contrast at 16px; supersample each pixel.
+    polygon=[(13,48),(14,42),(22,34),(33,25),(27,26),(19,33),(12,30),(9,24),(14,17),(23,12),(30,10),(34,5),(39,12),(46,15),(52,22),(55,32),(55,44),(53,48)]
+    def inside(x,y,points):
         hit=False
-        for (a,b),(c,d) in zip(polygon,polygon[1:]+polygon[:1]):
+        for (a,b),(c,d) in zip(points,points[1:]+points[:1]):
             if (b>y)!=(d>y) and x<(c-a)*(y-b)/(d-b)+a:hit=not hit
         return hit
+    def sample(x,y):
+        if (x-max(13,min(51,x)))**2+(y-max(13,min(51,y)))**2>11**2:return (0,0,0,0)
+        if (x-29)**2+(y-19)**2<1.9**2:return (24,39,28,255)
+        if inside(x,y,polygon):
+            if x>43 and y>23:return (143,188,102,255)
+            return (199,232,153,255)
+        if 11<x<55 and 50<y<56:return (180,219,133,255)
+        return (24+int(y/16),39+int(y/14),28+int(y/20),255)
     def png(n):
         def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff)
         raw=bytearray()
+        aa=3 if n<=64 else 2
         for j in range(n):
             raw.append(0)
             for i in range(n):
-                x=(i+.5)*64/n;y=(j+.5)*64/n
-                if (x-max(9,min(55,x)))**2+(y-max(9,min(55,y)))**2>9**2:color=(0,0,0,0)
-                elif inside(x,y):color=(235,244,217,255)
-                elif 13<x<55 and 50<y<55:color=(172,208,119,255)
-                else:color=(32,48,38,255)
-                if (x-29)**2+(y-20)**2<2**2:color=(32,48,38,255)
-                raw.extend(color)
+                pixels=[sample((i+(a+.5)/aa)*64/n,(j+(b+.5)/aa)*64/n) for a in range(aa) for b in range(aa)]
+                alpha=sum(p[3] for p in pixels)
+                raw.extend(tuple(round(sum(p[k]*p[3] for p in pixels)/alpha) if alpha else 0 for k in range(3))+(round(alpha/len(pixels)),))
         return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',n,n,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
     images=[(n,png(n)) for n in (16,24,32,48,64,128,256)]
     offset=6+16*len(images);entries=[];payload=[]

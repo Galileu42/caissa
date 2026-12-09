@@ -209,3 +209,6 @@ main{min-width:0;padding:0 clamp(14px,2vw,30px)}
  .training-view .training-side .live-metrics small{font-size:10px}
  .training-view .training-side .actions button{font-size:11px;padding:6px 5px}
 }
+
+/* Stockfish analysis controls */
+.engine-controls{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-items:center}.engine-controls .check{grid-column:1/-1;margin:5px 0}.engine-controls label{font-size:11px;margin:0}.engine-controls select{font-size:12px;padding:6px}.analysis-line strong{font-variant-numeric:tabular-nums}#enginePath{overflow-wrap:anywhere}

@@ -262,7 +262,7 @@ def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
-    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'engine_info':engine.engine_info(),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):

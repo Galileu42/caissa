@@ -6,6 +6,9 @@ LOCK=threading.Lock()
 INSTALL_LOCK=threading.Lock()
 START_LOCK=threading.Lock()
 INSTALL_STATE={'phase':'idle','message':'Motor ainda não instalado.'}
+ENGINE_INFO={'state':'unknown','name':'','path':''}
+INFO_LOCK=threading.Lock()
+INFO_KEY=None
 SF_TAG='sf_19'
 SF_API='https://api.github.com/repos/official-stockfish/Stockfish/releases/tags/'+SF_TAG
 MAX_ENGINE=160*1024*1024
@@ -68,16 +71,45 @@ def install_windows():
         except Exception as e:
             INSTALL_STATE.update(phase='error',message='Instalação não concluída: '+str(e))
             raise
+def verify_engine(path):
+    """Check real UCI readiness, cached by executable identity."""
+    global INFO_KEY
+    p=Path(path).resolve()
+    key=(str(p),p.stat().st_size,p.stat().st_mtime_ns)
+    with INFO_LOCK:
+        if INFO_KEY==key and ENGINE_INFO['state']=='ready':return dict(ENGINE_INFO)
+        ENGINE_INFO.update(state='checking',name='',path=str(p))
+        try:
+            r=subprocess.run([str(p)],input='uci\nisready\nquit\n',text=True,capture_output=True,timeout=15,cwd=p.parent,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            name=next((x[8:].strip() for x in r.stdout.splitlines() if x.startswith('id name ')), '')
+            if r.returncode or 'uciok' not in r.stdout.splitlines() or 'readyok' not in r.stdout.splitlines() or not name.lower().startswith('stockfish'):
+                raise RuntimeError('Executável não respondeu ao protocolo Stockfish UCI.')
+            ENGINE_INFO.update(state='ready',name=name,path=str(p));INFO_KEY=key
+            return dict(ENGINE_INFO)
+        except Exception as exc:
+            ENGINE_INFO.update(state='error',name='',path=str(p),error=str(exc));raise
+
+def engine_info():
+    return dict(ENGINE_INFO)
+
 def start_install():
     with START_LOCK:
-        if binary():
-            INSTALL_STATE.update(phase='done',message='Stockfish disponível.')
+        if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
+        existing=binary()
+        if existing:
+            INSTALL_STATE.update(phase='verify',message='Verificando comunicação com Stockfish…')
+            def check():
+                try:
+                    info=verify_engine(existing);INSTALL_STATE.update(phase='done',message=info['name']+' disponível · offline')
+                except Exception as exc: INSTALL_STATE.update(phase='error',message='Motor encontrado, mas indisponível: '+str(exc))
+            threading.Thread(target=check,daemon=True).start()
             return dict(INSTALL_STATE)
         if os.name!='nt': return {'phase':'error','message':'Instale Stockfish pelo sistema operacional.'}
         if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
         INSTALL_STATE.update(phase='download',message='Preparando instalação…')
         def worker():
-            try: install_windows()
+            try:
+                path=install_windows();info=verify_engine(path);INSTALL_STATE.update(phase='done',message=info['name']+' disponível · offline')
             except Exception as exc:
                 INSTALL_STATE.update(phase='error',message='Instalação não concluída: '+str(exc))
         threading.Thread(target=worker,daemon=True).start()
@@ -94,6 +126,7 @@ def analyze(fen,depth=16,multipv=3):
     if len(rows)!=8 or any(sum(int(x) if x.isdigit() else 1 for x in row)!=8 for row in rows) or fen.split()[0].count('K')!=1 or fen.split()[0].count('k')!=1: raise ValueError('FEN inválida')
     path=binary()
     if not path: raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
+    verify_engine(path)
     multipv=int(multipv)
     if multipv not in (0,1,3,5,10,20): raise ValueError('Quantidade de variantes inválida')
     count=218 if multipv==0 else multipv
@@ -114,12 +147,12 @@ def analyze(fen,depth=16,multipv=3):
                 if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
                 if line.startswith(prefix): return line
                 if time.monotonic()>end: raise TimeoutError('Stockfish não respondeu')
-        send('uci');wait('uciok');send('setoption name Threads value 2');send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 5000))
-        lines={};end=time.monotonic()+25
+        send('uci');wait('uciok');send('setoption name Threads value '+str(max(1,min(4,(os.cpu_count() or 2)//2))));send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 10000 if int(depth)>=20 else 5000))
+        search_started=time.monotonic();lines={};end=search_started+25
         while time.monotonic()<end:
             line=q.get(timeout=max(.01,end-time.monotonic()))
             if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
-            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv}
+            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-search_started)*1000)}
             m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
             if m:
                 d,k,typ,score,pv=m.groups();lines[int(k)]={'depth':int(d),'type':typ,'score':int(score),'pv':pv.split()}

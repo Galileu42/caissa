@@ -736,3 +736,6 @@ Em janelas de desktop (largura a partir de 621 px e altura a partir de 480 px), 
 
 ## CAISSA 1.3.12 — reinício automático
 Ao baixar uma atualização ou selecionar um ZIP confiável, o app verifica o salvamento do perfil e solicita reinício ao inicializador Windows. Se houver treino ativo, análise livre ou conflito de perfil, a instalação fica preparada para nova tentativa. O launcher aguarda importações e instalação do motor, encerra seus próprios processos, aplica o pacote com backup e abre um novo launcher. A primeira migração a partir de um launcher antigo ainda exige fechar e abrir manualmente; caso o processo antigo continue em memória após a instalação, feche e abra mais uma vez para ativar o suporte. O modo servidor sem launcher continua com instalação manual. O histórico salvo, preferências e banco não são substituídos.
+
+## CAISSA 1.3.13 — identidade e Stockfish
+Ícone nativo multirresolução redesenhado e suavizado; identidade Windows mantida e atalhos atualizados. Stockfish passa por verificação UCI/isready real e exibe nome e caminho do motor. Na análise livre, profundidades 12/18/22 e análise automática opcional; variantes na perspectiva das brancas. Limites de tempo continuam aplicados, de modo que a profundidade máxima não é garantida. Não há análise automática durante problemas avaliados. A instalação oficial permanece automática no Windows.
