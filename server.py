@@ -796,7 +796,7 @@ def broadcast_parser():
         import chess.pgn
     return chess.pgn
 
-def broadcast_import_stream(stream,filename,digest,pgn_module):
+def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess'):
     import hashlib
     added=0; rejected=0; processed=0
     with closing(game_library_conn()) as c:
@@ -817,12 +817,12 @@ def broadcast_import_stream(stream,filename,digest,pgn_module):
                 pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
                 if len(pgn)>150000:rejected+=1;continue
                 before=c.total_changes
-                c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(key,'Oficial · Lichess',*meta,pgn))
+                c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(key,folder,*meta,pgn))
                 added+=c.total_changes-before
                 processed+=1
                 # Keep write locks short; a failed file is safely retried using unique digests.
                 if processed%250==0:c.commit()
-            c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
+            if filename:c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
     return added,rejected
 
 def broadcast_import_file(name,digest,pgn_module):
@@ -899,7 +899,7 @@ def official_study_write(body):
     with closing(game_library_conn()) as c:
         with c:
             c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
-            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder='Oficial · Lichess'",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
+            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder IN ('Oficial · Lichess','Histórico · PGN')",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
             c.execute('INSERT INTO official_studies VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET pgn=excluded.pgn',(body['id'],body['pgn']))
     return {'saved':True}
 
@@ -907,6 +907,82 @@ def study_tablebase_auto(fen):
     try:return study_tablebase(fen,False)
     except (ValueError,OSError,ImportError):
         return study_tablebase(fen,True)
+
+
+
+# Local historical import: the user supplies a lawful PGN; do not redistribute unknown-license collections.
+def history_import(body):
+    if not isinstance(body,dict) or not isinstance(body.get('pgn'),str) or not 1<=len(body['pgn'])<=8*1024*1024:raise ValueError('PGN de até 8 MiB por lote')
+    pgn=broadcast_parser()
+    added,rejected=broadcast_import_stream(io.StringIO(body['pgn']),None,None,pgn,'Histórico · PGN')
+    return {'added':added,'rejected':rejected}
+
+def position_key(board):
+    # Halfmove and fullmove counters do not change the searchable position.
+    return ' '.join(board.fen(en_passant='legal').split()[:4])
+
+def library_positions(body):
+    if not isinstance(body,dict) or not isinstance(body.get('fen'),str) or len(body['fen'])>150:raise ValueError('FEN inválida')
+    parser=broadcast_parser()
+    import chess
+    board=chess.Board(body['fen'])
+    if not board.is_valid():raise ValueError('Posição ilegal')
+    target=position_key(board)
+    cursor=body.get('cursor',0);q=body.get('q','')
+    if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
+    # Bounded keyset batches: exact results, including transpositions. No multi-million-row blocking scan.
+    with closing(game_library_conn()) as c:
+        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN ('Oficial · Lichess','Histórico · PGN') AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,q,q,q,q)).fetchall()
+    matches=[];scanned=0
+    for row in rows[:200]:
+        cursor=row['id'];scanned+=1
+        game=parser.read_game(io.StringIO(row['pgn']))
+        if game is None or game.errors:continue
+        p=game.board()
+        for ply in range(1+sum(1 for _ in game.mainline_moves())):
+            if position_key(p)==target:
+                item=dict(row);item.pop('pgn');item['ply']=ply;matches.append(item);break
+            # Use a single iterator for the moves to avoid quadratic rescans.
+            if ply==0:iterator=iter(game.mainline_moves())
+            try:p.push(next(iterator))
+            except StopIteration:break
+    return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200}
+
+LIVE_LOCK=threading.Lock()
+LIVE_CACHE={}
+LIVE_RETRY=0
+
+def live_request(path,accept,limit,ttl):
+    global LIVE_RETRY
+    with LIVE_LOCK:
+        now=time.monotonic()
+        cached=LIVE_CACHE.get(path)
+        if cached and now-cached[0]<ttl:return cached[1]
+        if now<LIVE_RETRY:raise ValueError('Lichess pediu uma pausa; aguarde pelo menos um minuto.')
+        opener=urllib.request.build_opener(StudyRedirect())
+        try:
+            req=urllib.request.Request('https://lichess.org'+path,headers={'Accept':accept,'User-Agent':'CAISSA/'+updates.version()})
+            with opener.open(req,timeout=20) as response:raw=response.read(limit+1)
+        except urllib.error.HTTPError as exc:
+            if exc.code==429:LIVE_RETRY=time.monotonic()+60
+            raise ValueError('Lichess indisponível (HTTP '+str(exc.code)+')') from None
+        if len(raw)>limit:raise ValueError('Resposta de transmissão excede limite')
+        if len(LIVE_CACHE)>=32:LIVE_CACHE.pop(next(iter(LIVE_CACHE)))
+        LIVE_CACHE[path]=(time.monotonic(),raw)
+        return raw
+
+def live_round(id):
+    if not isinstance(id,str) or not re.fullmatch(r'[A-Za-z0-9]{8}',id):raise ValueError('ID de rodada inválido')
+    raw=live_request('/api/broadcast/round/'+id+'.pgn','application/x-chess-pgn',8*1024*1024,20)
+    parser=broadcast_parser();stream=io.StringIO(raw.decode('utf-8-sig'))
+    rows=[]
+    while len(rows)<500:
+        game=parser.read_game(stream)
+        if game is None:break
+        if game.errors or not game.board().is_valid() or game.headers.get('Variant','Standard') not in ('Standard','Chess','Normal'):continue
+        h=game.headers
+        rows.append({'white':h.get('White','?'),'black':h.get('Black','?'),'event':h.get('Event','?'),'result':h.get('Result','*'),'pgn':game.accept(parser.StringExporter(headers=True,variations=False,comments=False))})
+    return {'rows':rows,'source':'Lichess Broadcast','round':id}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -923,6 +999,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -956,6 +1033,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
+                if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
