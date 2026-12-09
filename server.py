@@ -676,13 +676,41 @@ def library_insert(body):
             added=c.total_changes-before
         return {'added':added,'total':c.execute('SELECT COUNT(*) FROM games').fetchone()[0]}
 
+def library_players(q):
+    """Discover distinct recorded player names before selecting their games."""
+    terms=catalogue_name(q.get('q',[''])[0][:200]).split()[:8]
+    folder=q.get('folder',[''])[0][:80]
+    if not terms:return {'rows':[],'more':False}
+    with closing(game_library_conn()) as c:
+        # Group raw names before matching; this avoids scanning PGN text and
+        # works immediately after import, even before metadata indexing.
+        c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
+        c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
+        c.create_function('player_name',1,catalogue_name,deterministic=True)
+        source=' WHERE folder=?' if folder else ''
+        args=[folder] if folder else []
+        match=' AND '.join('instr(player_name(name),?)>0' for _ in terms)
+        sql="""WITH names AS (
+            SELECT white name,COUNT(*) n,MIN(date) first,MAX(date) last FROM games"""+source+""" GROUP BY white
+            UNION ALL
+            SELECT black name,COUNT(*) n,MIN(date) first,MAX(date) last FROM games"""+source+""" GROUP BY black
+        ) SELECT name,SUM(n) games,MIN(first) first,MAX(last) last FROM names
+        WHERE name NOT IN ('','?','-') AND """+match+"""
+        GROUP BY name ORDER BY games DESC,name LIMIT 41"""
+        rows=[dict(r) for r in c.execute(sql,args+args+terms)]
+    return {'rows':rows[:40],'more':len(rows)>40}
+
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
     if folder:where.append('g.folder=?');args.append(folder)
     if search:
-        where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+        if q.get('search_mode',['all'])[0]=='event':
+            for term in search.split()[:12]:
+                where.append('instr(lower(g.event),lower(?))');args.append(term)
+        else:
+            where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
     for key,column in [('from','m.year'),('to','m.year'),('rating','MIN(m.wr,m.br)')]:
         value=q.get(key,[''])[0]
         if value:
@@ -692,7 +720,12 @@ def library_query(q):
         value=q.get(key,[''])[0][:20]
         if value:where.append(column+'=?');args.append(value)
     player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
-    if player:
+    exact=q.get('player_exact',[''])[0][:200]
+    if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    if exact:
+        expr={'white':'g.white=?','black':'g.black=?','all':'(g.white=? OR g.black=?)'}[color]
+        where.append(expr);args.extend([exact]*(2 if color=='all' else 1))
+    elif player:
         name=catalogue_name(player)
         if color=='white':where.append('m.wn=?');args.append(name)
         elif color=='black':where.append('m.bn=?');args.append(name)
@@ -1206,14 +1239,16 @@ def library_positions(body):
     if mode not in ('exact','pawns','material','pieces'):raise ValueError('Modo inválido')
     cursor=body.get('cursor',0);q=body.get('q','')
     if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
+    folder=body.get('folder','');player=body.get('player','')
+    if not isinstance(folder,str) or len(folder)>80 or not isinstance(player,str) or len(player)>200:raise ValueError('Filtro inválido')
     target=catalogue_pattern(board,mode);matches=[];scanned=0
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
         if mode=='exact' and body.get('indexed') is True:
-            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,q,q,q,q)).fetchall()
+            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR g.folder=?) AND (?='' OR g.white=? OR g.black=?) AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,folder,folder,player,player,player,q,q,q,q)).fetchall()
             matches=[dict(r) for r in rows[:200]]
             return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
-        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,q,q,q,q)).fetchall()
+        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR folder=?) AND (?='' OR white=? OR black=?) AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,folder,folder,player,player,player,q,q,q,q)).fetchall()
     parser=broadcast_parser()
     for row in rows[:200]:
         cursor=row['id'];scanned+=1
@@ -1832,6 +1867,7 @@ class Handler(BaseHTTPRequestHandler):
                 from launcher import startup_shortcut
                 return self.reply(startup_shortcut())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
+            if u.path=='/api/library/players':return self.reply(library_players(parse_qs(u.query)))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())

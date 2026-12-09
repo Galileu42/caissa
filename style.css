@@ -606,3 +606,26 @@ body.lab-focus .shell>main{max-width:1400px}
 #analysisTools .actions{flex-wrap:wrap}
 #analysisTools .actions button{min-width:0}
 @media(max-width:440px){#analysisTools .analysis-line{grid-template-columns:50px minmax(0,1fr)}#analysisTools .analysis-line small{grid-column:2}}
+
+/* v1.19: player-first discovery and visual position search */
+.db-search-type{display:flex;gap:8px;margin:8px 0 14px}
+.db-search-type button{flex:1}
+.db-search-type button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.db-player-results{display:grid;gap:6px;max-height:340px;overflow:auto;margin:8px 0}
+.db-player-results[hidden],.db-selected-player[hidden]{display:none!important}
+.db-player-result{display:flex;justify-content:space-between;align-items:center;text-align:left;gap:12px;white-space:normal}
+.db-player-result>span:first-child{display:grid;gap:4px;min-width:0;overflow-wrap:anywhere}
+.db-player-result small{font-weight:400}
+.db-selected-player{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--accent);padding:10px;border-radius:9px;margin:8px 0}
+.db-position-editor{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;margin:12px 0}
+#dbEditBoard{width:100%;max-width:480px;aspect-ratio:1}
+#dbEditBoard .square{padding:0;margin:0;min-width:0;border:0;border-radius:0}
+#dbEditPalette{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin:10px 0}
+#dbEditPalette button{min-width:0;padding:4px;display:grid;place-items:center}
+#dbEditPalette button[data-edit-piece="move"],#dbEditPalette button[data-edit-piece="."]{grid-column:1/-1}
+#dbEditPalette button[aria-pressed=true]{border-color:var(--accent)}
+#dbEditPalette img{position:static;width:100%;max-width:32px;height:32px;object-fit:contain}
+#dbEditCastle{display:grid;gap:5px}
+.db-edit-controls fieldset{min-width:0;border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:8px}
+.db-position-scope{display:grid;gap:6px;margin:10px 0}
+@media(max-width:850px){.db-position-editor{grid-template-columns:minmax(0,1fr)}}

@@ -18,7 +18,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('.db-pane:visible').count(),1);
   assert.equal(await page.locator('#catFrom').isVisible(),false);
   assert.equal(await page.locator('#histStart').isVisible(),false);
-  await page.locator('#officialSearch').fill('Alice');await page.locator('#officialFind').click();
+  await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
   await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#db-pane-games .db-fold summary').click();assert.equal(await page.locator('#catFrom').isVisible(),true);
   await page.locator('#db-pane-games .db-fold summary').click();
@@ -33,11 +33,11 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
    }
   }
   await page.locator('[data-db-tab=positions]').click();
-  await page.locator('#dbPosition').fill('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+  await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();assert.match(await page.locator('#dbPosition').inputValue(),/4P3/);await page.locator('#dbEditUndo').click();assert.match(await page.locator('#dbPosition').inputValue(),/PPPPPPPP/);await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();
   await page.locator('#dbPositionStart').click();await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).click();
   await page.locator('#page-review').waitFor();
-  assert.equal(await page.locator('#reviewWhite').textContent(),'Alice');
+  assert.equal(await page.locator('#reviewWhite').textContent(),'Alice');assert.equal(await page.locator('#liveReviewEnabled').isChecked(),true);
   assert.equal(await page.locator('#reviewBoard .square').count(),64);
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();

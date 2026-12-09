@@ -204,6 +204,18 @@ class BroadcastTests(unittest.TestCase):
         server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
         self.assertEqual(server.library_query({'collection':['Favorites']})['total'],0)
 
+    def test_player_discovery_before_metadata_index(self):
+        one=PGN.replace('[White "Alice"]','[White "Carlsen, Magnus"]')
+        two=PGN.replace('[White "Alice"]','[White "Carlsen, Other"]')
+        server.broadcast_import_stream(io.StringIO(one+'\n\n'+two),None,None,chess.pgn)
+        rows=server.library_players({'q':['carlsen']})['rows']
+        self.assertEqual({r['name'] for r in rows},{'Carlsen, Magnus','Carlsen, Other'})
+        self.assertEqual(server.library_players({'q':['magnus carlsen']})['rows'][0]['name'],'Carlsen, Magnus')
+        result=server.library_query({'player_exact':['Carlsen, Magnus']})
+        self.assertEqual(result['total'],1)
+        self.assertEqual(result['rows'][0]['white'],'Carlsen, Magnus')
+        self.assertEqual(server.library_query({'player_exact':['Carlsen, Magnus'],'color':['black']})['total'],0)
+
     def test_catalogue_saved_analysis_and_backup(self):
         import json
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
