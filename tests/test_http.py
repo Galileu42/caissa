@@ -24,6 +24,13 @@ with tempfile.TemporaryDirectory() as d:
             with urllib.request.urlopen(req) as r: assert json.load(r)['accepted'] is True
             with urllib.request.urlopen(url+'/api/status') as r: assert json.load(r)['restart_requested'] is True
         server.RESTART_REQUESTED.clear()
+        archive={'archives':['https://api.chess.com/pub/player/testuser/games/2026/12','https://example.test/games/2026/11']}
+        game={'rules':'chess','end_time':1234567890,'pgn':'1. e4 e5 *','white':{'username':'testuser','rating':1000,'result':'win'},'black':{'username':'other','rating':1100,'result':'resigned'},'time_class':'rapid','rated':True}
+        with patch.object(server,'chess_fetch',side_effect=[archive,{'games':[game,{**game,'rules':'chess960'}]}]):
+            with urllib.request.urlopen(url+'/api/chesscom/archives?username=testuser') as r: assert json.load(r)['months']==['2026/12']
+            with urllib.request.urlopen(url+'/api/chesscom/games?username=testuser&month=2026%2F12') as r: assert len(json.load(r)['games'])==1
+        try: server.chess_username('../bad');raise AssertionError('unsafe username')
+        except ValueError: pass
         def assert_version(expected):
             with urllib.request.urlopen(url+'/') as r: html=r.read().decode('utf-8')
             assert f'CAISSA / {expected}</small>' in html

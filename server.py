@@ -1,5 +1,5 @@
 """Caissa: local-only server; data import is atomic, progress remains local."""
-import csv, io, json, sqlite3, threading, urllib.request, webbrowser, argparse, os, sys, shutil
+import csv, io, json, sqlite3, threading, urllib.request, urllib.error, webbrowser, argparse, os, sys, shutil, re, time
 import updates, engine
 from pathlib import Path
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -264,6 +264,72 @@ def status():
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
     return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'engine_info':engine.engine_info(),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
 
+# Chess.com public archives, fetched only on demand. No authentication or live games.
+CHESS_API='https://api.chess.com/pub/player/'
+CHESS_LOCK=threading.Lock()
+CHESS_CACHE={}
+class ChessRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        u=urlparse(newurl)
+        if u.scheme!='https' or u.netloc!='api.chess.com' or not u.path.startswith('/pub/player/'):
+            raise ValueError('Redirecionamento fora da API oficial')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def chess_username(name):
+    name=name.strip().lower()
+    if not re.fullmatch(r'[a-z0-9_-]{3,50}',name): raise ValueError('Nome de usuário Chess.com inválido')
+    return name
+
+def chess_fetch(name,suffix):
+    name=chess_username(name)
+    if suffix!='archives' and not re.fullmatch(r'\d{4}/(?:0[1-9]|1[0-2])',suffix): raise ValueError('Mês inválido')
+    key=(name,suffix)
+    with CHESS_LOCK:
+        cached=CHESS_CACHE.get(key)
+        now=time.monotonic()
+        if cached and now-cached[0]<300:return cached[1]
+        url=CHESS_API+name+'/games/'+suffix
+        opener=urllib.request.build_opener(ChessRedirect())
+        headers={'User-Agent':f'CAISSA/{updates.version()} (username: {name}; independent local chess analysis)','Accept':'application/json'}
+        try:
+            with opener.open(urllib.request.Request(url,headers=headers),timeout=25) as r:
+                raw=r.read(20*1024*1024+1)
+            if len(raw)>20*1024*1024:raise ValueError('Arquivo mensal grande demais; use o PGN manual')
+            d=json.loads(raw)
+        except urllib.error.HTTPError as exc:
+            if exc.code in (404,410):raise ValueError('Usuário ou arquivo não disponível no Chess.com') from None
+            if exc.code==429:raise ValueError('Limite temporário do Chess.com. Tente mais tarde.') from None
+            if exc.code==403:raise ValueError('A API do Chess.com recusou o acesso. Use o PGN manual ou tente mais tarde.') from None
+            raise ValueError('Chess.com indisponível (HTTP '+str(exc.code)+')') from None
+        if not isinstance(d,dict):raise ValueError('Resposta inválida do Chess.com')
+        if len(CHESS_CACHE)>=8:CHESS_CACHE.pop(next(iter(CHESS_CACHE)))
+        CHESS_CACHE[key]=(now,d)
+        return d
+
+def chess_archives(name):
+    name=chess_username(name)
+    d=chess_fetch(name,'archives')
+    months=[]
+    for u in d.get('archives',[]):
+        if not isinstance(u,str):continue
+        m=re.fullmatch(r'https://api\.chess\.com/pub/player/[^/]+/games/(\d{4}/(?:0[1-9]|1[0-2]))',u)
+        if m:months.append(m[1])
+    return {'username':name,'months':sorted(set(months),reverse=True)}
+
+def chess_games(name,month):
+    name=chess_username(name)
+    d=chess_fetch(name,month)
+    games=[]
+    for g in d.get('games',[]):
+        if not isinstance(g,dict) or g.get('rules')!='chess' or not g.get('end_time') or not isinstance(g.get('pgn'),str) or not g['pgn'] or len(g['pgn'])>150000:continue
+        w,b=g.get('white',{}),g.get('black',{})
+        if not isinstance(w,dict) or not isinstance(b,dict):continue
+        if name not in (str(w.get('username','')).lower(),str(b.get('username','')).lower()):continue
+        def player(p):return {'username':str(p.get('username',''))[:100],'rating':p.get('rating'),'result':str(p.get('result',''))[:40]}
+        games.append({'white':player(w),'black':player(b),'time_class':str(g.get('time_class',''))[:30],'end_time':int(g['end_time']),'rated':bool(g.get('rated')),'pgn':g['pgn']})
+    games.sort(key=lambda g:g['end_time'],reverse=True)
+    return {'username':name,'month':month,'games':games}
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
@@ -280,6 +346,9 @@ class Handler(BaseHTTPRequestHandler):
                 data=icon_file().read_bytes();self.send_response(200);self.send_header('Content-Type','image/x-icon');self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data);return
             if u.path=='/api/update/check': return self.reply(updates.manifest())
             if u.path=='/api/puzzles': return self.reply(query(parse_qs(u.query)))
+            if u.path in ('/api/chesscom/archives','/api/chesscom/games'):
+                q=parse_qs(u.query);name=q.get('username',[''])[0]
+                return self.reply(chess_archives(name) if u.path.endswith('/archives') else chess_games(name,q.get('month',[''])[0]))
             files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css')}
             if u.path not in files: return self.send_error(404)
             name,ct=files[u.path]; data=(ROOT/name).read_bytes()
