@@ -841,6 +841,27 @@ CaissaLab();
  const exercise=el('button','Criar exercício desta posição');const exerciseStatus=el('p','','muted');exerciseStatus.setAttribute('role','status');note.after(exercise,exerciseStatus);
  exercise.onclick=async()=>{const p=reviewLivePos();if(!p||reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide||busy)return;const fen=C.fen(p);if(C.legal(p).length<2){exerciseStatus.textContent='A posição não tem alternativas suficientes.';return}exercise.disabled=true;try{const d=await api('/api/analyze',{fen,depth:18,multipv:3});const [a,b]=d.lines||[];if(!a||!b||!a.pv?.length||a.depth!==b.depth||reviewModel.expectedScore(a)-reviewModel.expectedScore(b)<0.12)throw Error('Não foi encontrado um melhor lance claramente superior.');const move=C.legal(p).find(m=>C.key(m)===a.pv[0]);if(!move)throw Error('Lance inválido');const data=academyData();if(!data.errors.some(x=>x.fen===fen)){data.errors.push({fen,solution:[a.pv[0]],loss:0.12,label:'Exercício de partida',source:'Caissa Database',due:0,streak:0});data.errors=data.errors.slice(-300);save()}exerciseStatus.textContent='Exercício pessoal salvo. A solução é uma estimativa do Stockfish, não uma prova matemática.';academyRender()}catch(e){exerciseStatus.textContent=e.message}finally{exercise.disabled=false}};
 
+
+ const bulkBox=el('div','','storage-location');bulkBox.innerHTML='<h3>Exercícios a partir de partidas profissionais</h3><label><input type="checkbox" id="dbAutoExercises"> Criar exercícios pessoais automaticamente após analisar a partida oficial</label><div class="tools"><button id="dbGenerateExercises">Extrair posições críticas da análise</button></div><p id="dbExerciseBatchStatus" role="status" class="muted">Requer revisão completa da partida com Stockfish. As soluções são estimadas, sem garantia matemática.</p>';note.after(bulkBox);
+ function generateGameExercises(){
+  const msg=$('dbExerciseBatchStatus');if(!active||$('reviewPGN').value!==active.original){msg.textContent='Abra uma partida do Database.';return}
+  if(reviewBusy||reviewLiveActive||reviewScores.length!==reviewGame.positions.length||reviewRows.length!==reviewGame.moves.length||!reviewGame.moves.length){msg.textContent='Conclua a revisão da partida antes de extrair exercícios.';return}
+  const candidates=[];
+  for(let i=0;i<reviewGame.moves.length;i++){
+   const p=reviewGame.positions[i],lines=reviewScores[i]?.lines||[],[a,b]=lines;
+   if(!a||!b||!a.pv?.length||!Number.isFinite(a.depth)||a.depth<16||a.depth!==b.depth||a.pv[0]===b.pv?.[0]||!C.legal(p).some(m=>C.key(m)===a.pv[0]))continue;
+   const gap=reviewModel.expectedScore(a)-reviewModel.expectedScore(b);if(!Number.isFinite(gap)||gap<0.12)continue;
+   candidates.push({fen:C.fen(p),solution:[a.pv[0]],loss:gap,label:reviewGame.moves[i].number+(p.t===1?'. ':'… ')+' · Posição crítica',source:(reviewGame.tags.White||'Brancas')+' × '+(reviewGame.tags.Black||'Pretas'),due:0,streak:0});
+  }
+  const data=academyData();let created=0;
+  for(const e of candidates.sort((a,b)=>b.loss-a.loss)){if(created>=10)break;if(data.errors.some(x=>x.fen===e.fen))continue;data.errors.push(e);created++}
+  if(created){data.errors=data.errors.slice(-300);save()}
+  msg.textContent=created+' exercícios novos na fila pessoal da Academia · '+candidates.length+' posições candidatas. Não alteram o banco global.';
+ }
+ $('dbGenerateExercises').onclick=generateGameExercises;
+ const runReviewForDatabase=$('reviewRun').onclick;
+ $('reviewRun').onclick=async()=>{const result=runReviewForDatabase();if(result&&typeof result.then==='function')await result;if($('dbAutoExercises').checked&&!reviewBusy&&active&&$('reviewPGN').value===active.original&&reviewScores.length===reviewGame.positions.length)generateGameExercises()};
+
  setInterval(()=>{if(!page.hidden)syncStatus()},3000);
 })();
 
