@@ -733,6 +733,142 @@ def diagnostics():
         except (sqlite3.Error,OSError):results[name]={'state':'erro'}
     return {'version':updates.version(),'cpu':os.cpu_count() or 1,'engine':engine.engine_info().get('state'),'engine_session':engine.session_diagnostics(),'databases':results,'free':shutil.disk_usage(DATA).free}
 
+
+# Official broadcast archive: independent of application releases and personal studies.
+BROADCAST_BASE='https://database.lichess.org/broadcast/'
+BROADCAST_LOCK=threading.Lock()
+BROADCAST_STATE={'phase':'idle','message':'Ative a sincronização para baixar partidas oficiais.','added':0,'archives':0,'total':0}
+BROADCAST_WAKE=threading.Event()
+BROADCAST_PERIOD=24*60*60
+
+def broadcast_status():
+    with BROADCAST_LOCK: result=dict(BROADCAST_STATE)
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+        c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
+        row=c.execute('SELECT enabled FROM broadcast_settings WHERE id=1').fetchone()
+        result['enabled']=bool(row and row[0])
+        result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
+        result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
+    return result
+
+def broadcast_config(enabled):
+    if type(enabled) is not bool:raise ValueError('Configuração inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
+            c.execute('INSERT INTO broadcast_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled',(int(enabled),))
+    if enabled:BROADCAST_WAKE.set()
+    return broadcast_status()
+
+def broadcast_manifest(raw):
+    entries={}
+    for line in raw.splitlines():
+        m=re.fullmatch(r'([a-fA-F0-9]{64})\s+\*?(lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst)',line.strip())
+        if m:entries[m[2]]=m[1].lower()
+    if not entries:raise ValueError('Manifesto oficial vazio ou inválido')
+    return entries
+
+def broadcast_request(name):
+    if name!='sha256sums.txt' and not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',name):raise ValueError('Arquivo não autorizado')
+    url=BROADCAST_BASE+name
+    response=urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'CAISSA Database (Galileu42/caissa)'}),timeout=60)
+    if response.geturl()!=url:
+        response.close();raise ValueError('Redirecionamento inesperado')
+    return response
+
+def broadcast_parser():
+    reader=DATA/'syzygy-reader'
+    if reader.is_dir() and str(reader) not in sys.path:sys.path.insert(0,str(reader))
+    try:import chess.pgn
+    except ImportError:
+        raise ValueError('Instale o leitor python-chess (python -m pip install python-chess) ou o conjunto Syzygy nas configurações e tente novamente.') from None
+    return chess.pgn
+
+def broadcast_import_stream(stream,filename,digest,pgn_module):
+    import hashlib
+    added=0; rejected=0
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+            # A digest includes the played moves, initial position and event identity; comments do not affect it.
+            while True:
+                game=pgn_module.read_game(stream)
+                if game is None:break
+                h=game.headers
+                if game.errors or h.get('Result') not in ('1-0','0-1','1/2-1/2') or h.get('Variant','Standard') not in ('Standard','Chess','Normal') or not game.board().is_valid():
+                    rejected+=1;continue
+                moves=' '.join(m.uci() for m in game.mainline_moves())
+                if not moves:rejected+=1;continue
+                meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
+                identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
+                key=hashlib.sha256(('official-broadcast\0'+identity).encode()).hexdigest()
+                pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
+                if len(pgn)>150000:rejected+=1;continue
+                before=c.total_changes
+                c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(key,'Oficial · Lichess',*meta,pgn))
+                added+=c.total_changes-before
+            c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
+    return added,rejected
+
+def broadcast_import_file(name,digest,pgn_module):
+    import hashlib,tempfile,zstandard
+    if shutil.disk_usage(DATA).free<512*1024*1024:raise ValueError('Espaço livre insuficiente (mínimo 512 MiB)')
+    with tempfile.TemporaryFile(dir=DATA) as temp:
+        h=hashlib.sha256();size=0
+        with broadcast_request(name) as response:
+            for block in iter(lambda:response.read(256*1024),b''):
+                size+=len(block)
+                if size>256*1024*1024:raise ValueError('Arquivo mensal excede o limite')
+                h.update(block);temp.write(block)
+        if h.hexdigest()!=digest:raise ValueError('SHA-256 incorreto: '+name)
+        temp.seek(0)
+        with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
+            with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
+                return broadcast_import_stream(stream,name,digest,pgn_module)
+
+def broadcast_progress(**changes):
+    with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
+
+def broadcast_sync():
+    broadcast_progress(phase='running',message='Consultando acervo oficial…',added=0,archives=0,total=0)
+    try:
+        parser=broadcast_parser()
+        with broadcast_request('sha256sums.txt') as response:
+            raw=response.read(128*1024+1)
+        if len(raw)>128*1024:raise ValueError('Manifesto excede limite')
+        entries=broadcast_manifest(raw.decode('ascii'))
+        with closing(game_library_conn()) as c:
+            c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+            known=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
+        pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name]]
+        broadcast_progress(total=len(pending))
+        added=rejected=0
+        for i,(name,digest) in enumerate(pending):
+            if not broadcast_status()['enabled']:
+                broadcast_progress(phase='idle',message='Sincronização pausada.');return
+            broadcast_progress(message='Importando '+name,archives=i)
+            a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+            broadcast_progress(added=added,archives=i+1)
+            time.sleep(1)
+        broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:broadcast_progress(phase='error',message=str(exc))
+
+def broadcast_loop():
+    # One worker, serialized downloads; retry automatically next day or on manual request.
+    while True:
+        BROADCAST_WAKE.clear()
+        try:
+            if broadcast_status()['enabled']:broadcast_sync()
+        except Exception as exc:broadcast_progress(phase='error',message=str(exc))
+        BROADCAST_WAKE.wait(BROADCAST_PERIOD)
+
+def study_tablebase_auto(fen):
+    try:return study_tablebase(fen,False)
+    except (ValueError,OSError,ImportError):
+        return study_tablebase(fen,True)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
@@ -746,6 +882,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/syzygy/status':return self.reply(tb_status())
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())
@@ -778,6 +915,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/config':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(broadcast_config(d.get('enabled')))
             if self.path=='/api/library/import':
                 if size>8*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(415 if size<=8*1024*1024 else 413)
                 return self.reply(library_insert(json.loads(self.rfile.read(size))))
@@ -794,7 +934,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/study/masters','/api/study/tablebase'):
                 if size>2048: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
-                return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
+                return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase_auto(d['fen']) if d.get('auto') is True else study_tablebase(d['fen'],d.get('online') is True))
             if self.path in ('/api/syzygy/install','/api/syzygy/cancel'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(tb_start(d.get('pieces',5)) if self.path.endswith('/install') else tb_cancel())
@@ -824,7 +964,9 @@ if __name__=='__main__':
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
     server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
-    if not opts.no_auto_import and (opts.managed or not opts.no_browser): start_import(automatic=True)
+    if not opts.no_auto_import and (opts.managed or not opts.no_browser):
+        start_import(automatic=True)
+        threading.Thread(target=broadcast_loop,name='CAISSA-Broadcast-Sync',daemon=True).start()
     if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
     if not opts.no_browser:
         threading.Timer(.5,lambda:webbrowser.open(url)).start()
