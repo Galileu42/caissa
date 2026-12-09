@@ -68,11 +68,14 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 platforms;android-36 build-tools;35.0.0 ndk;28.2.13676358'
+          log-accepted-android-sdk-licenses: false
       - name: Android toolchain
         run: |
-          test -n "$ANDROID_HOME"
+          test -d "$ANDROID_HOME/ndk/28.2.13676358"
           command -v sdkmanager
-          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358"
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
       - run: python native/build_assets.py android
@@ -149,22 +152,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(python -c 'import json;print(json.load(open("native/version.json"))["version"])')
-          tag="native-v$version"
+          tag=v1.9.0
           mapfile -t files < <(find bundles -type f \( -name '*.exe' -o -name '*.apk' -o -name '*.sig' \))
           test "${#files[@]}" -ge 1
-          if ! gh release view "$tag" >/dev/null 2>&1; then
-            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Caissa $version — prévia nativa" --notes "Artefatos publicados conforme cada plataforma passa na compilação. Windows: dados separados. Android: prévia sem motor; exporte o perfil antes de reinstalar. Não substitui o canal estável 1.9."
-          fi
+          gh release view "$tag" >/dev/null
+          # Publish only clearly labeled experimental Android assets; do not replace stable downloads.
+          mapfile -t files < <(find bundles -type f -name '*_preview.apk')
+          if [[ "${#files[@]}" == 0 ]]; then echo "No Android debug APK to publish"; exit 0; fi
           existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
           for file in "${files[@]}"; do
             name=$(basename "$file")
             if ! grep -Fxq "$name" <<< "$existing"; then gh release upload "$tag" "$file"; fi
           done
           gh release view "$tag" --json url,assets --jq '{url,assets:[.assets[].name]}'
-          python native/create_update_manifests.py bundles
-          if compgen -G 'native-manifests/*.json' >/dev/null; then
-            if ! gh release view native-preview-channel >/dev/null 2>&1; then
-              gh release create native-preview-channel --target "$GITHUB_SHA" --prerelease --latest=false --title "Canal de atualizações nativas" --notes "Manifestos do canal experimental; não altera a versão 1.x."
-            fi
-            gh release upload native-preview-channel native-manifests/*.json --clobber
-          fi
+          # Signed release manifests require a separate authorized native channel.
