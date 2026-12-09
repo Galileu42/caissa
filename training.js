@@ -314,3 +314,16 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const home=by('labHome');if(home){const target=by('page-home')?.querySelector('.activity-grid');if(target)target.before(home);const h=home.querySelector('h2');if(h)h.textContent='Continue seus estudos';}
  const nav=document.querySelector('.sidebar nav');if(nav)nav.setAttribute('aria-label','Navegação principal do Caissa');
 });
+
+/* Keep scroll state synchronized with the real application scroll container. */
+document.addEventListener('DOMContentLoaded',()=>{
+ const main=document.getElementById('content');if(!main)return;
+ const scrollHome=()=>{main.scrollTop=0;main.scrollLeft=0};
+ const previousShow=window.showPage;
+ if(typeof previousShow==='function')window.showPage=function(...args){const result=previousShow.apply(this,args);scrollHome();return result};
+ const previousTab=window.selectSectionTab;
+ if(typeof previousTab==='function')window.selectSectionTab=function(group,...args){const result=previousTab.call(this,group,...args);if(group!=='gallery')scrollHome();return result};
+ const nav=document.querySelector('.sidebar nav');
+ if(nav){for(const b of nav.querySelectorAll('[data-nav]')){const icon=b.querySelector('span');if(icon)icon.setAttribute('aria-hidden','true');if(b.dataset.nav==='settings')b.setAttribute('aria-label','Configurações');}}
+ scrollHome();
+});
