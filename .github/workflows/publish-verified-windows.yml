@@ -1,0 +1,32 @@
+name: Publicar Windows alpha.1 validado
+on:
+  push:
+    branches: [native-2.0]
+    paths: ['.github/workflows/publish-verified-windows.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: caissa-windows-preview
+          run-id: 48225918275
+          github-token: ${{ github.token }}
+          path: verified
+      - name: Publish verified Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          file="verified/Caissa Preview_2.0.0-alpha.1_x64-setup.exe"
+          test -s "$file"
+          tag=native-v2.0.0-alpha.1
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --target 08b32dcdfc4cafe9ad99c19bd8690fba39be052b --prerelease --latest=false --title "Caissa 2.0.0-alpha.1 — prévia nativa" --notes "Windows: instalador experimental, compilação e teste do backend aprovados; dados separados, sem Python externo. Atualizações automáticas dependem de chaves permanentes. Android ainda em validação. Canal estável 1.9 preservado."
+          fi
+          existing=$(gh release view "$tag" --json assets --jq '.assets[].name')
+          if ! grep -Fxq "$(basename "$file")" <<< "$existing"; then gh release upload "$tag" "$file"; fi
+          gh release view "$tag" --json url,assets --jq '{url,assets:[.assets[].name]}'
