@@ -49,6 +49,50 @@ def icon_file():
     try:os.replace(tmp,ICON)
     finally:tmp.unlink(missing_ok=True)
     return ICON
+def ensure_desktop_shortcut(desktop_dir=None):
+    """Create or repair our own .lnk, never overwrite an unrelated shortcut."""
+    if os.name!='nt': return False
+    try:
+        exe=Path(sys.executable).resolve()
+        pythonw=exe.with_name('pythonw.exe')
+        target=pythonw if pythonw.is_file() else exe
+        args=subprocess.list2cmdline([str(ROOT/'launcher.py')])
+        icon=icon_file()
+        powershell=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+        env=os.environ.copy()
+        env.update(CAISSA_LINK_TARGET=str(target),CAISSA_LINK_ARGS=args,CAISSA_LINK_ROOT=str(ROOT),CAISSA_LINK_ICON=str(icon),CAISSA_LINK_DESKTOP=str(desktop_dir) if desktop_dir is not None else '')
+        script=r"""
+$ErrorActionPreference = 'Stop'
+$ws = New-Object -ComObject WScript.Shell
+$desktop = $env:CAISSA_LINK_DESKTOP
+if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = $ws.SpecialFolders.Item('Desktop') }
+if (-not (Test-Path -LiteralPath $desktop -PathType Container)) { throw 'Desktop folder unavailable' }
+$path = Join-Path $desktop 'CAISSA.lnk'
+$description = 'CAISSA - Academia de xadrez'
+$shortcut = $ws.CreateShortcut($path)
+$icon = $env:CAISSA_LINK_ICON + ',0'
+if (Test-Path -LiteralPath $path) {
+  if ($shortcut.Description -ne $description -and ($shortcut.TargetPath -ne $env:CAISSA_LINK_TARGET -or $shortcut.Arguments -ne $env:CAISSA_LINK_ARGS)) {
+    throw 'Existing CAISSA.lnk is not managed by CAISSA'
+  }
+  if ($shortcut.TargetPath -eq $env:CAISSA_LINK_TARGET -and $shortcut.Arguments -eq $env:CAISSA_LINK_ARGS -and $shortcut.WorkingDirectory -eq $env:CAISSA_LINK_ROOT -and $shortcut.IconLocation -eq $icon -and $shortcut.Description -eq $description) { exit 0 }
+}
+$shortcut.TargetPath = $env:CAISSA_LINK_TARGET
+$shortcut.Arguments = $env:CAISSA_LINK_ARGS
+$shortcut.WorkingDirectory = $env:CAISSA_LINK_ROOT
+$shortcut.IconLocation = $icon
+$shortcut.Description = $description
+$shortcut.Save()
+"""
+        # Encode the static script; paths are supplied as environment values, not code.
+        import base64
+        encoded=base64.b64encode(script.encode('utf-16-le')).decode('ascii')
+        subprocess.run([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],env=env,cwd=ROOT,creationflags=NO_WINDOW,capture_output=True,timeout=20,check=True)
+        return True
+    except Exception as e:
+        log('Atalho da area de trabalho: '+str(e))
+        return False
+
 def native_icon(window):
     if os.name!='nt':return
     try:
@@ -79,6 +123,7 @@ def native_icon(window):
     return False
 def desktop(smoke=False):
     app_identity();icon_file()
+    if not smoke:ensure_desktop_shortcut()
     import webview
     webview.settings['ALLOW_DOWNLOADS']=True
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
@@ -180,6 +225,7 @@ def gui():
             report('Verificando atualização','Aplicando apenas pacotes previamente baixados e validados.')
             version,err=apply_update()
             if err: events.put(('warning',err))
+            ensure_desktop_shortcut()
             if importlib.util.find_spec('zstandard') is None:
                 report('Instalando dependência','Preparando suporte ao banco de exercícios compactado.')
                 with LOG.open('a',encoding='utf-8') as out:

@@ -40,6 +40,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install pywebview==6.1
       - run: python -c "import webview; import launcher; launcher.icon_file(); print('Desktop dependencies and icon OK')"
+      - name: Teste real do atalho Windows em pasta temporária
+        run: python tests/test_launcher.py
       - name: Teste de janela nativa (dependente do ambiente gráfico do runner)
         timeout-minutes: 2
         continue-on-error: true

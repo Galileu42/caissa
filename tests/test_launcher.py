@@ -18,4 +18,13 @@ if sys.platform=='win32':
         assert launcher.local_lock() is None
         handle.close()
         handle=launcher.local_lock();assert handle is not None;handle.close()
+    with tempfile.TemporaryDirectory(prefix='CAISSA desktop ') as tmp:
+        folder=Path(tmp);link=folder/'CAISSA.lnk'
+        assert launcher.ensure_desktop_shortcut(folder)
+        assert link.is_file() and link.stat().st_size>0
+        first=link.read_bytes()
+        assert launcher.ensure_desktop_shortcut(folder)
+        assert link.read_bytes()==first
+        link.unlink()
+        assert launcher.ensure_desktop_shortcut(folder) and link.is_file()
 print('Launcher: argumentos CLI, proteção de atualização e trava Windows OK')
