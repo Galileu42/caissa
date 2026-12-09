@@ -387,6 +387,19 @@ def gui():
     return 0
 
 def main():
+    if sys.argv[1:]==['--rollback']:
+        if probe():
+            print('Feche todas as janelas do CAISSA antes de retornar à versão anterior.');return 1
+        lock=local_lock() if os.name=='nt' else None
+        if os.name=='nt' and lock is None:
+            print('Outra instância está em execução.');return 1
+        try:
+            import updates
+            previous=updates.previous_version()
+            if not previous:print('Nenhuma cópia anterior completa disponível.');return 1
+            if input('Digite RETORNAR para restaurar a versão '+previous+' (dados preservados): ').strip()!='RETORNAR':return 1
+            print('Versão restaurada: '+updates.rollback_previous());return 0
+        except Exception as e:print('Rollback não concluído: '+str(e));return 1
     if os.name=='nt' and sys.argv[1:] in (['--desktop'],['--desktop-smoke']):
         try:return desktop(smoke=sys.argv[1:] == ['--desktop-smoke'])
         except Exception as e:log('Desktop: '+str(e));return 1
