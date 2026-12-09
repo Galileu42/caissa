@@ -65,3 +65,36 @@ body[data-piece-set=medievalHD] .board .piece,.mini-board[data-pieces=medievalHD
 img[data-medieval-finish]{filter:var(--medieval-finish)}
 .board .piece[data-medieval-finish]{filter:var(--medieval-finish) drop-shadow(0 1px 1px #0002)}
 .drag-ghost[data-medieval-finish]{filter:var(--medieval-finish) drop-shadow(0 4px 3px #0005)}
+
+/* 1.3.8 — focused training workspace: one side pane, no stacked panels. */
+#page-train .page-head{margin-bottom:8px}
+#page-train .page-head h1{font-size:26px;margin:2px 0}
+#page-train .page-head>p:not(.eyebrow){display:none}
+#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(280px,350px);gap:16px;align-items:start}
+#page-train .trainer{padding:8px 0;min-width:0}
+#page-train .trainhead{margin-bottom:6px}
+#page-train .board-toolbar{margin-bottom:6px}
+#page-train .board-frame{max-width:min(100%,760px,max(300px,calc(100dvh - 210px)))}
+.training-side{display:flex;flex-direction:column;gap:6px;min-width:0;min-height:0;height:clamp(300px,calc(100dvh - 190px),790px)}
+.training-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:9px;flex:0 0 auto}
+.training-tabs button{font-size:13px;padding:8px 6px;background:transparent;border-color:transparent}
+.training-tabs button[aria-pressed=true]{background:var(--panel2);border-color:var(--line);color:var(--accent)}
+.training-side>.panel{flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:11px}
+.training-side .section-head.compact{margin:0 0 6px}
+.training-side .live-metrics{gap:5px;margin:6px 0}
+.training-side .live-metrics>div{padding:7px}
+.training-side .live-metrics strong{font-size:19px}
+.training-side .actions button{padding:8px 7px;font-size:12px}
+.training-side .session-panel .feedback{min-height:38px;margin:8px 0;padding:9px;font-size:14px}
+.training-side .track{margin:7px 0}
+.training-side #enginePractice{font-size:12px;padding:7px 10px}
+.training-side .session-dots{max-height:48px;overflow:auto}
+.training-side .themes{max-height:180px}
+.training-side .filter-layout label{margin-top:7px}
+.training-side .filter-layout input,.training-side .filter-layout select{padding:7px 8px}
+.training-side .filter-actions{position:sticky;bottom:-11px;padding:8px 0;background:var(--panel);z-index:2;border-top:1px solid var(--line)}
+.training-side .analysis-lines{max-height:220px}
+#page-train .session-foot{margin:8px 0;padding:10px 12px}
+@media(min-width:851px) and (max-width:1100px){#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(250px,300px);gap:10px}}
+@media(max-width:850px){#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(240px,285px)}}
+@media(max-width:620px){#page-train .workspace{grid-template-columns:1fr;gap:8px}#page-train .board-frame{max-width:100%}.training-side{height:auto;max-height:none}.training-side>.panel{max-height:72vh}.training-side .filter-actions{position:static}.workspace:not(.active) .config{order:0}}
