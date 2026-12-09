@@ -798,7 +798,7 @@ def broadcast_parser():
 
 def broadcast_import_stream(stream,filename,digest,pgn_module):
     import hashlib
-    added=0; rejected=0
+    added=0; rejected=0; processed=0
     with closing(game_library_conn()) as c:
         with c:
             c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
@@ -819,6 +819,9 @@ def broadcast_import_stream(stream,filename,digest,pgn_module):
                 before=c.total_changes
                 c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(key,'Oficial · Lichess',*meta,pgn))
                 added+=c.total_changes-before
+                processed+=1
+                # Keep write locks short; a failed file is safely retried using unique digests.
+                if processed%250==0:c.commit()
             c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
     return added,rejected
 
@@ -854,15 +857,24 @@ def broadcast_sync():
             known=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
         pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name]]
         broadcast_progress(total=len(pending))
-        added=rejected=0
+        added=rejected=0; failures=[]
         for i,(name,digest) in enumerate(pending):
             if not broadcast_status()['enabled']:
                 broadcast_progress(phase='idle',message='Sincronização pausada.');return
             broadcast_progress(message='Importando '+name,archives=i)
-            a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+            try:
+                a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+            except urllib.error.HTTPError as exc:
+                # Respect rate limits; leave pending files for the next scheduled run.
+                if exc.code==429:raise
+                failures.append(name+': HTTP '+str(exc.code))
+            except (ValueError,UnicodeError) as exc:failures.append(name+': '+str(exc))
             broadcast_progress(added=added,archives=i+1)
             time.sleep(1)
-        broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
+        if failures:
+            broadcast_progress(phase='error',message=f'{added} novas partidas · {rejected} registros ignorados · {len(failures)} arquivos pendentes. '+failures[0])
+        else:
+            broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
     except Exception as exc:broadcast_progress(phase='error',message=str(exc))
 
 def broadcast_loop():
