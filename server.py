@@ -426,13 +426,17 @@ class StudyRedirect(urllib.request.HTTPRedirectHandler):
             raise ValueError('Redirecionamento externo bloqueado')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def study_online(base,fen):
+def study_online(base,fen,token=None):
     from urllib.parse import urlencode
     engine.validate_fen(fen)
     url=base+'?'+urlencode({'fen':fen})
     opener=urllib.request.build_opener(StudyRedirect())
+    headers={'User-Agent':'CAISSA/'+updates.version(),'Accept':'application/json'}
+    if token:
+        if base!='https://explorer.lichess.ovh/masters' or not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{10,200}',token):raise ValueError('Token inválido')
+        headers['Authorization']='Bearer '+token
     try:
-        with opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version(),'Accept':'application/json'}),timeout=15) as r:
+        with opener.open(urllib.request.Request(url,headers=headers),timeout=15) as r:
             raw=r.read(2*1024*1024+1)
         if len(raw)>2*1024*1024:raise ValueError('Resposta externa excede o limite')
         d=json.loads(raw)
@@ -441,8 +445,8 @@ def study_online(base,fen):
     if not isinstance(d,dict):raise ValueError('Resposta externa inválida')
     return d
 
-def study_masters(fen):
-    d=study_online('https://explorer.lichess.ovh/masters',fen)
+def study_masters(fen,token=None):
+    d=study_online('https://explorer.lichess.ovh/masters',fen,token) if token else study_online('https://explorer.lichess.ovh/masters',fen)
     rows=[]
     for m in d.get('moves',[])[:30]:
         if not isinstance(m,dict) or not re.fullmatch(r'[a-h][1-8][a-h][1-8][qrbn]?',str(m.get('uci',''))):continue
@@ -488,6 +492,67 @@ def study_tablebase(fen,online=False):
     except OSError as e:raise ValueError('Não foi possível ler as tabelas Syzygy locais: '+str(e)) from None
 
 
+
+# Large personal PGN library, separate from the learning profile.
+def game_library_conn():
+    c=sqlite3.connect(DATA/'games.sqlite',timeout=15)
+    c.row_factory=sqlite3.Row
+    c.execute('CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, folder TEXT NOT NULL, white TEXT NOT NULL, black TEXT NOT NULL, event TEXT NOT NULL, date TEXT NOT NULL, result TEXT NOT NULL, pgn TEXT NOT NULL)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id)')
+    return c
+
+def library_insert(body):
+    import hashlib
+    if not isinstance(body,dict) or not isinstance(body.get('games'),list) or not 1<=len(body['games'])<=100:raise ValueError('Lote de 1 a 100 partidas')
+    folder=body.get('folder','Geral')
+    if not isinstance(folder,str) or not folder.strip() or len(folder)>80:raise ValueError('Pasta inválida')
+    rows=[]
+    for g in body['games']:
+        if not isinstance(g,dict):raise ValueError('Partida inválida')
+        pgn=g.get('pgn')
+        if not isinstance(pgn,str) or not 1<=len(pgn)<=150000:raise ValueError('PGN inválido')
+        meta=[g.get(k,'') for k in ('white','black','event','date','result')]
+        if not all(isinstance(x,str) and len(x)<=200 for x in meta):raise ValueError('Metadados inválidos')
+        digest=hashlib.sha256((folder+'\0'+pgn).encode()).hexdigest()
+        rows.append((digest,folder,*meta,pgn))
+    with closing(game_library_conn()) as c:
+        with c:
+            before=c.total_changes
+            c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',rows)
+            added=c.total_changes-before
+        return {'added':added,'total':c.execute('SELECT COUNT(*) FROM games').fetchone()[0]}
+
+def library_query(q):
+    search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
+    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,int(q.get('offset',['0'])[0]))
+    where=[];args=[]
+    if folder:where.append('folder=?');args.append(folder)
+    if search:
+        where.append('(instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?)) OR instr(lower(pgn),lower(?)))');args.extend([search]*4)
+    sql=' WHERE '+' AND '.join(where) if where else ''
+    with closing(game_library_conn()) as c:
+        total=c.execute('SELECT COUNT(*) FROM games'+sql,args).fetchone()[0]
+        rows=[dict(x) for x in c.execute('SELECT id,folder,white,black,event,date,result FROM games'+sql+' ORDER BY id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
+        folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
+        return {'rows':rows,'total':total,'folders':folders}
+
+def library_game(id):
+    with closing(game_library_conn()) as c:
+        row=c.execute('SELECT * FROM games WHERE id=?',(int(id),)).fetchone()
+        if row is None:raise ValueError('Partida não encontrada')
+        return dict(row)
+
+def diagnostics():
+    results={}
+    for name,path in [('perfil',PROFILE),('exercicios',DB),('biblioteca',DATA/'games.sqlite'),('cache',DATA/'review-cache.sqlite')]:
+        if not path.is_file():results[name]={'state':'ausente'};continue
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as c:
+                answer=c.execute('PRAGMA quick_check(1)').fetchone()[0]
+            results[name]={'state':'ok' if answer=='ok' else 'erro','bytes':path.stat().st_size}
+        except (sqlite3.Error,OSError):results[name]={'state':'erro'}
+    return {'version':updates.version(),'cpu':os.cpu_count() or 1,'engine':engine.engine_info().get('state'),'databases':results,'free':shutil.disk_usage(DATA).free}
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
@@ -499,6 +564,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path=='/api/status': return self.reply(status())
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
+            if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/diagnostics':return self.reply(diagnostics())
             if u.path=='/api/profile/backups': return self.reply(profile_backups())
             if u.path=='/api/profile/backup': return self.reply(profile_backup_read(parse_qs(u.query).get('date',[''])[0]))
             if u.path=='/favicon.ico':
@@ -523,6 +591,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=updates.MAX: return self.send_error(413)
+            if self.path=='/api/library/import':
+                if size>8*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(415 if size<=8*1024*1024 else 413)
+                return self.reply(library_insert(json.loads(self.rfile.read(size))))
             if self.path=='/api/profile':
                 if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send_error(415)
                 data=profile_write(json.loads(self.rfile.read(size)))
@@ -534,7 +605,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/study/masters','/api/study/tablebase'):
                 if size>2048: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
-                return self.reply(study_masters(d['fen']) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
+                return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
             if self.path=='/api/analyze/cancel':
                 if size>2048:return self.send_error(413)
                 d=json.loads(self.rfile.read(size));return self.reply(engine.cancel_search(d['request_id']))
