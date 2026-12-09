@@ -12,7 +12,7 @@ html.caissa-android body{padding-top:var(--android-top);padding-bottom:var(--and
 .caissa-android .topbar{margin:0 0 12px;padding:10px 0;min-height:44px}
 .caissa-android .mobile-notice{font-size:12px;line-height:1.5;margin:0 0 14px;padding:9px 12px;border:1px solid var(--line);border-radius:8px;color:var(--muted)}
 .caissa-android main{padding-bottom:24px}
-.caissa-android .training-view .shell,.caissa-android.training-view .shell{display:flex!important;flex-direction:column;height:calc(100dvh - var(--android-top) - var(--android-bottom))}
+.caissa-android.training-view .shell{display:flex!important;flex-direction:column;height:calc(100dvh - var(--android-top) - var(--android-bottom))}
 .caissa-android.training-view .sidebar{flex-shrink:0;position:relative;top:0}
 .caissa-android.training-view main{flex:1;min-height:0;height:auto}
 .caissa-android.training-view .mobile-notice{display:none}
