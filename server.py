@@ -1372,6 +1372,7 @@ def recent_loop():
         RECENT_WAKE.clear()
         try:
             if recent_preferences()[0]:recent_cycle()
+            else:recent_progress(phase='idle',message='Coleta recente pausada.')
         except Exception as exc:recent_progress(phase='error',message=str(exc))
         RECENT_WAKE.wait(RECENT_PERIOD)
 
@@ -1395,6 +1396,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
             if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
+            if u.path=='/api/broadcast/startup':
+                from launcher import startup_shortcut
+                return self.reply(startup_shortcut())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -1448,6 +1452,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/startup':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if type(d.get('enabled')) is not bool:raise ValueError('Configuração inválida')
+                from launcher import startup_shortcut
+                return self.reply(startup_shortcut(d['enabled']))
             if self.path=='/api/broadcast/recent/config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(recent_config(json.loads(self.rfile.read(size))))
