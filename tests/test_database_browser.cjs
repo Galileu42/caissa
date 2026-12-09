@@ -47,13 +47,13 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#academyTabs [data-tab=academyOpenings]').click();
   await page.locator('#openingResults .opening-result-row').first().waitFor();
   assert.equal(await page.locator('#openingBoard .square').count(),64);
-  await page.locator('#openingQuery').fill('Siciliana');
+  await page.locator('#openingSearch').fill('Siciliana');
   await page.locator('#openingResults .opening-result-row').first().waitFor();
   assert.match(await page.locator('#openingResults .opening-result-row').first().textContent(),/Sicilian/i);
   await page.locator('#openingResults .opening-result-row').first().click();
-  await page.locator('#openingForward').click();
-  assert.match(await page.locator('#openingStep').textContent(),/Lance 1/);
-  await page.locator('#openingSaveWhite').click();
+  await page.locator('#openingNext').click();
+  assert.match(await page.locator('#openingProgress').textContent(),/^1 \/ /);
+  await page.locator('#openingStudy .opening-editor summary').click();await page.locator('#openingSaveLine').click();
   await page.locator('[data-opening-tab=repertoire]').click();
   assert.equal(await page.locator('#openingBoard').isVisible(),false);
   assert.ok(await page.locator('#academyOpeningList .tools').count()>0);
