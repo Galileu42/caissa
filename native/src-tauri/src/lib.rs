@@ -4,7 +4,7 @@ mod desktop {
     use std::{io::{BufRead, BufReader}, process::{Child, ChildStdin, Command, Stdio}, os::windows::process::CommandExt, sync::Mutex, time::Duration};
     use tauri::{AppHandle, State, Manager};
     use tauri_plugin_updater::UpdaterExt;
-    use tauri_plugin_opener::OpenerExt;
+    
 
     #[derive(Deserialize)]
     struct Hello { port: u16, token: String }
@@ -65,20 +65,29 @@ mod desktop {
         update.download_and_install(|_,_|{},||{}).await.map_err(|e|e.to_string())?;
         app.restart()
     }
-    #[tauri::command]
-    pub fn native_open_release(app:AppHandle)->Result<(),String>{
-        app.opener().open_url("https://github.com/Galileu42/caissa/releases",None::<&str>).map_err(|e|e.to_string())
-    }
     pub fn configure(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri::Wry>{
-        builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_opener::init())
+        builder.plugin(tauri_plugin_updater::Builder::new().build())
             .setup(|app|{app.manage(Backend::start()?);Ok(())})
-            .invoke_handler(tauri::generate_handler![backend_request,native_check_update,native_install_update,native_open_release])
+            .invoke_handler(tauri::generate_handler![backend_request,native_check_update,native_install_update,super::native_open_release,super::native_open_https])
     }
+}
+#[tauri::command]
+fn native_open_release(app:tauri::AppHandle)->Result<(),String>{
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url("https://github.com/Galileu42/caissa/releases",None::<&str>).map_err(|e|e.to_string())
+}
+#[tauri::command]
+fn native_open_https(app:tauri::AppHandle,url:String)->Result<(),String>{
+    use tauri_plugin_opener::OpenerExt;
+    if url.len()>4096||!url.starts_with("https://")||url.chars().any(char::is_control){return Err("Link inválido".into())}
+    app.opener().open_url(url,None::<&str>).map_err(|e|e.to_string())
 }
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
-    let builder=tauri::Builder::default();
+    let builder=tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(target_os="windows")]
     let builder=desktop::configure(builder);
+    #[cfg(not(target_os="windows"))]
+    let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https]);
     builder.run(tauri::generate_context!()).expect("Erro ao iniciar o Caissa");
 }
