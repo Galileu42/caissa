@@ -815,6 +815,24 @@ CaissaLab();
  $('officialSync').onclick=()=>{if(confirm('Ativar atualização automática do acervo oficial? A primeira importação pode usar vários GB de internet e armazenamento.'))configure(true)};
  $('officialPause').onclick=()=>configure(false);
 
+ const recentPanel=el('div','','storage-location');
+ recentPanel.innerHTML='<h3>Partidas recentes · atualização automática</h3><p>O Caissa consulta as transmissões oficiais aproximadamente a cada minuto e salva as partidas finalizadas. Recupera rodadas pendentes ao voltar a ficar online. A atualização mensal é complementar.</p><label><input id="recentEnabled" type="checkbox"> Coletar partidas automaticamente neste PC</label><label for="recentToken">Token Lichess (opcional; necessário se a API exigir acesso)</label><input type="password" id="recentToken" autocomplete="off" placeholder="Token com permissão study:read"><div class="tools"><button id="recentSave">Salvar / consultar agora</button><button id="recentClear">Remover token</button></div><p class="muted"><a href="https://lichess.org/account/oauth/token" target="_blank" rel="noopener noreferrer">Gerenciar tokens no Lichess</a>. O token fica armazenado localmente no banco, sem criptografia; não compartilhe esse banco.</p><p id="recentStatus" role="status"></p><label><input type="checkbox" id="recentStartup"> Iniciar Caissa ao entrar no Windows</label><p id="recentStartupStatus" class="muted">A coleta funciona enquanto o servidor local estiver ligado. Feche a janela de estudo para manter o inicializador; Encerrar para parar.</p>';
+ page.insertBefore(recentPanel,page.children[1]);
+ let recentBusy=false,recentEdited=false;
+ $('recentEnabled').onchange=()=>{recentEdited=true;saveRecent()};
+ async function refreshRecent(){
+  if(recentBusy||page.hidden)return;recentBusy=true;
+  try{const d=await api('/api/broadcast/recent/status');if(!recentEdited)$('recentEnabled').checked=d.enabled;$('recentStatus').textContent=(d.enabled?'Ativa':'Pausada')+' · '+d.pending+' rodadas pendentes · '+d.rounds+' rodadas concluídas · '+d.message+(d.last_success?' · última coleta '+new Date(d.last_success).toLocaleString('pt-BR'):'')+(d.token_configured?' · token configurado':'');
+  }catch(e){$('recentStatus').textContent=e.message}finally{recentBusy=false}
+ }
+ async function saveRecent(clear=false){const body={enabled:$('recentEnabled').checked};if(clear)body.token='';else if($('recentToken').value.trim())body.token=$('recentToken').value.trim();try{await api('/api/broadcast/recent/config',body);$('recentToken').value='';recentEdited=false;await refreshRecent()}catch(e){$('recentStatus').textContent=e.message}}
+ $('recentSave').onclick=()=>saveRecent();$('recentClear').onclick=()=>saveRecent(true);
+ async function refreshStartup(){try{const d=await api('/api/broadcast/startup');$('recentStartup').disabled=!d.supported;$('recentStartup').checked=d.enabled}catch(e){$('recentStartupStatus').textContent=e.message}}
+ $('recentStartup').onchange=async()=>{const enabled=$('recentStartup').checked;$('recentStartup').disabled=true;try{const d=await api('/api/broadcast/startup',{enabled});$('recentStartup').checked=d.enabled;$('recentStartupStatus').textContent=d.enabled?'Caissa iniciará ao entrar no Windows.':'Inicialização automática desativada.'}catch(e){$('recentStartupStatus').textContent=e.message;$('recentStartup').checked=!enabled}finally{$('recentStartup').disabled=false}};
+ const showRecentBase=showPage;showPage=function(name){showRecentBase(name);if(name==='database'){refreshRecent();refreshStartup()}};
+ setInterval(refreshRecent,3000);
+
+
  const extra=el('div','','storage-location');
  extra.innerHTML='<h3>Acervo histórico e pesquisa de posição</h3><label for="dbCollection">Coleção</label><select id="dbCollection"><option value="Oficial · Lichess">Lichess Broadcast</option><option value="Histórico · Figshare">Figshare · 1783–2009</option><option value="Histórico · PGN">Histórico importado</option><option value="Histórico · Não comercial">Lumbra · somente uso não comercial</option></select><label for="dbHistorical">Importar arquivo PGN histórico (até 8 MiB)</label><input id="dbHistorical" type="file" accept=".pgn"><button id="dbImportHistory">Importar arquivo</button><p class="muted">Importe arquivos de fontes que autorizem o uso. Para obter Mundiais e Candidatos antigos, consulte PGN Mentor; a licença de redistribuição não foi confirmada.</p><p id="dbHistoricalStatus" role="status"></p><label for="dbPosition">Pesquisar posição exata (FEN)</label><input id="dbPosition" placeholder="FEN completa"><div class="tools"><button id="dbPositionStart">Pesquisar posição</button><button id="dbPositionContinue" disabled>Examinar próximo lote</button></div><p class="muted">Examina até 200 partidas por lote, considerando transposições. Use o filtro de jogador ou torneio acima para reduzir o tempo.</p><p id="dbPositionStatus" role="status"></p><div id="dbPositionRows"></div>';
  page.append(extra);
