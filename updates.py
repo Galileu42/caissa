@@ -75,6 +75,41 @@ def download():
         raw=get(d['url'],MAX)
         if hashlib.sha256(raw).hexdigest()!=d['sha256'].lower(): raise ValueError('SHA-256 incorreto; download rejeitado')
         return stage(raw,d['version'])
+
+def previous_version():
+    backup=DATA/'previous-version'
+    try:
+        files={n:(backup/n).read_bytes() for n in REQUIRED}
+        v=json.loads(files['version.json'])['version']
+        if ver(v)>=ver(version()):return None
+        return v
+    except (OSError,ValueError,KeyError):return None
+
+def rollback_previous():
+    """Offline only, explicit launcher command. Keep data and current version backup."""
+    with UPDATE_LOCK:
+        v=previous_version()
+        if not v:raise ValueError('Nenhuma versão anterior completa disponível')
+        if PENDING.exists():raise ValueError('Há uma atualização pendente; remova-a pelo fluxo normal antes de retornar')
+        source=DATA/'previous-version'
+        files={n:(source/n).read_bytes() for n in FILES if (source/n).is_file()}
+        if not REQUIRED.issubset(files):raise ValueError('Backup incompleto')
+        before={n:(ROOT/n).read_bytes() if (ROOT/n).is_file() else None for n in files}
+        target=DATA/('rollback-from-'+version())
+        target.mkdir(exist_ok=True)
+        for n,b in before.items():
+            if b is not None:(target/n).write_bytes(b)
+        try:
+            for n,b in files.items():
+                tmp=ROOT/(n+'.rollback');tmp.write_bytes(b);os.replace(tmp,ROOT/n)
+            return v
+        except Exception:
+            for n,b in before.items():
+                if b is None:(ROOT/n).unlink(missing_ok=True)
+                else:
+                    tmp=ROOT/(n+'.rollback');tmp.write_bytes(b);os.replace(tmp,ROOT/n)
+            raise
+
 def apply_pending():
     if not pending_info(): return None
     v,files=inspect(PENDING.read_bytes()); backup=DATA/'previous-version'; backup.mkdir(exist_ok=True)
