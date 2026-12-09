@@ -23,3 +23,36 @@ with tempfile.TemporaryDirectory() as tmp:
     assert [(x['rating'],x['id']) for x in ordered+rest]==sorted((x['rating'],x['id']) for x in ordered+rest)
     assert len(server.query({'exclude':[ordered[0]['id']],'max':['4000']}))==5
 print('Importação, contagem, intervalos, união e interseção OK')
+
+
+# Academy persistence and explicit external query adapters.
+from unittest.mock import patch
+FEN='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'
+END='7k/8/5K2/8/8/8/8/3Q4 w - - 0 1'
+with tempfile.TemporaryDirectory() as tmp:
+    data=Path(tmp)
+    fake_engine=data/'stockfish';fake_engine.write_bytes(b'test')
+    calls=[]
+    def fake_batch(fens,depth,multipv,threads,hash_mb):
+        calls.append((fens,depth,multipv))
+        return [{'lines':[{'depth':depth,'type':'cp','score':20,'pv':['e2e4']}],'bestmove':'e2e4'} for fen in fens]
+    with patch.object(server,'DATA',data),patch.object(server,'PROFILE',data/'profile.sqlite'),patch.object(server.engine,'binary',return_value=str(fake_engine)),patch.object(server.engine,'analyze_batch',side_effect=fake_batch):
+        state={'rating':1200,'history':[],'preferences':{'academy':{'minutes':60}}}
+        assert server.profile_write({'revision':0,'state':state})['backup']
+        dates=server.profile_backups()['dates'];assert len(dates)==1
+        assert server.profile_backup_read(dates[0])==state
+        assert server.cached_review_batch([FEN],14)[0]['lines'][0]['depth']==14
+        assert server.cached_review_batch([FEN,FEN],14)[0]['bestmove']=='e2e4'
+        assert len(calls)==1
+        server.cached_review_batch([FEN],18);assert len(calls)==2
+        try:server.study_tablebase(FEN,False)
+        except ValueError as e:assert 'sete peças' in str(e)
+        else:raise AssertionError('Tablebase accepted 32 pieces')
+        try:server.study_tablebase(END,False)
+        except ValueError as e:assert 'Syzygy' in str(e)
+        else:raise AssertionError('Missing local tables accepted')
+    with patch.object(server,'study_online',return_value={'opening':{'name':'King Pawn'},'moves':[{'uci':'e2e4','white':2,'draws':3,'black':1}]}):
+        assert server.study_masters(FEN)['moves'][0]['white']==2
+    with patch.object(server,'study_online',return_value={'category':'win','dtz':3,'moves':[{'uci':'d1d8','category':'loss','dtz':-2}]}):
+        assert server.study_tablebase(END,True)['category']=='win'
+print('Academia: backup, cache persistente e adaptadores externos OK')
