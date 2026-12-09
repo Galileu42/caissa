@@ -45,5 +45,7 @@ const server=http.createServer((req,res)=>{const p=path.resolve(root,'.'+new URL
  await page.locator('#labCalendar .lab-day').first().click();assert.match(await page.locator('#labDayDetail').textContent(),/min/);
  await page.locator('#labGoal').selectOption('60');assert.match(await page.locator('#labGoalStatus').textContent(),/60 min/);
  await page.setViewportSize({width:320,height:720});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+
+ await page.locator('#academyTabs [data-tab=academyOpenings]').click();await page.locator('#openingSearch').fill('Siciliana Najdorf');await page.locator('#openingResults button').first().click();await page.locator('#openingPractice').click();await page.locator('#openingAnswer').fill('e4');await page.locator('#openingCheck').click();assert.match(await page.locator('#openingFeedback').textContent(),/Correto/);await page.locator('#openingStudyMode').click();assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  console.log('Real Stockfish WASM, safe areas, navigation and coach review passed');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});
