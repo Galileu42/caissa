@@ -1,0 +1,284 @@
+import io
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+import chess.pgn
+import server
+
+PGN = """[Event "Fixture"]
+[Site "Test"]
+[Date "2026.12.01"]
+[Round "1"]
+[White "Alice"]
+[Black "Bob"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+"""
+NAME = 'lichess_db_broadcast_2026-11.pgn.zst'
+
+class BroadcastTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.override = patch.object(server, 'DATA', Path(self.temp.name))
+        self.override.start()
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.override.stop)
+
+    def test_manifest(self):
+        self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
+        with self.assertRaises(ValueError):
+            server.broadcast_manifest('a'*64+'  ../../unsafe.pgn.zst')
+
+    def test_import_dedup_and_study(self):
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(PGN), NAME, 'a'*64, chess.pgn), (1,0))
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(PGN), NAME, 'a'*64, chess.pgn), (0,0))
+        row=server.library_query({'folder':['Oficial · Lichess']})['rows'][0]
+        original=server.library_game(row['id'])['pgn']
+        note=original.replace('1. e4', '1. e4 {Note}')
+        self.assertTrue(server.official_study_write({'id':row['id'],'pgn':note})['saved'])
+        self.assertEqual(server.official_study_read(row['id'])['pgn'],note)
+        self.assertEqual(server.library_game(row['id'])['pgn'],original)
+        self.assertEqual(server.broadcast_status()['installed'],1)
+        self.assertEqual(server.broadcast_status()['games'],1)
+
+    def test_historical_and_position(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            self.assertEqual(server.history_import({'pgn':PGN}),{'added':1,'rejected':0})
+            self.assertEqual(server.history_import({'pgn':PGN}),{'added':0,'rejected':0})
+            board=chess.Board()
+            board.push_san('e4')
+            board.push_san('e5')
+            result=server.library_positions({'fen':board.fen(),'q':'Alice','cursor':0})
+            self.assertEqual(result['scanned'],1)
+            self.assertEqual(len(result['rows']),1)
+            self.assertEqual(result['rows'][0]['ply'],2)
+            self.assertEqual(result['rows'][0]['folder'],'Histórico · PGN')
+            self.assertFalse(result['more'])
+            self.assertEqual(server.library_positions({'fen':board.fen(),'cursor':result['cursor']})['rows'],[])
+
+    def test_live_events(self):
+        import json
+        fixture={'tour':{'name':'Championship'},'rounds':[{'id':'abcdefgh','name':'Round 1','ongoing':True},{'id':'ijklmnop','name':'Round 2','finished':True}]}
+        with patch.object(server,'live_request',return_value=json.dumps(fixture).encode()):
+            self.assertEqual(server.live_events()['rows'],[{'id':'abcdefgh','event':'Championship','round':'Round 1'}])
+
+    def test_live_round(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn), patch.object(server,'live_request',return_value=PGN.encode()) as request:
+            result=server.live_round('abcdefgh')
+            self.assertEqual(result['rows'][0]['white'],'Alice')
+            self.assertEqual(result['rows'][0]['result'],'1-0')
+            self.assertEqual(request.call_args.args[0],'/api/broadcast/round/abcdefgh.pgn')
+            with self.assertRaises(ValueError):
+                server.live_round('../bad')
+
+    def test_historic_zip_filters_and_attribution(self):
+        import zipfile
+        path=Path(self.temp.name)/'history.zip'
+        old=PGN.replace('2026.12.01','1910.12.01')
+        with zipfile.ZipFile(path,'w') as z:
+            z.writestr('all.pgn',old+'\n\n'+PGN)
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(1,1))
+        rows=server.library_query({'folder':[server.HIST_FOLDER]})['rows']
+        self.assertEqual(len(rows),1)
+        imported=server.library_game(rows[0]['id'])['pgn']
+        self.assertIn('CC BY 4.0',imported)
+        self.assertIn('4276523.v1',imported)
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(0,1))
+        self.assertTrue(server.official_study_write({'id':rows[0]['id'],'pgn':imported})['saved'])
+
+    def test_historic_metadata(self):
+        import json
+        fixture={'license':{'name':'CC BY 4.0'},'files':[{'name':'all.pgn.zip','id':123,'size':1024,'computed_md5':'a'*32}]}
+        with patch.object(server,'historic_open',return_value=io.BytesIO(json.dumps(fixture).encode())):
+            self.assertEqual(server.historic_metadata()['md5'],'a'*32)
+        fixture['license']={'name':'Unknown'}
+        with patch.object(server,'historic_open',return_value=io.BytesIO(json.dumps(fixture).encode())):
+            with self.assertRaises(ValueError):
+                server.historic_metadata()
+
+    def test_lumbra_large_import_session_and_license(self):
+        old=PGN.replace('2026.12.01','2017.12.01')
+        data=old.encode('utf-8')
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')), patch.object(server,'LUMBRA_SESSION',None), patch.object(server,'LUMBRA_STOP',__import__('threading').Event()), patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            with self.assertRaises(ValueError):
+                server.lumbra_begin({'accepted':False,'name':'games.pgn','size':len(data)})
+            with self.assertRaises(ValueError):
+                server.lumbra_begin({'accepted':True,'name':'games.7z','size':len(data)})
+            session=server.lumbra_begin({'accepted':True,'name':'games.pgn','size':len(data)})
+            token=session['token']
+            with self.assertRaises(ValueError):
+                server.lumbra_chunk('bad',0,data)
+            with self.assertRaises(ValueError):
+                server.lumbra_chunk(token,2,data)
+            with self.assertRaises(ValueError):
+                server.lumbra_finish({'token':token})
+            half=len(data)//2
+            self.assertEqual(server.lumbra_chunk(token,0,data[:half])['offset'],half)
+            self.assertEqual(server.lumbra_chunk(token,half,data[half:])['offset'],len(data))
+            self.assertTrue(server.lumbra_finish({'token':token})['accepted'])
+            import time
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and server.lumbra_status()['phase']=='import':
+                time.sleep(.02)
+            status=server.lumbra_status()
+            self.assertEqual(status['phase'],'done',status)
+            self.assertEqual(status['games'],1)
+            row=server.library_query({'folder':[server.LUMBRA_FOLDER]})['rows'][0]
+            imported=server.library_game(row['id'])['pgn']
+            self.assertIn('CC BY-NC 4.0',imported)
+            self.assertIn('Michael Jansen',imported)
+            self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(old),None,None,chess.pgn,server.LUMBRA_FOLDER),(0,0))
+            # A restricted copy must not suppress an independently licensed copy.
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(old),None,None,chess.pgn,server.HIST_FOLDER),(1,0))
+            session=server.lumbra_begin({'accepted':True,'name':'games.pgn','size':len(data)})
+            self.assertTrue(server.lumbra_pause()['accepted'])
+            self.assertEqual(server.lumbra_status()['phase'],'paused')
+            self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
+
+    def test_recent_round_queue_and_final_games(self):
+        import json
+        now=1800000000
+        events={'tour':{'name':'World Championship'},'rounds':[{'id':'abcdefgh','ongoing':True},{'id':'ijklmnop','finished':True},{'id':'qrstuvwx','startsAt':now*1000}]}
+        self.assertEqual(server.recent_discover(json.dumps(events).encode(),now),2)
+        self.assertEqual({row['id'] for row in server.recent_due(now)},{'abcdefgh','ijklmnop'})
+        complete=PGN.replace('2026.12.01','2026.12.09')
+        unfinished=complete.replace('Alice','Carol').replace('[Result "1-0"]','[Result "*"]').replace('Nc6 1-0','Nc6 *')
+        with patch.object(server,'live_request',return_value=(complete+'\n\n'+unfinished).encode()):
+            rows={r['id']:r for r in server.recent_due(now)}
+            self.assertEqual(server.recent_import_round(rows['abcdefgh'],chess.pgn,now),(1,1))
+            self.assertEqual(server.recent_import_round(rows['ijklmnop'],chess.pgn,now),(0,1))
+        self.assertEqual(server.recent_status()['pending'],1)
+        self.assertEqual(server.recent_status()['rounds'],1)
+        self.assertEqual([r['id'] for r in server.recent_due(now+60)],['abcdefgh'])
+        events['rounds'][0].update(ongoing=False,finished=True)
+        server.recent_discover(json.dumps(events).encode(),now+60)
+        self.assertEqual(server.recent_due(now+60)[0]['finished'],1)
+        self.assertEqual(server.broadcast_status()['games'],1)
+
+    def test_recent_preferences_private_token(self):
+        self.assertEqual(server.recent_preferences(),(True,''))
+        with self.assertRaises(ValueError):
+            server.recent_config({'enabled':True,'token':'bad!'})
+        with patch.object(server,'RECENT_WAKE',__import__('threading').Event()):
+            status=server.recent_config({'enabled':False,'token':'testtoken_12345'})
+            self.assertFalse(status['enabled'])
+            self.assertTrue(status['token_configured'])
+            self.assertNotIn('testtoken_12345',str(status))
+            self.assertEqual(server.recent_preferences(),(False,'testtoken_12345'))
+            self.assertFalse(server.recent_config({'enabled':True,'token':''})['token_configured'])
+
+    def test_catalogue_index_filters_and_repertoire(self):
+        pgn=PGN.replace('[Result "1-0"]','[Result "1-0"]\n[WhiteElo "2550"]\n[BlackElo "2450"]\n[ECO "C20"]\n[Opening "King Pawn Game"]')
+        server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn,server.HIST_FOLDER)
+        self.assertEqual(server.catalogue_batch(chess.pgn,False),1)
+        self.assertEqual(server.catalogue_batch(chess.pgn,True),1)
+        self.assertEqual(server.catalogue_batch(chess.pgn,True),0)
+        stats=server.catalogue_status()
+        self.assertEqual((stats['metadata'],stats['indexed'],stats['total']),(1,1,1))
+        filtered=server.library_query({'player':['ALICE'],'color':['white'],'eco':['C20'],'rating':['2400'],'from':['2026'],'to':['2026']})
+        self.assertEqual(filtered['total'],1)
+        self.assertEqual(server.library_query({'rating':['2500']})['total'],0)
+        gid=filtered['rows'][0]['id']
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            board=chess.Board()
+            board.push_san('e4')
+            exact=server.library_positions({'fen':board.fen(),'indexed':True})
+            self.assertEqual((exact['rows'][0]['id'],exact['rows'][0]['ply']),(gid,1))
+            self.assertTrue(exact['indexed'])
+            pawns=server.library_positions({'fen':board.fen(),'mode':'pawns'})
+            self.assertEqual(pawns['rows'][0]['id'],gid)
+            material=server.library_positions({'fen':board.fen(),'mode':'material'})
+            self.assertEqual(material['rows'][0]['ply'],0)
+            self.assertEqual(server.catalogue_explorer({'fen':board.fen(),'name':'Alice','color':'white'})['moves'][0]['uci'],'e7e5')
+            self.assertEqual(server.catalogue_explorer({'fen':board.fen(),'name':'Alice','color':'black'})['moves'],[])
+            self.assertTrue(server.catalogue_watch({'fen':board.fen(),'label':'My opening','add':True})['saved'])
+        player=server.catalogue_player({'name':['Alice']})
+        self.assertEqual(player['results']['white']['wins'],1)
+        self.assertEqual(player['years'][0]['rating'],2550)
+        self.assertTrue(server.catalogue_collection({'id':gid,'name':'Favorites','add':True})['saved'])
+        self.assertEqual(server.library_query({'collection':['Favorites']})['total'],1)
+        self.assertEqual(server.catalogue_collections()['rows'][0]['games'],1)
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
+        self.assertEqual(server.library_query({'collection':['Favorites']})['total'],0)
+
+    def test_catalogue_saved_analysis_and_backup(self):
+        import json
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        row=server.library_query({})['rows'][0]
+        gid=row['id']
+        scores=[{'lines':[{'type':'cp','score':10,'depth':18,'pv':[]}]} for _ in range(5)]
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'catalogue_analysis_identity',return_value='engine-one'):
+            self.assertTrue(server.catalogue_analysis_save({'id':gid,'scores':scores})['saved'])
+            self.assertEqual(server.catalogue_analysis_read(gid)['scores'],scores)
+            self.assertTrue(server.catalogue_analysis_read(gid)['compatible'])
+            with self.assertRaises(ValueError):
+                server.catalogue_analysis_save({'id':gid,'scores':scores[:-1]})
+        with patch.object(server,'catalogue_analysis_identity',return_value='engine-two'):
+            self.assertFalse(server.catalogue_analysis_read(gid)['compatible'])
+        server.official_study_write({'id':gid,'pgn':PGN})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':True})
+        backup=server.catalogue_backup()
+        payload=json.loads(Path(backup['path']).read_text())
+        self.assertEqual(len(payload['studies']),1)
+        self.assertEqual(len(payload['collections']),1)
+        self.assertEqual(len(payload['analyses']),1)
+        self.assertNotIn('token',payload)
+
+    def test_catalogue_cross_source_duplicates_are_not_deleted(self):
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Other source')),None,None,chess.pgn,server.HIST_FOLDER)
+        server.catalogue_batch(chess.pgn,False)
+        self.assertEqual(server.catalogue_duplicates()['rows'][0]['n'],2)
+        self.assertEqual(server.library_query({})['total'],2)
+
+    def test_catalogue_coverage_and_batch_exercises(self):
+        pgn=PGN.replace('Fixture','World Chess Championship')
+        server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn,False)
+        self.assertEqual(server.catalogue_coverage()['rows'][0]['category'],'Mundiais')
+        gid=server.library_query({})['rows'][0]['id']
+        scores=[{'lines':[{'type':'cp','score':200,'depth':18,'pv':['e2e4']},{'type':'cp','score':-200,'depth':18,'pv':['d2d4']}]}]+[{'lines':[{'type':'cp','score':10,'depth':18,'pv':[]}]} for _ in range(4)]
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'catalogue_analysis_identity',return_value='engine'):
+            server.catalogue_analysis_save({'id':gid,'scores':scores})
+            result=server.catalogue_exercises()
+            self.assertEqual(len(result['rows']),1)
+            self.assertEqual(result['rows'][0]['solution'],['e2e4'])
+
+    def test_catalogue_restore_preserves_current_study(self):
+        import sqlite3
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        gid=server.library_query({})['rows'][0]['id']
+        server.official_study_write({'id':gid,'pgn':PGN})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':True})
+        backup=server.catalogue_backup()
+        current=PGN.replace('1. e4','1. e4 {New note}')
+        server.official_study_write({'id':gid,'pgn':current})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            result=server.catalogue_restore({'name':Path(backup['path']).name,'confirm':True})
+        self.assertEqual(result['collections'],1)
+        self.assertEqual(result['studies'],0)
+        self.assertEqual(server.official_study_read(gid)['pgn'],current)
+        with self.assertRaises(ValueError):
+            server.catalogue_restore({'name':'../games.sqlite','confirm':True})
+        with server.game_library_conn() as c:
+            self.assertEqual(c.execute('PRAGMA journal_mode').fetchone()[0],'wal')
+            c.execute('DELETE FROM official_studies')
+            c.execute('DELETE FROM catalogue_collections')
+            c.execute('DELETE FROM games')
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            result=server.catalogue_restore({'name':Path(backup['path']).name,'confirm':True})
+        self.assertEqual(result['games'],1)
+        self.assertEqual(result['studies'],1)
+        self.assertEqual(server.library_query({})['total'],1)
+
+    def test_tablebase_fallback(self):
+        with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
+            self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
+            self.assertEqual([call.args for call in probe.call_args_list],[('fen',False),('fen',True)])
+
+if __name__=='__main__':
+    unittest.main()

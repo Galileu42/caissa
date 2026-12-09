@@ -99,6 +99,41 @@ $shortcut.Save()
         log('Atalho da area de trabalho: '+str(e))
         return False
 
+
+def startup_shortcut(enabled=None):
+    """Explicit per-user opt-in to start CAISSA with Windows; no admin or service."""
+    if os.name!='nt':return {'supported':False,'enabled':False}
+    appdata=os.environ.get('APPDATA')
+    if not appdata:return {'supported':False,'enabled':False}
+    folder=Path(appdata)/'Microsoft'/'Windows'/'Start Menu'/'Programs'/'Startup'
+    path=folder/'CAISSA.lnk'
+    if not folder.is_dir():return {'supported':False,'enabled':False}
+    if enabled is None:return {'supported':True,'enabled':path.is_file()}
+    if enabled is True:
+        if not ensure_desktop_shortcut(folder):raise ValueError('Não foi possível criar atalho de inicialização')
+    elif enabled is False and path.is_file():
+        # Inspect the link before deleting anything; don't remove unrelated shortcuts.
+        import base64
+        env={**os.environ,'CAISSA_STARTUP_LINK':str(path),'CAISSA_STARTUP_ROOT':str(ROOT)}
+        script=r"""
+$ErrorActionPreference='Stop'
+$ws=New-Object -ComObject WScript.Shell
+$link=$ws.CreateShortcut($env:CAISSA_STARTUP_LINK)
+if ($link.Description -ne 'CAISSA - Academia de xadrez' -or $link.WorkingDirectory -ne $env:CAISSA_STARTUP_ROOT) { throw 'Atalho não gerenciado pelo CAISSA' }
+Remove-Item -LiteralPath $env:CAISSA_STARTUP_LINK
+"""
+        powershell=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
+        subprocess.run([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',base64.b64encode(script.encode('utf-16-le')).decode('ascii')],env=env,cwd=ROOT,creationflags=NO_WINDOW,capture_output=True,timeout=20,check=True)
+    return {'supported':True,'enabled':path.is_file()}
+
+def keep_recent_running():
+    try:
+        with OPENER.open(URL+'api/broadcast/recent/status',timeout=1) as r:
+            d=json.loads(r.read(65536))
+        return d.get('enabled') is True
+    except (OSError,ValueError):return False
+
+
 def native_icon(window):
     if os.name!='nt':return
     try:
@@ -322,7 +357,7 @@ def gui():
     open_btn=button('Abrir academia',open_app,True);restart_btn=button('Reiniciar',restart);close_btn=button('Encerrar',close)
     fallback_btn=button('Navegador',browser_fallback);fallback_btn.configure(state='disabled')
     open_btn.configure(state='disabled');restart_btn.configure(state='disabled')
-    tk.Label(body,text='Dados locais preservados  •  Sem serviços em segundo plano do Windows',font=('Segoe UI',8),fg=muted,bg=bg,wraplength=440,justify='left').pack(anchor='w',pady=(8,0))
+    tk.Label(body,text='Dados locais preservados • Encerrar interrompe a coleta',font=('Segoe UI',8),fg=muted,bg=bg,wraplength=440,justify='left').pack(anchor='w',pady=(8,0))
     root.protocol('WM_DELETE_WINDOW',close)
     def launch():
         nonlocal starting,ready,warning,existing
@@ -366,8 +401,10 @@ def gui():
         if desktop_proc and desktop_proc.poll() is not None and ready and not starting:
             if desktop_proc.returncode:
                 title.set('Falha ao abrir janela desktop');detail.set('Confira data/launcher.log. Use Navegador como alternativa.');launcher_visibility(root,True,False)
-            elif not busy_import and not existing:
+            elif not busy_import and not existing and not keep_recent_running():
                 stop_child();root.destroy();return
+            elif not existing and keep_recent_running():
+                title.set('Coleta de partidas em segundo plano');detail.set('O servidor continua ativo. Use Abrir academia para voltar ou Encerrar para desligar.');launcher_visibility(root,True,False)
             else:
                 title.set('Componentes em instalação' if busy_import else 'Servidor local já aberto');launcher_visibility(root,True,False)
             desktop_proc=None

@@ -34,7 +34,7 @@ def use_permanent_library(root=ROOT, localappdata=None):
     if not localappdata: return
     target=Path(localappdata)/'CAISSA'/'library'
     target.mkdir(parents=True,exist_ok=True)
-    for name in ('puzzles.sqlite','profile.sqlite','lichess_db_puzzle.csv.zst'):
+    for name in ('puzzles.sqlite','profile.sqlite','games.sqlite','review-cache.sqlite','lichess_db_puzzle.csv.zst'):
         src,dst=legacy/name,target/name
         if src.is_file() and not dst.exists():
             temp=dst.with_name(dst.name+'.migration')
@@ -413,7 +413,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,reques
                 for key,value in zip(missing,values):
                     if value.get('lines') and all(x.get('depth',0)>=depth for x in value['lines']):
                         c.execute('INSERT OR REPLACE INTO evaluations VALUES(?,?,?)',(key,json.dumps(value,separators=(',',':')),time.time_ns()))
-                c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 4096)')
+                c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 100000)')
                 c.commit()
         except (sqlite3.Error,OSError,ValueError,TypeError):pass
     engine.check_cancel(request_id)
@@ -637,9 +637,20 @@ def study_tablebase(fen,online=False):
 
 
 # Large personal PGN library, separate from the learning profile.
+LIBRARY_INIT_LOCK=threading.Lock()
+LIBRARY_INITIALIZED=set()
+
 def game_library_conn():
-    c=sqlite3.connect(DATA/'games.sqlite',timeout=15)
+    path=DATA/'games.sqlite'
+    c=sqlite3.connect(path,timeout=30)
     c.row_factory=sqlite3.Row
+    c.execute('PRAGMA busy_timeout=30000')
+    # WAL allows study reads while imports commit small batches. Initialize once per database.
+    with LIBRARY_INIT_LOCK:
+        if path not in LIBRARY_INITIALIZED:
+            c.execute('PRAGMA journal_mode=WAL')
+            LIBRARY_INITIALIZED.add(path)
+    c.execute('PRAGMA synchronous=NORMAL')
     c.execute('CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, folder TEXT NOT NULL, white TEXT NOT NULL, black TEXT NOT NULL, event TEXT NOT NULL, date TEXT NOT NULL, result TEXT NOT NULL, pgn TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id)')
     return c
@@ -669,13 +680,31 @@ def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
-    if folder:where.append('folder=?');args.append(folder)
+    if folder:where.append('g.folder=?');args.append(folder)
     if search:
-        where.append('(instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?)) OR instr(lower(pgn),lower(?)))');args.extend([search]*4)
+        where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+    for key,column in [('from','m.year'),('to','m.year'),('rating','MIN(m.wr,m.br)')]:
+        value=q.get(key,[''])[0]
+        if value:
+            if not re.fullmatch(r'\d{1,4}',value):raise ValueError('Filtro numérico inválido')
+            where.append(column+('<=?' if key=='to' else '>=?'));args.append(int(value))
+    for key,column in [('eco','m.eco'),('result','g.result')]:
+        value=q.get(key,[''])[0][:20]
+        if value:where.append(column+'=?');args.append(value)
+    player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
+    if player:
+        name=catalogue_name(player)
+        if color=='white':where.append('m.wn=?');args.append(name)
+        elif color=='black':where.append('m.bn=?');args.append(name)
+        else:where.append('(m.wn=? OR m.bn=?)');args.extend([name,name])
+    collection=q.get('collection',[''])[0][:80]
+    if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     sql=' WHERE '+' AND '.join(where) if where else ''
     with closing(game_library_conn()) as c:
-        total=c.execute('SELECT COUNT(*) FROM games'+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT id,folder,white,black,event,date,result FROM games'+sql+' ORDER BY id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
+        catalogue_schema(c)
+        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id'
+        total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br'+base+sql+' ORDER BY g.id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -733,6 +762,1044 @@ def diagnostics():
         except (sqlite3.Error,OSError):results[name]={'state':'erro'}
     return {'version':updates.version(),'cpu':os.cpu_count() or 1,'engine':engine.engine_info().get('state'),'engine_session':engine.session_diagnostics(),'databases':results,'free':shutil.disk_usage(DATA).free}
 
+
+# Official broadcast archive: independent of application releases and personal studies.
+BROADCAST_BASE='https://database.lichess.org/broadcast/'
+BROADCAST_LOCK=threading.Lock()
+BROADCAST_STATE={'phase':'idle','message':'Ative a sincronização para baixar partidas oficiais.','added':0,'archives':0,'total':0}
+BROADCAST_WAKE=threading.Event()
+BROADCAST_PERIOD=24*60*60
+
+def broadcast_status():
+    with BROADCAST_LOCK: result=dict(BROADCAST_STATE)
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+        c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
+        row=c.execute('SELECT enabled FROM broadcast_settings WHERE id=1').fetchone()
+        result['enabled']=bool(row and row[0])
+        result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
+        result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
+    return result
+
+def broadcast_config(enabled):
+    if type(enabled) is not bool:raise ValueError('Configuração inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
+            c.execute('INSERT INTO broadcast_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled',(int(enabled),))
+    if enabled:BROADCAST_WAKE.set()
+    return broadcast_status()
+
+def broadcast_manifest(raw):
+    entries={}
+    for line in raw.splitlines():
+        m=re.fullmatch(r'([a-fA-F0-9]{64})\s+\*?(lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst)',line.strip())
+        if m:entries[m[2]]=m[1].lower()
+    if not entries:raise ValueError('Manifesto oficial vazio ou inválido')
+    return entries
+
+def broadcast_request(name):
+    if name!='sha256sums.txt' and not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',name):raise ValueError('Arquivo não autorizado')
+    url=BROADCAST_BASE+name
+    response=urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'CAISSA Database (Galileu42/caissa)'}),timeout=60)
+    if response.geturl()!=url:
+        response.close();raise ValueError('Redirecionamento inesperado')
+    return response
+
+BROADCAST_READER_LOCK=threading.Lock()
+
+# Serialize reader installation for both features.
+_original_tb_reader_install=tb_reader_install
+def tb_reader_install():
+    with BROADCAST_READER_LOCK:return _original_tb_reader_install()
+
+def broadcast_parser():
+    reader=DATA/'syzygy-reader'
+    if reader.is_dir() and str(reader) not in sys.path:sys.path.insert(0,str(reader))
+    try:import chess.pgn
+    except ImportError:
+        tb_reader_install()
+        if str(reader) not in sys.path:sys.path.insert(0,str(reader))
+        import importlib
+        importlib.invalidate_caches()
+        import chess.pgn
+    return chess.pgn
+
+def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
+    import hashlib
+    added=rejected=seen=0
+    batch=[]
+    def flush():
+        nonlocal added
+        if not batch:return
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço insuficiente; lotes anteriores preservados')
+        with closing(game_library_conn()) as c:
+            with c:
+                before=c.total_changes
+                c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',batch)
+                added+=c.total_changes-before
+        batch.clear()
+    # Parse outside write transactions, preserving interactive analysis during imports.
+    while True:
+        if stop and stop.is_set():flush();raise InterruptedError('Importação pausada')
+        game=pgn_module.read_game(stream)
+        if game is None:break
+        seen+=1
+        if seen%1000==0:
+            flush()
+            if progress:progress(seen,added,rejected)
+        h=game.headers
+        if before_year is not None:
+            year=re.match(r'^(\d{4})\.',h.get('Date',''))
+            if not year or not 1<=int(year[1])<before_year:rejected+=1;continue
+        if game.errors or h.get('Result') not in ('1-0','0-1','1/2-1/2') or h.get('Variant','Standard') not in ('Standard','Chess','Normal') or not game.board().is_valid():
+            rejected+=1;continue
+        moves=' '.join(m.uci() for m in game.mainline_moves())
+        if not moves:rejected+=1;continue
+        meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
+        identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
+        key=hashlib.sha256((('lumbra-nc\0' if folder=='Histórico · Não comercial' else 'official-broadcast\0')+identity).encode()).hexdigest()
+        if attribution:
+            game.headers['CaissaSource']=attribution[0]
+            game.headers['CaissaLicense']=attribution[1]
+        pgn=game.accept(pgn_module.StringExporter(headers=True,variations=False,comments=False))
+        if len(pgn)>150000:rejected+=1;continue
+        batch.append((key,folder,*meta,pgn))
+        if len(batch)>=100:flush()
+    flush()
+    if progress:progress(seen,added,rejected)
+    if filename:
+        with closing(game_library_conn()) as c:
+            with c:
+                c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+                c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
+    return added,rejected
+
+def broadcast_import_file(name,digest,pgn_module):
+    import hashlib,tempfile,zstandard
+    if shutil.disk_usage(DATA).free<512*1024*1024:raise ValueError('Espaço livre insuficiente (mínimo 512 MiB)')
+    with tempfile.TemporaryFile(dir=DATA) as temp:
+        h=hashlib.sha256();size=0
+        with broadcast_request(name) as response:
+            for block in iter(lambda:response.read(256*1024),b''):
+                size+=len(block)
+                if size>256*1024*1024:raise ValueError('Arquivo mensal excede o limite')
+                h.update(block);temp.write(block)
+        if h.hexdigest()!=digest:raise ValueError('SHA-256 incorreto: '+name)
+        temp.seek(0)
+        with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
+            with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
+                return broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE)
+
+def broadcast_progress(**changes):
+    with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
+
+def broadcast_sync():
+    broadcast_progress(phase='running',message='Consultando acervo oficial…',added=0,archives=0,total=0)
+    try:
+        parser=broadcast_parser()
+        with broadcast_request('sha256sums.txt') as response:
+            raw=response.read(128*1024+1)
+        if len(raw)>128*1024:raise ValueError('Manifesto excede limite')
+        entries=broadcast_manifest(raw.decode('ascii'))
+        with closing(game_library_conn()) as c:
+            c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+            known=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
+        pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name]]
+        broadcast_progress(total=len(pending))
+        added=rejected=0; failures=[]
+        for i,(name,digest) in enumerate(pending):
+            if not broadcast_status()['enabled']:
+                broadcast_progress(phase='idle',message='Sincronização pausada.');return
+            broadcast_progress(message='Importando '+name,archives=i)
+            try:
+                a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+            except urllib.error.HTTPError as exc:
+                # Respect rate limits; leave pending files for the next scheduled run.
+                if exc.code==429:raise
+                failures.append(name+': HTTP '+str(exc.code))
+            except (ValueError,UnicodeError) as exc:failures.append(name+': '+str(exc))
+            broadcast_progress(added=added,archives=i+1)
+            time.sleep(1)
+        if failures:
+            broadcast_progress(phase='error',message=f'{added} novas partidas · {rejected} registros ignorados · {len(failures)} arquivos pendentes. '+failures[0])
+        else:
+            broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:broadcast_progress(phase='error',message=str(exc))
+
+def broadcast_loop():
+    # One worker, serialized downloads; retry automatically next day or on manual request.
+    while True:
+        BROADCAST_WAKE.clear()
+        try:
+            if broadcast_status()['enabled']:broadcast_sync()
+        except Exception as exc:broadcast_progress(phase='error',message=str(exc))
+        BROADCAST_WAKE.wait(BROADCAST_PERIOD)
+
+
+def official_study_read(id):
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
+        row=c.execute('SELECT pgn FROM official_studies WHERE game_id=?',(int(id),)).fetchone()
+        return {'pgn':row[0] if row else None}
+
+def official_study_write(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('pgn'),str) or not 1<=len(body['pgn'])<=150000:
+        raise ValueError('Estudo inválido')
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY, pgn TEXT NOT NULL)')
+            if not c.execute("SELECT 1 FROM games WHERE id=? AND folder IN ('Oficial · Lichess','Histórico · PGN','Histórico · Figshare','Histórico · Não comercial')",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
+            c.execute('INSERT INTO official_studies VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET pgn=excluded.pgn',(body['id'],body['pgn']))
+    return {'saved':True}
+
+def study_tablebase_auto(fen):
+    try:return study_tablebase(fen,False)
+    except (ValueError,OSError,ImportError):
+        return study_tablebase(fen,True)
+
+
+
+# Local historical import: the user supplies a lawful PGN; do not redistribute unknown-license collections.
+def history_import(body):
+    if not isinstance(body,dict) or not isinstance(body.get('pgn'),str) or not 1<=len(body['pgn'])<=8*1024*1024:raise ValueError('PGN de até 8 MiB por lote')
+    pgn=broadcast_parser()
+    added,rejected=broadcast_import_stream(io.StringIO(body['pgn']),None,None,pgn,'Histórico · PGN')
+    return {'added':added,'rejected':rejected}
+
+
+# Open historic corpus: fetch pinned dataset version metadata, verify publisher MD5,
+# retain the downloaded archive until a successful import and keep source attribution.
+HIST_ARTICLE='https://api.figshare.com/v2/articles/4276523/versions/1'
+HIST_FOLDER='Histórico · Figshare'
+HIST_SOURCE='Schaigorodsky, Perotti & Billoni (2016), Chess Database, doi:10.6084/m9.figshare.4276523.v1; linha principal adaptada'
+HIST_LICENSE='CC BY 4.0 https://creativecommons.org/licenses/by/4.0/'
+HIST_LIMIT=4*1024**3
+HIST_LOCK=threading.Lock()
+HIST_STOP=threading.Event()
+HIST_STATE={'phase':'idle','message':'Acervo histórico de 1783–2009 disponível para importação.','bytes':0,'total_bytes':0,'seen':0,'added':0,'rejected':0}
+
+class HistoricRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        parsed=urlparse(newurl);host=parsed.hostname or ''
+        if parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443) or not (host=='figshare.com' or host.endswith('.figshare.com') or host.endswith('.figshareusercontent.com') or (host.endswith('.amazonaws.com') and ('s3' in host or 'figshare' in host))):
+            raise ValueError('Redirecionamento de arquivo histórico não autorizado')
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+def historic_open(url):
+    opener=urllib.request.build_opener(HistoricRedirect())
+    return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=60)
+
+def historic_metadata():
+    with historic_open(HIST_ARTICLE) as response:raw=response.read(512*1024+1)
+    if len(raw)>512*1024:raise ValueError('Metadados excedem limite')
+    d=json.loads(raw);license=d.get('license') or {}
+    if not isinstance(license,dict) or not ('creativecommons.org/licenses/by/4.0' in str(license.get('url','')) or license.get('name')=='CC BY 4.0'):
+        raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
+    files=[x for x in d.get('files',[]) if isinstance(x,dict) and x.get('name')=='all.pgn.zip']
+    if len(files)!=1:raise ValueError('Arquivo histórico não localizado')
+    file=files[0];fid=file.get('id');size=file.get('size');digest=file.get('computed_md5') or file.get('supplied_md5')
+    if type(fid) is not int or fid<=0 or type(size) is not int or not 0<size<=HIST_LIMIT or not isinstance(digest,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',digest):
+        raise ValueError('Metadados do arquivo histórico inválidos')
+    return {'url':'https://figshare.com/ndownloader/files/'+str(fid),'size':size,'md5':digest.lower()}
+
+def historic_progress(**changes):
+    with HIST_LOCK:HIST_STATE.update(changes)
+
+def historic_status():
+    with HIST_LOCK:result=dict(HIST_STATE)
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
+        result['complete']=bool(c.execute("SELECT 1 FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone())
+        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(HIST_FOLDER,)).fetchone()[0]
+    return result
+
+def historic_download(meta,dest):
+    import hashlib
+    def verified(path):
+        if not path.is_file() or path.stat().st_size!=meta['size']:return False
+        h=hashlib.md5()
+        with path.open('rb') as f:
+            for block in iter(lambda:f.read(1024*1024),b''):
+                if HIST_STOP.is_set():raise InterruptedError('Importação pausada')
+                h.update(block)
+        return h.hexdigest()==meta['md5']
+    if verified(dest):return
+    if shutil.disk_usage(DATA).free<max(10*1024**3,meta['size']*3):raise ValueError('Reserve pelo menos 10 GiB livres para arquivo e banco histórico')
+    temp=dest.with_suffix('.part');h=hashlib.md5();size=0
+    try:
+        with historic_open(meta['url']) as response,temp.open('wb') as out:
+            for block in iter(lambda:response.read(1024*1024),b''):
+                if HIST_STOP.is_set():raise InterruptedError('Download pausado')
+                size+=len(block)
+                if size>meta['size']:raise ValueError('Arquivo maior que o tamanho informado')
+                h.update(block);out.write(block)
+                historic_progress(bytes=size,total_bytes=meta['size'])
+        if size!=meta['size'] or h.hexdigest()!=meta['md5']:raise ValueError('Tamanho ou MD5 não corresponde à fonte')
+        os.replace(temp,dest)
+    finally:temp.unlink(missing_ok=True)
+
+def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None):
+    import zipfile
+    added=rejected=0
+    with zipfile.ZipFile(path) as archive:
+        entries=[x for x in archive.infolist() if not x.is_dir() and x.filename.lower().endswith('.pgn')]
+        if not entries or len(entries)>200 or sum(x.file_size for x in entries)>16*1024**3:raise ValueError('ZIP histórico inválido ou acima do limite de 16 GiB descomprimidos')
+        for item in entries:
+            # No extraction to filesystem; PGN is streamed from the archive.
+            with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
+                a,b=broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=attribution,progress=progress,stop=stop)
+                added+=a;rejected+=b
+    return added,rejected
+
+
+def historic_local_import(path,noncommercial=False):
+    # Local CLI only: no remote HTTP endpoint may read arbitrary local paths.
+    path=Path(path)
+    if not path.is_file() or path.suffix.lower() not in ('.pgn','.zip'):raise ValueError('Selecione um PGN ou ZIP já extraído de uma fonte autorizada')
+    folder='Histórico · Não comercial' if noncommercial else 'Histórico · PGN'
+    source=('Lumbra’s Gigabase © Michael Jansen https://lumbrasgigabase.com/; linha principal adaptada','CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/') if noncommercial else None
+    parser=broadcast_parser()
+    def progress(seen,added,rejected):
+        print(f'{seen} lidas | {added} novas | {rejected} ignoradas',flush=True)
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
+    if path.suffix.lower()=='.zip':return historic_import_zip(path,parser,folder,source,progress=progress)
+    with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
+        return broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=source,progress=progress)
+
+
+# Lumbra imports are local only. The provider requires a human to accept its
+# licence and download the archives on its site. Never automate that handshake.
+LUMBRA_FOLDER='Histórico · Não comercial'
+LUMBRA_SOURCE='Lumbra’s Gigabase © Michael Jansen https://lumbrasgigabase.com/; linha principal adaptada'
+LUMBRA_LICENSE='CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/'
+LUMBRA_LOCK=threading.Lock()
+LUMBRA_STOP=threading.Event()
+LUMBRA_STATE={'phase':'idle','message':'Baixe o acervo na fonte e selecione o PGN ou ZIP.','bytes':0,'total_bytes':0,'seen':0,'added':0,'rejected':0}
+LUMBRA_SESSION=None
+LUMBRA_MAX=8*1024**3
+LUMBRA_CHUNK=4*1024**2
+
+def lumbra_status():
+    with LUMBRA_LOCK:result=dict(LUMBRA_STATE)
+    with closing(game_library_conn()) as c:
+        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(LUMBRA_FOLDER,)).fetchone()[0]
+    return result
+
+def lumbra_begin(body):
+    global LUMBRA_SESSION
+    import secrets
+    if not isinstance(body,dict) or body.get('accepted') is not True:raise ValueError('Confirme os termos não comerciais da fonte')
+    name=body.get('name','');size=body.get('size')
+    if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:raise ValueError('Arquivo inválido ou acima de 8 GiB')
+    suffix=Path(name).suffix.lower()
+    if suffix not in ('.pgn','.zip'):raise ValueError('Extraia o .7z para PGN antes de selecionar o arquivo')
+    with LUMBRA_LOCK:
+        if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
+        if shutil.disk_usage(DATA).free<max(1024**3,size+512*1024**2):raise ValueError('Espaço insuficiente para preparar o arquivo')
+        path=DATA/('lumbra-upload'+suffix)
+        for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip'):old.unlink(missing_ok=True)
+        path.touch(exist_ok=False)
+        token=secrets.token_hex(24)
+        LUMBRA_SESSION={'token':token,'path':path,'size':size,'offset':0}
+        LUMBRA_STOP.clear()
+        LUMBRA_STATE.update(phase='upload',message='Preparando arquivo local…',bytes=0,total_bytes=size,seen=0,added=0,rejected=0)
+        return {'token':token,'chunk':LUMBRA_CHUNK}
+
+def lumbra_chunk(token,offset,data):
+    with LUMBRA_LOCK:
+        session=LUMBRA_SESSION
+        if LUMBRA_STATE['phase']!='upload' or not session or token!=session['token']:raise ValueError('Sessão de importação inválida')
+        if offset!=session['offset'] or not 0<len(data)<=LUMBRA_CHUNK or offset+len(data)>session['size']:raise ValueError('Bloco fora de ordem ou tamanho inválido')
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
+        with session['path'].open('ab') as out:out.write(data)
+        session['offset']+=len(data);LUMBRA_STATE['bytes']=session['offset']
+        return {'offset':session['offset']}
+
+def lumbra_run(path):
+    def report(seen,added,rejected):
+        with LUMBRA_LOCK:LUMBRA_STATE.update(seen=seen,added=added,rejected=rejected)
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente; lotes concluídos foram preservados')
+    try:
+        parser=broadcast_parser()
+        attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE)
+        if path.suffix=='.zip':
+            added,rejected=historic_import_zip(path,parser,LUMBRA_FOLDER,attribution,stop=LUMBRA_STOP,progress=report)
+        else:
+            with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
+                added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,before_year=2020,attribution=attribution,stop=LUMBRA_STOP,progress=report)
+        result=dict(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
+    except InterruptedError as exc:
+        result=dict(phase='paused',message=str(exc))
+    except Exception as exc:
+        result=dict(phase='error',message=str(exc))
+    finally:
+        with LUMBRA_LOCK:
+            try:path.unlink(missing_ok=True)
+            except OSError:pass
+            LUMBRA_STATE.update(result)
+
+def lumbra_finish(body):
+    global LUMBRA_SESSION
+    with LUMBRA_LOCK:
+        session=LUMBRA_SESSION
+        if LUMBRA_STATE['phase']!='upload' or not session or body.get('token')!=session['token'] or session['offset']!=session['size']:raise ValueError('Arquivo incompleto ou sessão inválida')
+        path=session['path'];LUMBRA_SESSION=None
+        LUMBRA_STATE.update(phase='import',message='Validando e importando partidas anteriores a 2020…')
+        threading.Thread(target=lumbra_run,args=(path,),name='CAISSA-Lumbra',daemon=True).start()
+        return {'accepted':True}
+
+def lumbra_pause():
+    global LUMBRA_SESSION
+    with LUMBRA_LOCK:
+        LUMBRA_STOP.set()
+        if LUMBRA_STATE['phase']=='upload' and LUMBRA_SESSION:
+            LUMBRA_SESSION['path'].unlink(missing_ok=True);LUMBRA_SESSION=None
+            LUMBRA_STATE.update(phase='paused',message='Envio local cancelado.')
+        return {'accepted':True}
+
+
+def historic_run():
+    try:
+        historic_progress(phase='metadata',message='Consultando Figshare…')
+        meta=historic_metadata()
+        with closing(game_library_conn()) as c:
+            c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
+            row=c.execute("SELECT digest FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone()
+            if row and row[0]==meta['md5']:
+                historic_progress(phase='done',message='Acervo Figshare já importado.');return
+        parser=broadcast_parser();dest=DATA/'figshare-4276523-v1.zip'
+        historic_progress(phase='download',message='Baixando acervo de 1783–2009…',total_bytes=meta['size'])
+        historic_download(meta,dest)
+        historic_progress(phase='import',message='Validando PGNs e importando partidas anteriores a 2020…',bytes=meta['size'])
+        def progress(seen,added,rejected):
+            historic_progress(seen=seen,added=added,rejected=rejected)
+            if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço em disco insuficiente; importação interrompida com segurança')
+        added,rejected=historic_import_zip(dest,parser,stop=HIST_STOP,progress=progress)
+        with closing(game_library_conn()) as c:
+            with c:
+                c.execute("INSERT INTO historic_archives VALUES('figshare-4276523-v1',?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest",(meta['md5'],))
+        dest.unlink(missing_ok=True)
+        historic_progress(phase='done',added=added,rejected=rejected,message='Acervo Figshare importado; partidas inválidas e duplicadas não foram adicionadas.')
+    except InterruptedError as exc:historic_progress(phase='paused',message=str(exc))
+    except Exception as exc:historic_progress(phase='error',message=str(exc))
+
+def historic_start():
+    with HIST_LOCK:
+        if HIST_STATE['phase'] in ('starting','metadata','download','import'):return dict(HIST_STATE)
+        HIST_STOP.clear();HIST_STATE.update(phase='starting',message='Preparando acervo histórico…',bytes=0,total_bytes=0,seen=0,added=0,rejected=0)
+        threading.Thread(target=historic_run,name='CAISSA-Historical',daemon=True).start()
+        return dict(HIST_STATE)
+
+def historic_pause():
+    HIST_STOP.set()
+    return {'accepted':True}
+
+
+def position_key(board):
+    # Halfmove and fullmove counters do not change the searchable position.
+    return ' '.join(board.fen(en_passant='legal').split()[:4])
+
+def library_positions(body):
+    if not isinstance(body,dict):raise ValueError('Consulta inválida')
+    board=catalogue_board(body.get('fen'));mode=body.get('mode','exact')
+    if mode not in ('exact','pawns','material','pieces'):raise ValueError('Modo inválido')
+    cursor=body.get('cursor',0);q=body.get('q','')
+    if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
+    target=catalogue_pattern(board,mode);matches=[];scanned=0
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        if mode=='exact' and body.get('indexed') is True:
+            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,q,q,q,q)).fetchall()
+            matches=[dict(r) for r in rows[:200]]
+            return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
+        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,q,q,q,q)).fetchall()
+    parser=broadcast_parser()
+    for row in rows[:200]:
+        cursor=row['id'];scanned+=1
+        game=parser.read_game(io.StringIO(row['pgn']))
+        if game is None or game.errors:continue
+        p=game.board();iterator=iter(game.mainline_moves());ply=0
+        while True:
+            if catalogue_pattern(p,mode)==target:
+                item=dict(row);item.pop('pgn');item['ply']=ply;matches.append(item);break
+            try:p.push(next(iterator));ply+=1
+            except StopIteration:break
+    return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200,'indexed':False}
+
+LIVE_LOCK=threading.Lock()
+LIVE_CACHE={}
+LIVE_RETRY=0
+
+def live_request(path,accept,limit,ttl):
+    global LIVE_RETRY
+    with LIVE_LOCK:
+        now=time.monotonic()
+        cached=LIVE_CACHE.get(path)
+        if cached and now-cached[0]<ttl:return cached[1]
+        if now<LIVE_RETRY:raise ValueError('Lichess pediu uma pausa; aguarde pelo menos um minuto.')
+        opener=urllib.request.build_opener(StudyRedirect())
+        try:
+            headers={'Accept':accept,'User-Agent':'CAISSA/'+updates.version()}
+            if path.startswith('/api/broadcast/round/'):
+                token=os.environ.get('CAISSA_LICHESS_TOKEN') or recent_preferences()[1]
+                if token:headers['Authorization']='Bearer '+token
+            req=urllib.request.Request('https://lichess.org'+path,headers=headers)
+            with opener.open(req,timeout=20) as response:raw=response.read(limit+1)
+        except urllib.error.HTTPError as exc:
+            if exc.code==429:LIVE_RETRY=time.monotonic()+60
+            raise ValueError('Lichess indisponível (HTTP '+str(exc.code)+')') from None
+        if len(raw)>limit:raise ValueError('Resposta de transmissão excede limite')
+        if len(LIVE_CACHE)>=32:LIVE_CACHE.pop(next(iter(LIVE_CACHE)))
+        LIVE_CACHE[path]=(time.monotonic(),raw)
+        return raw
+
+
+def live_events():
+    raw=live_request('/api/broadcast?nb=30&live=true','application/x-ndjson',4*1024*1024,60)
+    events=[]
+    for line in raw.decode('utf-8').splitlines():
+        if not line.strip():continue
+        obj=json.loads(line)
+        if not isinstance(obj,dict):continue
+        tour=obj.get('tour') or {}
+        if not isinstance(tour,dict):continue
+        rounds=obj.get('rounds') or []
+        if not isinstance(rounds,list):continue
+        current=[x for x in rounds if isinstance(x,dict) and x.get('ongoing') is True and not x.get('finished')]
+        if not current:
+            default=obj.get('defaultRoundId')
+            current=[x for x in rounds if isinstance(x,dict) and x.get('id')==default and not x.get('finished')]
+        for rnd in current:
+            rid=rnd.get('id')
+            if isinstance(rid,str) and re.fullmatch(r'[A-Za-z0-9]{8}',rid):
+                events.append({'id':rid,'event':str(tour.get('name',''))[:200],'round':str(rnd.get('name',''))[:200]})
+    return {'rows':events[:100]}
+
+def live_round(id):
+    if not isinstance(id,str) or not re.fullmatch(r'[A-Za-z0-9]{8}',id):raise ValueError('ID de rodada inválido')
+    raw=live_request('/api/broadcast/round/'+id+'.pgn','application/x-chess-pgn',8*1024*1024,20)
+    parser=broadcast_parser();stream=io.StringIO(raw.decode('utf-8-sig'))
+    rows=[]
+    while len(rows)<500:
+        game=parser.read_game(stream)
+        if game is None:break
+        if game.errors or not game.board().is_valid() or game.headers.get('Variant','Standard') not in ('Standard','Chess','Normal'):continue
+        h=game.headers
+        rows.append({'white':h.get('White','?'),'black':h.get('Black','?'),'event':h.get('Event','?'),'result':h.get('Result','*'),'pgn':game.accept(parser.StringExporter(headers=True,variations=False,comments=False))})
+    return {'rows':rows,'source':'Lichess Broadcast','round':id}
+
+
+
+# Personal near-real-time collection; durable round queue, no cloud or account service.
+RECENT_PERIOD=60
+RECENT_LOCK=threading.Lock()
+RECENT_WAKE=threading.Event()
+RECENT_STATE={'phase':'idle','message':'Coleta recente automática ao iniciar o Caissa.','added':0,'last_success':None}
+RECENT_MAX_ROUNDS=30
+RECENT_SOURCE=('Lichess Broadcast https://lichess.org/broadcast ; linha principal adaptada','CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/')
+
+def recent_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS recent_settings(id INTEGER PRIMARY KEY CHECK(id=1),enabled INTEGER NOT NULL,token TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS recent_rounds(id TEXT PRIMARY KEY,event TEXT NOT NULL,finished INTEGER NOT NULL,seen INTEGER NOT NULL,checked INTEGER NOT NULL DEFAULT 0,complete INTEGER NOT NULL DEFAULT 0)')
+    c.execute('CREATE INDEX IF NOT EXISTS recent_due ON recent_rounds(complete,checked)')
+
+def recent_preferences():
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        row=c.execute('SELECT enabled,token FROM recent_settings WHERE id=1').fetchone()
+    return (bool(row[0]),row[1]) if row else (True,'')
+
+def recent_status():
+    enabled,token=recent_preferences()
+    with RECENT_LOCK:result=dict(RECENT_STATE)
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        result['pending']=c.execute('SELECT COUNT(*) FROM recent_rounds WHERE complete=0').fetchone()[0]
+        result['rounds']=c.execute('SELECT COUNT(*) FROM recent_rounds WHERE complete=1').fetchone()[0]
+    result.update(enabled=enabled,token_configured=bool(token or os.environ.get('CAISSA_LICHESS_TOKEN')))
+    return result
+
+def recent_config(body):
+    if not isinstance(body,dict) or type(body.get('enabled')) is not bool:raise ValueError('Configuração inválida')
+    _,token=recent_preferences()
+    if 'token' in body:
+        token=body['token']
+        if not isinstance(token,str) or (token and not re.fullmatch(r'[A-Za-z0-9_-]{10,200}',token)):raise ValueError('Token inválido')
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.execute('INSERT INTO recent_settings VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled,token=excluded.token',(int(body['enabled']),token))
+    # Invalidate round caches when credentials change, without exposing credentials to status.
+    if 'token' in body:
+        with LIVE_LOCK:
+            for key in list(LIVE_CACHE):
+                if key.startswith('/api/broadcast/round/'):LIVE_CACHE.pop(key,None)
+    RECENT_WAKE.set()
+    return recent_status()
+
+def recent_discover(raw,now):
+    rows={}
+    for line in raw.decode('utf-8').splitlines():
+        if not line.strip():continue
+        obj=json.loads(line)
+        if not isinstance(obj,dict):continue
+        tour=obj.get('tour') or {}
+        rounds=obj.get('rounds') or []
+        if not isinstance(tour,dict) or not isinstance(rounds,list):continue
+        for rnd in rounds:
+            if not isinstance(rnd,dict):continue
+            rid=rnd.get('id');finished=rnd.get('finished') is True
+            if not isinstance(rid,str) or not re.fullmatch(r'[A-Za-z0-9]{8}',rid):continue
+            if not (finished or rnd.get('ongoing') is True):continue
+            rows[rid]=(rid,str(tour.get('name',''))[:200],int(finished),now)
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.executemany('INSERT INTO recent_rounds(id,event,finished,seen) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET event=excluded.event,finished=excluded.finished,seen=excluded.seen,complete=CASE WHEN recent_rounds.finished<>excluded.finished THEN 0 ELSE recent_rounds.complete END',rows.values())
+    return len(rows)
+
+def recent_due(now):
+    with closing(game_library_conn()) as c:
+        recent_schema(c)
+        # Oldest checks first; completed rounds get one delayed recheck to catch corrections.
+        return [dict(row) for row in c.execute('SELECT * FROM recent_rounds WHERE (complete=0 AND checked<=?) OR (complete=1 AND finished=1 AND checked<=? AND seen>=?) ORDER BY complete ASC,checked ASC LIMIT ?', (now-RECENT_PERIOD,now-86400,now-7*86400,RECENT_MAX_ROUNDS))]
+
+def recent_import_round(row,parser,now):
+    rid=row['id']
+    raw=live_request('/api/broadcast/round/'+rid+'.pgn','application/x-chess-pgn',8*1024*1024,20)
+    # Existing importer rejects unfinished (*) games, invalid PGNs and exact duplicates.
+    added,rejected=broadcast_import_stream(io.StringIO(raw.decode('utf-8-sig')),None,None,parser,attribution=RECENT_SOURCE)
+    with closing(game_library_conn()) as c:
+        with c:
+            recent_schema(c)
+            c.execute('UPDATE recent_rounds SET checked=?,complete=? WHERE id=?',(now,int(bool(row['finished'])),rid))
+    return added,rejected
+
+def recent_progress(**changes):
+    with RECENT_LOCK:RECENT_STATE.update(changes)
+
+def recent_cycle():
+    now=int(time.time())
+    recent_progress(phase='running',message='Descobrindo campeonatos oficiais…',added=0)
+    try:
+        raw=live_request('/api/broadcast?nb=100','application/x-ndjson',8*1024*1024,60)
+        recent_discover(raw,now)
+        due=recent_due(now)
+        if due:
+            parser=broadcast_parser()
+        added=0;failures=[]
+        for row in due:
+            if not recent_preferences()[0]:
+                recent_progress(phase='idle',message='Coleta recente pausada.');return
+            recent_progress(message='Consultando '+row['event'])
+            try:
+                a,_=recent_import_round(row,parser,int(time.time()));added+=a
+                recent_progress(added=added)
+            except Exception as exc:
+                msg=str(exc);failures.append(msg)
+                # Record attempts to avoid starving other rounds. Pending rows are retried.
+                with closing(game_library_conn()) as c:
+                    with c:c.execute('UPDATE recent_rounds SET checked=? WHERE id=?',(int(time.time()),row['id']))
+                if 'HTTP 429' in msg or 'HTTP 401' in msg or 'HTTP 403' in msg or 'pediu uma pausa' in msg:break
+            if RECENT_WAKE.wait(1):break
+        if failures:recent_progress(phase='error',message=f'{added} novas partidas; haverá nova tentativa. '+failures[0])
+        else:recent_progress(phase='done',message=f'{added} novas partidas nesta coleta.',last_success=datetime.now(timezone.utc).isoformat())
+    except Exception as exc:recent_progress(phase='error',message=str(exc))
+
+def recent_loop():
+    while True:
+        RECENT_WAKE.clear()
+        try:
+            if recent_preferences()[0]:recent_cycle()
+            else:recent_progress(phase='idle',message='Coleta recente pausada.')
+        except Exception as exc:recent_progress(phase='error',message=str(exc))
+        RECENT_WAKE.wait(RECENT_PERIOD)
+
+
+
+# Advanced local catalogue. Metadata and position indexes are built incrementally;
+# the original games and per-game studies are never rewritten.
+CAT_FOLDERS=("Oficial · Lichess","Histórico · PGN","Histórico · Figshare","Histórico · Não comercial")
+CAT_SQL="('Oficial · Lichess','Histórico · PGN','Histórico · Figshare','Histórico · Não comercial')"
+CAT_LOCK=threading.Lock()
+CAT_WAKE=threading.Event()
+CAT_STATE={'phase':'idle','message':'Índice incremental disponível.'}
+
+def catalogue_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_meta(game_id INTEGER PRIMARY KEY,wn TEXT NOT NULL,bn TEXT NOT NULL,year INTEGER,wr INTEGER,br INTEGER,eco TEXT NOT NULL,opening TEXT NOT NULL,signature TEXT NOT NULL,plies INTEGER NOT NULL)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_white ON catalogue_meta(wn,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_black ON catalogue_meta(bn,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_eco ON catalogue_meta(eco,year)')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_signature ON catalogue_meta(signature)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_positions(game_id INTEGER NOT NULL,ply INTEGER NOT NULL,k BLOB NOT NULL,next_move TEXT NOT NULL,PRIMARY KEY(game_id,ply)) WITHOUT ROWID')
+    c.execute('CREATE INDEX IF NOT EXISTS cat_pos_key ON catalogue_positions(k,game_id)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_indexed(game_id INTEGER PRIMARY KEY)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_settings(id INTEGER PRIMARY KEY CHECK(id=1),positions INTEGER NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_collections(name TEXT NOT NULL,game_id INTEGER NOT NULL,PRIMARY KEY(name,game_id))')
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_watch(k BLOB PRIMARY KEY,fen TEXT NOT NULL,label TEXT NOT NULL,created INTEGER NOT NULL)')
+
+def catalogue_name(name):
+    import unicodedata
+    return ' '.join(re.findall(r'\w+',unicodedata.normalize('NFKC',name).casefold()))
+
+def catalogue_key(board):
+    import hashlib
+    return hashlib.blake2b(position_key(board).encode('ascii'),digest_size=16).digest()
+
+def catalogue_rating(x):
+    return int(x) if isinstance(x,str) and re.fullmatch(r'\d{1,4}',x) and 0<int(x)<=4000 else None
+
+def catalogue_record(row,parser,positions=False):
+    import hashlib
+    g=parser.read_game(io.StringIO(row['pgn']))
+    if g is None or g.errors:return None,[]
+    h=g.headers;board=g.board();moves=list(g.mainline_moves())
+    match=re.match(r'^(\d{4})\.',h.get('Date',''))
+    year=int(match[1]) if match and 1<=int(match[1])<=9999 else None
+    wn,bn=catalogue_name(row['white']),catalogue_name(row['black'])
+    # A conservative candidate identity for review; do not delete or merge studies automatically.
+    signature=hashlib.sha256(json.dumps([wn,bn,year,h.get('Result'),position_key(board),[m.uci() for m in moves]],separators=(',',':')).encode()).hexdigest()
+    eco=h.get('ECO','').upper()
+    if not re.fullmatch(r'[A-E]\d{2}',eco):eco=''
+    meta=(row['id'],wn,bn,year,catalogue_rating(h.get('WhiteElo')),catalogue_rating(h.get('BlackElo')),eco,h.get('Opening','')[:200],signature,len(moves))
+    keys=[]
+    if positions:
+        for i,m in enumerate(moves):
+            keys.append((row['id'],i,catalogue_key(board),m.uci()));board.push(m)
+        keys.append((row['id'],len(moves),catalogue_key(board),''))
+    return meta,keys
+
+def catalogue_enabled():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        row=c.execute('SELECT positions FROM catalogue_settings WHERE id=1').fetchone()
+    return bool(row and row[0])
+
+def catalogue_status():
+    enabled=catalogue_enabled()
+    with CAT_LOCK:d=dict(CAT_STATE)
+    with closing(game_library_conn()) as c:
+        total=c.execute('SELECT COUNT(*) FROM games WHERE folder IN '+CAT_SQL).fetchone()[0]
+        d.update(total=total,metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta').fetchone()[0],indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed').fetchone()[0],positions=enabled,free=shutil.disk_usage(DATA).free)
+    return d
+
+def catalogue_config(body):
+    if not isinstance(body,dict) or type(body.get('positions')) is not bool:raise ValueError('Configuração inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            c.execute('INSERT INTO catalogue_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET positions=excluded.positions',(int(body['positions']),))
+    CAT_WAKE.set()
+    return catalogue_status()
+
+def catalogue_batch(parser,positions=False,limit=100):
+    target='catalogue_indexed' if positions else 'catalogue_meta'
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+    if not rows:return 0
+    meta=[];keys=[];done=[]
+    for row in rows:
+        m,k=catalogue_record(row,parser,positions)
+        # Mark malformed legacy records as processed, but don't fabricate metadata.
+        if m:meta.append(m);keys.extend(k)
+        else:meta.append((row['id'],catalogue_name(row['white']),catalogue_name(row['black']),None,None,None,'','','invalid:'+str(row['id']),0))
+        if positions:done.append((row['id'],))
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            c.executemany('INSERT OR IGNORE INTO catalogue_meta VALUES(?,?,?,?,?,?,?,?,?,?)',meta)
+            if positions:
+                c.executemany('INSERT OR IGNORE INTO catalogue_positions VALUES(?,?,?,?)',keys)
+                c.executemany('INSERT OR IGNORE INTO catalogue_indexed VALUES(?)',done)
+    return len(rows)
+
+def catalogue_loop():
+    while True:
+        CAT_WAKE.clear()
+        try:
+            if shutil.disk_usage(DATA).free<2*1024**3:raise ValueError('Indexação pausada: menos de 2 GiB livres')
+            with closing(game_library_conn()) as c:
+                catalogue_schema(c)
+                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_meta),0) LIMIT 1').fetchone()
+            enabled=catalogue_enabled()
+            if pending or enabled:
+                parser=broadcast_parser()
+                n=catalogue_batch(parser,False) if pending else 0
+                p=catalogue_batch(parser,True,25) if enabled else 0
+            else:n=p=0
+            with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
+            CAT_WAKE.wait(.5 if n or p else 30)
+        except Exception as exc:
+            with CAT_LOCK:CAT_STATE.update(phase='error',message=str(exc))
+            CAT_WAKE.wait(60)
+
+def catalogue_collection(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('name'),str) or not 1<=len(body['name'].strip())<=80 or type(body.get('add')) is not bool:raise ValueError('Coleção inválida')
+    name=body['name'].strip();gid=body['id']
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            if not c.execute('SELECT 1 FROM games WHERE id=?',(gid,)).fetchone():raise ValueError('Partida não encontrada')
+            if body['add']:c.execute('INSERT OR IGNORE INTO catalogue_collections VALUES(?,?)',(name,gid))
+            else:c.execute('DELETE FROM catalogue_collections WHERE name=? AND game_id=?',(name,gid))
+    return {'saved':True}
+
+def catalogue_collections():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        return {'rows':[dict(r) for r in c.execute('SELECT name,COUNT(*) AS games FROM catalogue_collections GROUP BY name ORDER BY name LIMIT 1000')]}
+
+def catalogue_player(q):
+    name=catalogue_name(q.get('name',[''])[0][:200])
+    if not name:raise ValueError('Informe o nome exato conforme o PGN')
+    color=q.get('color',['all'])[0]
+    if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color];args=[name]*(2 if color=='all' else 1)
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute('SELECT CASE WHEN m.wn=? THEN 1 ELSE 0 END AS white,g.result,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE '+expr+' GROUP BY 1,g.result',[name]+args).fetchall()
+        openings=[dict(x) for x in c.execute("SELECT m.eco,m.opening,COUNT(*) n FROM catalogue_meta m WHERE "+expr+" AND m.eco<>'' GROUP BY m.eco,m.opening ORDER BY n DESC LIMIT 20",args)]
+        years=[dict(x) for x in c.execute('SELECT m.year,ROUND(AVG(CASE WHEN m.wn=? THEN m.wr ELSE m.br END),1) rating,COUNT(CASE WHEN m.wn=? THEN m.wr ELSE m.br END) rated FROM catalogue_meta m WHERE '+expr+' AND m.year IS NOT NULL GROUP BY m.year ORDER BY m.year',[name,name]+args)]
+    result={'white':{'wins':0,'draws':0,'losses':0,'unknown':0},'black':{'wins':0,'draws':0,'losses':0,'unknown':0}}
+    for x in rows:
+        key='white' if x['white'] else 'black';r=x['result']
+        outcome='draws' if r=='1/2-1/2' else 'wins' if r==('1-0' if x['white'] else '0-1') else 'losses' if r in ('1-0','0-1') else 'unknown'
+        result[key][outcome]+=x['n']
+    return {'name':name,'results':result,'openings':openings,'years':years,'scope':'Partidas indexadas no acervo local; não é histórico oficial de ratings FIDE.'}
+
+def catalogue_board(fen):
+    if not isinstance(fen,str) or len(fen)>150:raise ValueError('FEN inválida')
+    broadcast_parser()
+    import chess
+    b=chess.Board(fen)
+    if not b.is_valid():raise ValueError('Posição ilegal')
+    return b
+
+def catalogue_explorer(body):
+    b=catalogue_board(body.get('fen'));key=catalogue_key(b)
+    name=catalogue_name(str(body.get('name',''))[:200]);color=body.get('color','all')
+    if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    where="p.k=? AND p.next_move<>''";args=[key]
+    if name:
+        expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color]
+        where+=' AND '+expr;args.extend([name]*(2 if color=='all' else 1))
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        # Use first occurrence in each game so repetitions do not inflate counts.
+        rows=[dict(r) for r in c.execute("WITH first AS (SELECT game_id,MIN(ply) ply FROM catalogue_positions WHERE k=? GROUP BY game_id) SELECT p.next_move uci,COUNT(*) n,SUM(g.result='1-0') white,SUM(g.result='1/2-1/2') draws,SUM(g.result='0-1') black FROM first f JOIN catalogue_positions p ON p.game_id=f.game_id AND p.ply=f.ply JOIN games g ON g.id=p.game_id JOIN catalogue_meta m ON m.game_id=g.id WHERE "+where+" GROUP BY p.next_move ORDER BY n DESC LIMIT 30",[key]+args)]
+    return {'moves':rows,'source':'Índice local (cobertura parcial até concluir a indexação)'}
+
+def catalogue_pattern(board,mode):
+    if mode=='pawns':return tuple((s,p.symbol()) for s,p in sorted(board.piece_map().items()) if p.piece_type==1)
+    if mode=='material':return tuple(len(board.pieces(p,color)) for color in (True,False) for p in range(1,7))
+    if mode=='pieces':return board.board_fen()
+    return position_key(board)
+
+def catalogue_watch(body):
+    if not isinstance(body,dict) or type(body.get('add')) is not bool:raise ValueError('Operação inválida')
+    b=catalogue_board(body.get('fen'));key=catalogue_key(b);label=str(body.get('label','Repertório'))[:100]
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c)
+            if body['add']:c.execute('INSERT OR IGNORE INTO catalogue_watch VALUES(?,?,?,?)',(key,b.fen(),label,int(time.time())))
+            else:c.execute('DELETE FROM catalogue_watch WHERE k=?',(key,))
+    return {'saved':True}
+
+def catalogue_watch_news():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=[dict(r) for r in c.execute("SELECT DISTINCT w.label,g.id,g.white,g.black,g.event,g.date,g.result FROM catalogue_watch w JOIN catalogue_positions p ON p.k=w.k JOIN games g ON g.id=p.game_id WHERE g.date>=? ORDER BY g.date DESC,g.id DESC LIMIT 100",((datetime.now(timezone.utc).date().isoformat()[:7]).replace('-','.')+'.01',))]
+    return {'rows':rows,'scope':'Partidas indexadas do mês atual; correspondência exata, não necessariamente novidade teórica.'}
+
+def catalogue_duplicates():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=[dict(r) for r in c.execute("SELECT MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
+    return {'rows':rows,'scope':'Possíveis duplicatas entre fontes; nenhuma partida ou estudo é removido.'}
+
+
+def catalogue_analysis_identity():
+    path=engine.binary()
+    if not path:return None
+    st=Path(path).stat()
+    return json.dumps([str(Path(path).resolve()),st.st_size,st.st_mtime_ns,engine.TABLEBASE_PATH,[(p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in sorted((DATA/'syzygy').glob('*.rtb?'))]],separators=(',',':'))
+
+def catalogue_analysis_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_analyses(game_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,payload TEXT NOT NULL,saved INTEGER NOT NULL)')
+
+def validate_catalogue_scores(scores):
+    if not isinstance(scores,list) or not 2<=len(scores)<=1001:raise ValueError('Avaliações inválidas')
+    for row in scores:
+        if not isinstance(row,dict) or not isinstance(row.get('lines'),list) or not 1<=len(row['lines'])<=3:raise ValueError('Avaliação inválida')
+        for line in row['lines']:
+            if not isinstance(line,dict) or line.get('type') not in ('cp','mate') or type(line.get('score')) is not int or type(line.get('depth')) is not int or not isinstance(line.get('pv'),list) or len(line['pv'])>218 or not all(isinstance(x,str) and re.fullmatch('[a-h][1-8][a-h][1-8][qrbn]?',x) for x in line['pv']):raise ValueError('Linha inválida')
+
+def catalogue_analysis_save(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('scores'),list) or not 2<=len(body['scores'])<=1001:raise ValueError('Análise inválida')
+    gid=body['id'];scores=body['scores'];identity=catalogue_analysis_identity()
+    if not identity:raise ValueError('Motor indisponível')
+    parser=broadcast_parser();game=parser.read_game(io.StringIO(library_game(gid)['pgn']))
+    if game is None or game.errors or len(scores)!=1+sum(1 for _ in game.mainline_moves()):raise ValueError('Análise não corresponde à partida')
+    validate_catalogue_scores(scores)
+    payload=json.dumps(scores,separators=(',',':'),allow_nan=False)
+    if len(payload.encode())>4*1024**2:raise ValueError('Análise excede limite de 4 MiB')
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_analysis_schema(c)
+            c.execute('INSERT INTO catalogue_analyses VALUES(?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET identity=excluded.identity,payload=excluded.payload,saved=excluded.saved',(gid,identity,payload,int(time.time())))
+    return {'saved':True}
+
+def catalogue_analysis_read(gid):
+    with closing(game_library_conn()) as c:
+        catalogue_analysis_schema(c)
+        row=c.execute('SELECT identity,payload,saved FROM catalogue_analyses WHERE game_id=?',(int(gid),)).fetchone()
+    if not row:return {'scores':None}
+    return {'scores':json.loads(row['payload']),'saved':row['saved'],'compatible':row['identity']==catalogue_analysis_identity()}
+
+CAT_BACKUP_LOCK=threading.Lock()
+
+
+def catalogue_coverage():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute("""SELECT CASE WHEN lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' THEN 'Candidatos' ELSE 'Mundiais' END category,COALESCE(m.year,0) year,COUNT(*) games FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id WHERE g.folder IN """+CAT_SQL+""" AND (lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' OR lower(g.event) LIKE '%world chess champ%' OR lower(g.event) LIKE '%world champ%' OR lower(g.event) LIKE '%w ch%' OR lower(g.event) LIKE '%wch%' OR lower(g.event) LIKE '%campeonato mundial%') GROUP BY 1,2 ORDER BY 1,2""").fetchall()
+    return {'rows':[dict(x) for x in rows],'scope':'Estimativa por nome do evento no PGN; inclui possíveis variantes, rápidas e femininos. Não comprova cobertura oficial integral.'}
+
+def catalogue_expected(line):
+    import math
+    if line['type']=='mate':return float(line['score']>0)
+    wdl=line.get('wdl')
+    if isinstance(wdl,list) and len(wdl)==3 and all(type(x) is int and x>=0 for x in wdl) and sum(wdl)==1000:return (wdl[0]+wdl[1]/2)/1000
+    return 1/(1+math.exp(-.00368208*max(-100000,min(100000,line['score']))))
+
+def catalogue_exercises():
+    parser=broadcast_parser()
+    with closing(game_library_conn()) as c:
+        catalogue_analysis_schema(c)
+        rows=c.execute('SELECT g.pgn,g.white,g.black,a.payload FROM catalogue_analyses a JOIN games g ON g.id=a.game_id ORDER BY a.saved DESC LIMIT 50').fetchall()
+    result={}
+    for row in rows:
+        game=parser.read_game(io.StringIO(row['pgn']))
+        if game is None or game.errors:continue
+        scores=json.loads(row['payload']);board=game.board()
+        for ply,played in enumerate(game.mainline_moves()):
+            if ply>=len(scores):break
+            lines=scores[ply]['lines']
+            if len(lines)>=2:
+                a,b=lines[:2]
+                if a['depth']>=16 and a['depth']==b['depth'] and a['pv'] and b['pv'] and a['pv'][0]!=b['pv'][0] and catalogue_expected(a)-catalogue_expected(b)>=.12:
+                    if a['pv'][0] in {m.uci() for m in board.legal_moves}:
+                        fen=board.fen()
+                        result[fen]={'fen':fen,'solution':[a['pv'][0]],'loss':catalogue_expected(a)-catalogue_expected(b),'label':'Posição crítica de partida','source':row['white']+' × '+row['black'],'due':0,'streak':0}
+            board.push(played)
+    return {'rows':sorted(result.values(),key=lambda x:x['loss'],reverse=True)[:50],'scope':'Até 50 exercícios candidatos de análises já salvas; estimativas Stockfish, não prova de unicidade absoluta.'}
+
+def catalogue_backup(full=False):
+    with CAT_BACKUP_LOCK:return _catalogue_backup(full)
+
+def _catalogue_backup(full=False):
+    import tempfile
+    folder=DATA/'database-backups';folder.mkdir(exist_ok=True)
+    dest=folder/('games-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.sqlite' if full else 'studies-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.json')
+    if full:
+        if shutil.disk_usage(DATA).free<(DATA/'games.sqlite').stat().st_size+512*1024**2:raise ValueError('Espaço insuficiente para backup integral')
+        temp=dest.with_suffix('.tmp')
+        try:
+            with closing(game_library_conn()) as source,closing(sqlite3.connect(temp)) as out:source.backup(out,pages=256,sleep=.05)
+            os.replace(temp,dest)
+        finally:temp.unlink(missing_ok=True)
+    else:
+        with closing(game_library_conn()) as c:
+            catalogue_schema(c)
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+            studies=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn original,s.pgn study FROM official_studies s JOIN games g ON g.id=s.game_id')]
+            collections=[dict(r) for r in c.execute('SELECT c.name,g.digest,g.folder,g.pgn FROM catalogue_collections c JOIN games g ON g.id=c.game_id')]
+            watches=[dict(r) for r in c.execute('SELECT fen,label,created FROM catalogue_watch')]
+            catalogue_analysis_schema(c)
+            analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
+        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
+    if not full:
+        for old in sorted(folder.glob('studies-*.json'),reverse=True)[14:]:old.unlink(missing_ok=True)
+    return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
+
+
+def catalogue_backups_list():
+    folder=DATA/'database-backups'
+    rows=[{'name':p.name,'bytes':p.stat().st_size} for p in sorted(folder.glob('studies-*.json'),reverse=True) if re.fullmatch(r'studies-\d{8}\.json',p.name)]
+    return {'rows':rows[:14]}
+
+def catalogue_restore(body):
+    # Restore only locally generated study snapshots, never arbitrary filesystem paths.
+    if not isinstance(body,dict) or body.get('confirm') is not True or not isinstance(body.get('name'),str) or not re.fullmatch(r'studies-\d{8}\.json',body['name']):raise ValueError('Selecione um backup local e confirme a restauração')
+    path=DATA/'database-backups'/body['name']
+    with CAT_BACKUP_LOCK:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size>128*1024**2:raise ValueError('Backup indisponível ou maior que 128 MiB')
+        d=json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(d,dict) or d.get('version')!=1:raise ValueError('Formato de backup inválido')
+    for k in ('studies','collections','watches','analyses'):
+        if not isinstance(d.get(k,[]),list) or len(d.get(k,[]))>100000:raise ValueError('Backup inválido')
+    parser=broadcast_parser();restored={'games':0,'studies':0,'collections':0,'watches':0,'analyses':0,'skipped':0}
+    prepared={}
+    # Parse and validate originals outside the write transaction.
+    for kind in ('studies','collections','analyses'):
+        for x in d.get(kind,[]):
+            if not isinstance(x,dict):raise ValueError('Registro inválido')
+            digest=x.get('digest');folder=x.get('folder');pgn=x.get('original') if kind=='studies' else x.get('pgn')
+            if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest) or folder not in CAT_FOLDERS or not isinstance(pgn,str) or not 1<=len(pgn)<=150000:raise ValueError('Partida de backup inválida')
+            if digest in prepared:
+                if prepared[digest][0]!=folder or prepared[digest][-1]!=pgn:raise ValueError('Originais conflitantes no backup')
+                continue
+            game=parser.read_game(io.StringIO(pgn))
+            if game is None or game.errors or not game.board().is_valid() or not list(game.mainline_moves()):raise ValueError('PGN original inválido no backup')
+            h=game.headers;prepared[digest]=(folder,*[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')],pgn)
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c);catalogue_analysis_schema(c)
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+            ids={}
+            for digest,row in prepared.items():
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(digest,*row));restored['games']+=c.total_changes-before
+                g=c.execute('SELECT id,folder,pgn FROM games WHERE digest=?',(digest,)).fetchone()
+                if g and g['folder']==row[0] and g['pgn']==row[-1]:ids[digest]=g['id']
+            for x in d.get('studies',[]):
+                gid=ids.get(x['digest']);pgn=x.get('study')
+                if not gid or not isinstance(pgn,str) or not 1<=len(pgn)<=150000:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO official_studies VALUES(?,?)',(gid,pgn));n=c.total_changes-before;restored['studies']+=n;restored['skipped']+=1-n
+            for x in d.get('collections',[]):
+                gid=ids.get(x['digest']);name=x.get('name')
+                if not gid or not isinstance(name,str) or not 1<=len(name.strip())<=80:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_collections VALUES(?,?)',(name.strip(),gid));restored['collections']+=c.total_changes-before
+            for x in d.get('watches',[]):
+                if not isinstance(x,dict) or not isinstance(x.get('label'),str) or not isinstance(x.get('fen'),str) or type(x.get('created')) is not int:restored['skipped']+=1;continue
+                try:b=catalogue_board(x['fen'])
+                except ValueError:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_watch VALUES(?,?,?,?)',(catalogue_key(b),b.fen(),x['label'][:100],x['created']));restored['watches']+=c.total_changes-before
+            # Saved analyses can be recovered only when structurally valid; existing ones win.
+            for x in d.get('analyses',[]):
+                gid=ids.get(x['digest']);payload=x.get('payload');identity=x.get('identity');saved=x.get('saved')
+                if not gid or not isinstance(payload,str) or len(payload.encode())>4*1024**2 or not isinstance(identity,str) or len(identity)>100000 or type(saved) is not int:restored['skipped']+=1;continue
+                try:
+                    scores=json.loads(payload);game=parser.read_game(io.StringIO(prepared[x['digest']][-1]))
+                    if len(scores)!=1+sum(1 for _ in game.mainline_moves()):raise ValueError('Tamanho incompatível')
+                    validate_catalogue_scores(scores)
+                except (ValueError,TypeError,KeyError,AttributeError):restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_analyses VALUES(?,?,?,?)',(gid,identity,payload,saved));n=c.total_changes-before;restored['analyses']+=n;restored['skipped']+=1-n
+    CAT_WAKE.set()
+    return restored
+
+
+def catalogue_backup_loop():
+    while True:
+        try:
+            # Create initial backup and refresh the daily snapshot periodically.
+            catalogue_backup(False)
+        except Exception as exc:print('Backup de estudos:',exc,flush=True)
+        time.sleep(3600)
+
+
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
@@ -746,6 +1813,25 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/syzygy/status':return self.reply(tb_status())
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/broadcast/events':return self.reply(live_events())
+            if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
+            if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
+            if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
+            if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/catalogue/coverage':return self.reply(catalogue_coverage())
+            if u.path=='/api/catalogue/exercises':return self.reply(catalogue_exercises())
+            if u.path=='/api/catalogue/backups':return self.reply(catalogue_backups_list())
+            if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
+            if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
+            if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
+            if u.path=='/api/catalogue/news':return self.reply(catalogue_watch_news())
+            if u.path=='/api/catalogue/duplicates':return self.reply(catalogue_duplicates())
+            if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
+            if u.path=='/api/broadcast/startup':
+                from launcher import startup_shortcut
+                return self.reply(startup_shortcut())
+            if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())
@@ -778,6 +1864,52 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if urlparse(self.path).path=='/api/broadcast/lumbra/chunk':
+                if not 0<size<=LUMBRA_CHUNK or self.headers.get('Content-Type','').split(';')[0]!='application/octet-stream':return self.send_error(400)
+                q=parse_qs(urlparse(self.path).query)
+                return self.reply(lumbra_chunk(self.headers.get('X-Caissa-Import',''),int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
+            if self.path in ('/api/broadcast/lumbra/start','/api/broadcast/lumbra/finish','/api/broadcast/lumbra/pause'):
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if self.path.endswith('/start'):return self.reply(lumbra_begin(d))
+                if self.path.endswith('/finish'):return self.reply(lumbra_finish(d))
+                return self.reply(lumbra_pause())
+            if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause'):
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                self.rfile.read(size)
+                return self.reply(historic_start() if self.path.endswith('/start') else historic_pause())
+            if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
+                if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
+            if self.path=='/api/broadcast/study':
+                if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/catalogue/restore':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(catalogue_restore(json.loads(self.rfile.read(size))))
+            if self.path=='/api/catalogue/analysis':
+                if size>5*1024**2 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(catalogue_analysis_save(json.loads(self.rfile.read(size))))
+            if self.path in ('/api/catalogue/config','/api/catalogue/collection','/api/catalogue/explorer','/api/catalogue/watch','/api/catalogue/backup'):
+                if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if self.path.endswith('/config'):return self.reply(catalogue_config(d))
+                if self.path.endswith('/collection'):return self.reply(catalogue_collection(d))
+                if self.path.endswith('/explorer'):return self.reply(catalogue_explorer(d))
+                if self.path.endswith('/watch'):return self.reply(catalogue_watch(d))
+                return self.reply(catalogue_backup(d.get('full') is True))
+            if self.path=='/api/broadcast/startup':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if type(d.get('enabled')) is not bool:raise ValueError('Configuração inválida')
+                from launcher import startup_shortcut
+                return self.reply(startup_shortcut(d['enabled']))
+            if self.path=='/api/broadcast/recent/config':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(recent_config(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/config':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(broadcast_config(d.get('enabled')))
             if self.path=='/api/library/import':
                 if size>8*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(415 if size<=8*1024*1024 else 413)
                 return self.reply(library_insert(json.loads(self.rfile.read(size))))
@@ -794,7 +1926,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/study/masters','/api/study/tablebase'):
                 if size>2048: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
-                return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
+                return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase_auto(d['fen']) if d.get('auto') is True else study_tablebase(d['fen'],d.get('online') is True))
             if self.path in ('/api/syzygy/install','/api/syzygy/cancel'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(tb_start(d.get('pieces',5)) if self.path.endswith('/install') else tb_cancel())
@@ -816,15 +1948,23 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({'ok':True})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
     AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
     if opts.port==8765: use_permanent_library()
+    if opts.import_historic:
+        added,rejected=historic_local_import(opts.import_historic,opts.lumbra_noncommercial)
+        print(f'{added} adicionadas, {rejected} ignoradas');sys.exit(0)
     if (DATA/'syzygy').is_dir():engine.configure_tablebases(DATA/'syzygy')
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
     server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
-    if not opts.no_auto_import and (opts.managed or not opts.no_browser): start_import(automatic=True)
+    if not opts.no_auto_import and (opts.managed or not opts.no_browser):
+        start_import(automatic=True)
+        threading.Thread(target=broadcast_loop,name='CAISSA-Broadcast-Sync',daemon=True).start()
+        threading.Thread(target=recent_loop,name='CAISSA-Recent-Games',daemon=True).start()
+        threading.Thread(target=catalogue_loop,name='CAISSA-Catalogue',daemon=True).start()
+        threading.Thread(target=catalogue_backup_loop,name='CAISSA-Study-Backup',daemon=True).start()
     if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
     if not opts.no_browser:
         threading.Timer(.5,lambda:webbrowser.open(url)).start()

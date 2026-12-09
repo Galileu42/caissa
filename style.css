@@ -520,3 +520,53 @@ body.lab-focus .shell>main{max-width:1400px}
 @media(min-width:851px){#page-train .board-frame>.evaluation{width:20px;margin-right:5px}#page-train .board-frame .eval-track{width:14px;border-radius:5px}}
 @media(max-width:620px){#page-train .board-toolbar button{font-size:11px;padding:5px 7px}#sessionPane .puzzle-navigation button{padding:10px 4px}#sessionPane .puzzle-options{margin-top:9px}}
 @media(prefers-reduced-motion:reduce){#sessionPane .puzzle-option input:before{transition:none}}
+
+
+/* Database workspace — clear hierarchy, accessible controls, no competing panels. */
+#page-database{max-width:1180px;margin:0 auto;min-width:0}
+#page-database .page-head{margin-bottom:18px}
+#page-database .page-head h1{font-size:clamp(28px,3.5vw,40px);margin:6px 0}
+#page-database .page-head p:last-child{color:var(--muted);max-width:64ch}
+.db-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px;background:var(--panel2);border:1px solid var(--line);border-radius:13px;padding:5px;margin:0 0 18px}
+.db-tabs button{min-width:0;padding:11px 8px;white-space:normal;line-height:1.3;font-weight:650;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--muted);margin:0}
+.db-tabs button[aria-pressed=true]{background:var(--panel);border-color:var(--line);color:var(--text);box-shadow:inset 0 -2px var(--accent)}
+.db-tabs button:hover{color:var(--text)}
+.db-pane{display:grid;gap:14px;min-width:0}
+.db-pane[hidden]{display:none!important}
+.db-pane>.storage-location{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:clamp(13px,2vw,23px);margin:0;min-width:0}
+.db-pane h3{font-size:clamp(17px,2vw,21px);margin:0 0 12px;line-height:1.35}
+.db-pane p{line-height:1.55;overflow-wrap:anywhere;margin:8px 0 12px}
+.db-pane label{display:block;font-size:13px;font-weight:600;margin:10px 0 5px}
+.db-pane label:has(input[type=checkbox]){display:flex;align-items:center;gap:9px;line-height:1.4}
+.db-pane label input[type=checkbox]{flex:none;width:19px;height:19px;margin:0;accent-color:var(--accent)}
+.db-pane input:not([type=checkbox]),.db-pane select{min-width:0;width:100%;max-width:100%;margin:0 0 8px;box-sizing:border-box}
+.db-pane input[type=file]{padding:10px 8px}
+.db-pane input[type=file]::file-selector-button{padding:6px 9px;margin-right:8px}
+.db-pane .tools,.db-quick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.db-pane .tools button,.db-quick button{flex:1 1 auto;margin:0;min-height:38px;white-space:normal}
+.db-pane progress{height:8px;accent-color:var(--accent);margin-top:8px}
+.db-source{display:flex;align-items:center;gap:10px;margin:0 0 10px}
+.db-source label{margin:0;flex:none}.db-source select{margin:0}
+.db-fold{border:1px solid var(--line);border-radius:10px;background:var(--panel2);padding:9px 12px;margin:12px 0;min-width:0}
+.db-fold summary{cursor:pointer;font-size:14px;font-weight:650;color:var(--text);padding:4px 0;line-height:1.35}
+.db-fold[open] summary{margin-bottom:10px}
+.db-fold .tools:has(input){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
+.db-fold .tools input,.db-fold .tools select{margin:0}
+.db-review-fold .storage-location{margin:6px 0 0;padding:7px 0;border:0;background:transparent}
+.db-feedback{min-width:0;overflow-wrap:anywhere}.db-feedback:empty{display:none}
+#catRows,#catExploreRows,#dbPositionRows,#dbLiveEvents,#dbLiveRows,#officialGames{display:grid;gap:7px;min-width:0}
+#officialGames .chesscom-game,#dbPositionRows button,#dbLiveRows button,#dbLiveEvents button,#catRows button,#catExploreRows button{width:100%;display:flex;align-items:center;text-align:left;justify-content:space-between;gap:10px;min-width:0;white-space:normal;overflow-wrap:anywhere;margin:0;padding:12px;border-radius:9px;line-height:1.4;background:var(--panel2)}
+#officialGames .chesscom-game:hover,#dbPositionRows button:hover,#catRows button:hover,#dbLiveRows button:hover{border-color:var(--accent)}
+#officialGames .chesscom-desc{display:grid;gap:4px;min-width:0}
+#officialGames .chesscom-desc strong{font-size:14px;color:var(--text)}
+#officialGames .chesscom-desc small{font-size:12px;color:var(--muted);line-height:1.45}
+#officialCount,#catIndexStatus,#recentStatus,#historicStatus,#lumbraStatus,#dbPositionStatus{font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.db-pane :focus-visible,.db-tabs :focus-visible,.db-fold summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+#page-database a{color:var(--accent);text-underline-offset:3px}
+@media(min-width:1040px){#db-pane-storage{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}#db-pane-storage .db-feedback{grid-column:1/-1}}
+@media(max-width:620px){.db-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}.db-tabs button{font-size:12px;min-height:44px}.db-pane{gap:10px}.db-source{flex-wrap:wrap;gap:4px}.db-source select{flex:1 1 180px}.db-pane .tools button,.db-quick button{min-height:44px;font-size:12px}.db-pane>.storage-location{padding:13px}#officialGames .chesscom-game{padding:10px}}
+/* Seven destinations fit in one stable horizontal row on medium screens;
+   compact two-row navigation keeps touch targets legible on phones. */
+@media(min-width:621px) and (max-width:850px){.shell>.sidebar nav{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media(max-width:620px){.shell>.sidebar nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:3px}.shell>.sidebar nav button{min-height:44px;padding:3px 2px;font-size:10px}.shell>.sidebar nav button span{font-size:16px}}
+@media(max-width:340px){.shell>.sidebar nav{grid-template-columns:repeat(3,minmax(0,1fr))}}

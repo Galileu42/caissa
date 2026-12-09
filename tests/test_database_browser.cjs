@@ -1,0 +1,48 @@
+const {chromium}=require('playwright');
+const {spawn}=require('node:child_process');
+const assert=require('node:assert/strict');
+const base='http://127.0.0.1:18766';
+const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "2018.11.09"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0';
+(async()=>{
+ const proc=spawn('python',['server.py','--no-browser','--no-auto-import','--port','18766'],{stdio:'inherit'});let browser;
+ try{
+  let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/api/status')).ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,100))}
+  assert(ready,'server did not start');
+  const response=await fetch(base+'/api/broadcast/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pgn})});
+  assert(response.ok,await response.text().catch(()=>'')); 
+  browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1366,height:768}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.route('**/api/update/check',r=>r.fulfill({json:{configured:false,available:false}}));
+  await page.goto(base);
+  await page.locator('nav [data-nav=database]').click();
+  await page.locator('#db-pane-games').waitFor();
+  assert.equal(await page.locator('.db-pane:visible').count(),1);
+  assert.equal(await page.locator('#catFrom').isVisible(),false);
+  assert.equal(await page.locator('#histStart').isVisible(),false);
+  await page.locator('#officialSearch').fill('Alice');await page.locator('#officialFind').click();
+  await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
+  await page.locator('#db-pane-games .db-fold summary').click();assert.equal(await page.locator('#catFrom').isVisible(),true);
+  await page.locator('#db-pane-games .db-fold summary').click();
+  for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){
+   await page.setViewportSize(size);
+   for(const tab of ['games','positions','live','storage']){
+    await page.locator('[data-db-tab='+tab+']').click();
+    assert.equal(await page.locator('#db-pane-'+tab).isVisible(),true);
+    assert.equal(await page.locator('.db-pane:visible').count(),1);
+    assert.equal(await page.locator('[data-db-tab='+tab+']').getAttribute('aria-pressed'),'true');
+    assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2),tab+' content overflows at '+size.width);
+   }
+  }
+  await page.locator('[data-db-tab=positions]').click();
+  await page.locator('#dbPosition').fill('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1');
+  await page.locator('#dbPositionStart').click();await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).waitFor();
+  await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).click();
+  await page.locator('#page-review').waitFor();
+  assert.equal(await page.locator('#reviewWhite').textContent(),'Alice');
+  assert.equal(await page.locator('#reviewBoard .square').count(),64);
+  assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
+  await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
+  assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
+  assert.deepEqual(errors,[]);
+  console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
+ }finally{if(browser)await browser.close();proc.kill()}
+})().catch(e=>{console.error(e);process.exitCode=1});
