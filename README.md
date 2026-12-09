@@ -857,3 +857,6 @@ O coletor local está ativado por padrão quando o servidor é iniciado normalme
 
 ### Melhorias de confiabilidade da biblioteca local
 O banco de partidas usa SQLite WAL e transações de até 100 registros, com interpretação PGN fora das transações de escrita. A importação verifica espaço livre e preserva os lotes confirmados. O backup diário de estudos é renovado a cada hora e pode ser recuperado pela interface sem substituir estudos existentes. O backup integral continua opcional. A proteção local não substitui uma cópia em outro disco. A indexação e as importações reais de milhões de registros precisam ser aferidas no equipamento de destino.
+
+### Aberturas (1.16.1)
+Academia → Aberturas tem três áreas: Catálogo, Meu repertório e Explorador. O catálogo offline contém 3.865 linhas ECO A–E do projeto https://github.com/lichess-org/chess-openings (CC0). Os nomes originais estão em inglês, com busca em português para famílias comuns; o tabuleiro navega pela linha selecionada. Os comentários em português são heurísticas introdutórias, não análises específicas do Stockfish. Salve linhas para cada cor e revise as pendentes no repertório. O explorador distingue partidas pessoais de mestres online.
