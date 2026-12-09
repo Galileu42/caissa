@@ -820,7 +820,7 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
                 if not moves:rejected+=1;continue
                 meta=[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')]
                 identity=json.dumps([*meta,h.get('Round','?'),h.get('Site','?'),game.board().fen(),moves],ensure_ascii=False,separators=(',',':'))
-                key=hashlib.sha256(('official-broadcast\0'+identity).encode()).hexdigest()
+                key=hashlib.sha256((('lumbra-nc\0' if folder=='Histórico · Não comercial' else 'official-broadcast\0')+identity).encode()).hexdigest()
                 if attribution:
                     game.headers['CaissaSource']=attribution[0]
                     game.headers['CaissaLicense']=attribution[1]
@@ -1027,6 +1027,95 @@ def historic_local_import(path,noncommercial=False):
     with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
         return broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=source,progress=progress)
 
+
+# Lumbra imports are local only. The provider requires a human to accept its
+# licence and download the archives on its site. Never automate that handshake.
+LUMBRA_FOLDER='Histórico · Não comercial'
+LUMBRA_SOURCE='Lumbra’s Gigabase © Michael Jansen https://lumbrasgigabase.com/; linha principal adaptada'
+LUMBRA_LICENSE='CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/'
+LUMBRA_LOCK=threading.Lock()
+LUMBRA_STOP=threading.Event()
+LUMBRA_STATE={'phase':'idle','message':'Baixe o acervo na fonte e selecione o PGN ou ZIP.','bytes':0,'total_bytes':0,'seen':0,'added':0,'rejected':0}
+LUMBRA_SESSION=None
+LUMBRA_MAX=8*1024**3
+LUMBRA_CHUNK=4*1024**2
+
+def lumbra_status():
+    with LUMBRA_LOCK:result=dict(LUMBRA_STATE)
+    with closing(game_library_conn()) as c:
+        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(LUMBRA_FOLDER,)).fetchone()[0]
+    return result
+
+def lumbra_begin(body):
+    global LUMBRA_SESSION
+    import secrets
+    if not isinstance(body,dict) or body.get('accepted') is not True:raise ValueError('Confirme os termos não comerciais da fonte')
+    name=body.get('name','');size=body.get('size')
+    if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:raise ValueError('Arquivo inválido ou acima de 8 GiB')
+    suffix=Path(name).suffix.lower()
+    if suffix not in ('.pgn','.zip'):raise ValueError('Extraia o .7z para PGN antes de selecionar o arquivo')
+    with LUMBRA_LOCK:
+        if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
+        if shutil.disk_usage(DATA).free<max(1024**3,size+512*1024**2):raise ValueError('Espaço insuficiente para preparar o arquivo')
+        path=DATA/('lumbra-upload'+suffix)
+        for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip'):old.unlink(missing_ok=True)
+        path.touch(exist_ok=False)
+        token=secrets.token_hex(24)
+        LUMBRA_SESSION={'token':token,'path':path,'size':size,'offset':0}
+        LUMBRA_STOP.clear()
+        LUMBRA_STATE.update(phase='upload',message='Preparando arquivo local…',bytes=0,total_bytes=size,seen=0,added=0,rejected=0)
+        return {'token':token,'chunk':LUMBRA_CHUNK}
+
+def lumbra_chunk(token,offset,data):
+    with LUMBRA_LOCK:
+        session=LUMBRA_SESSION
+        if LUMBRA_STATE['phase']!='upload' or not session or token!=session['token']:raise ValueError('Sessão de importação inválida')
+        if offset!=session['offset'] or not 0<len(data)<=LUMBRA_CHUNK or offset+len(data)>session['size']:raise ValueError('Bloco fora de ordem ou tamanho inválido')
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
+        with session['path'].open('ab') as out:out.write(data)
+        session['offset']+=len(data);LUMBRA_STATE['bytes']=session['offset']
+        return {'offset':session['offset']}
+
+def lumbra_run(path):
+    def report(seen,added,rejected):
+        with LUMBRA_LOCK:LUMBRA_STATE.update(seen=seen,added=added,rejected=rejected)
+        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente; lotes concluídos foram preservados')
+    try:
+        parser=broadcast_parser()
+        attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE)
+        if path.suffix=='.zip':
+            added,rejected=historic_import_zip(path,parser,LUMBRA_FOLDER,attribution,stop=LUMBRA_STOP,progress=report)
+        else:
+            with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
+                added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,before_year=2020,attribution=attribution,stop=LUMBRA_STOP,progress=report)
+        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
+    except InterruptedError as exc:
+        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='paused',message=str(exc))
+    except Exception as exc:
+        with LUMBRA_LOCK:LUMBRA_STATE.update(phase='error',message=str(exc))
+    finally:
+        path.unlink(missing_ok=True)
+
+def lumbra_finish(body):
+    global LUMBRA_SESSION
+    with LUMBRA_LOCK:
+        session=LUMBRA_SESSION
+        if LUMBRA_STATE['phase']!='upload' or not session or body.get('token')!=session['token'] or session['offset']!=session['size']:raise ValueError('Arquivo incompleto ou sessão inválida')
+        path=session['path'];LUMBRA_SESSION=None
+        LUMBRA_STATE.update(phase='import',message='Validando e importando partidas anteriores a 2020…')
+        threading.Thread(target=lumbra_run,args=(path,),name='CAISSA-Lumbra',daemon=True).start()
+        return {'accepted':True}
+
+def lumbra_pause():
+    global LUMBRA_SESSION
+    with LUMBRA_LOCK:
+        LUMBRA_STOP.set()
+        if LUMBRA_STATE['phase']=='upload' and LUMBRA_SESSION:
+            LUMBRA_SESSION['path'].unlink(missing_ok=True);LUMBRA_SESSION=None
+            LUMBRA_STATE.update(phase='paused',message='Envio local cancelado.')
+        return {'accepted':True}
+
+
 def historic_run():
     try:
         historic_progress(phase='metadata',message='Consultando Figshare…')
@@ -1170,6 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/broadcast/events':return self.reply(live_events())
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
+            if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
@@ -1204,6 +1294,16 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
+            if urlparse(self.path).path=='/api/broadcast/lumbra/chunk':
+                if not 0<size<=LUMBRA_CHUNK or self.headers.get('Content-Type','').split(';')[0]!='application/octet-stream':return self.send_error(400)
+                q=parse_qs(urlparse(self.path).query)
+                return self.reply(lumbra_chunk(q.get('token',[''])[0],int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
+            if self.path in ('/api/broadcast/lumbra/start','/api/broadcast/lumbra/finish','/api/broadcast/lumbra/pause'):
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size))
+                if self.path.endswith('/start'):return self.reply(lumbra_begin(d))
+                if self.path.endswith('/finish'):return self.reply(lumbra_finish(d))
+                return self.reply(lumbra_pause())
             if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 self.rfile.read(size)
