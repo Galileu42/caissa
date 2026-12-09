@@ -28,3 +28,14 @@ if sys.platform=='win32':
         link.unlink()
         assert launcher.ensure_desktop_shortcut(folder) and link.is_file()
 print('Launcher: argumentos CLI, proteção de atualização e trava Windows OK')
+
+from unittest.mock import Mock
+window=Mock()
+launcher.launcher_visibility(window,False)
+window.withdraw.assert_called_once()
+window.iconify.assert_not_called()
+window.deiconify.assert_not_called()
+with patch.object(launcher.os,'name','nt'):
+    launcher.launcher_visibility(window,True,False)
+    window.deiconify.assert_called_once()
+    window.attributes.assert_called_with('-toolwindow',False)

@@ -751,3 +751,6 @@ Na área Análise, informe seu usuário público Chess.com, selecione o mês e f
 
 ## CAISSA 1.3.17 — histórico de rating interativo
 Eixos com rating e datas, seleção por ponteiro ou controle de histórico, filtros por 7/30 dias, últimos 60 ou histórico completo. Mostra data/hora, rating, variação, resultado e dificuldade registrados (sem inventar dados antigos ausentes). O eixo horizontal representa a ordem dos exercícios. Amostragem visual apenas acima de 1500 registros; todos continuam selecionáveis. Atalho de Análise na página inicial. Corrige supressão de clique após arrastar peças.
+
+## CAISSA 1.3.18 — uma janela na barra de tarefas
+O supervisor usa uma janela auxiliar durante a inicialização e é retirado da área de trabalho (withdraw, não iconify) ao abrir a academia. Continua coordenando o servidor, atualizações e encerramento, sem aparecer como segunda miniatura. Em falha, escolha de navegador ou instalação ainda ativa após fechar a academia, a janela de recuperação é exibida. Mantém os dados e o reinício automático. Teste unitário valida a política de visibilidade; comportamento do shell Windows precisa ser validado em uso real.

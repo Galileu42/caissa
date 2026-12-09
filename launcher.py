@@ -188,6 +188,15 @@ def cli():
     if not probe(): apply_update()
     return subprocess.call([python_console(),str(ROOT/'server.py'),*sys.argv[1:]],cwd=ROOT)
 
+def launcher_visibility(root,visible,auxiliary=True):
+    """Withdraw the supervisor instead of minimizing it to the Windows taskbar."""
+    if visible:
+        root.deiconify()
+        if os.name=='nt':
+            root.attributes('-toolwindow',bool(auxiliary))
+    else:
+        root.withdraw()
+
 def gui():
     import tkinter as tk
     from tkinter import messagebox
@@ -199,6 +208,7 @@ def gui():
     root=tk.Tk();root.iconbitmap(str(ICON));root.title('CAISSA | Inicializador');root.configure(bg='#171c22');root.resizable(False,False)
     width,height=500,390
     root.geometry(f'{width}x{height}+{max(0,(root.winfo_screenwidth()-width)//2)}+{max(0,(root.winfo_screenheight()-height)//2)}')
+    root.attributes('-toolwindow',True)
     lock=local_lock()
     if lock is None:
         root.withdraw()
@@ -283,7 +293,7 @@ def gui():
     def restart_for_update():
         nonlocal ready
         ready=False
-        root.deiconify();title.set('Atualizando CAISSA');detail.set('Salvando a instalação e reabrindo a academia…')
+        launcher_visibility(root,False);title.set('Atualizando CAISSA');detail.set('Salvando a instalação e reabrindo a academia…')
         stop_child()
         # Start a fresh launcher after applying the update; the next process must use the new code.
         root.destroy()
@@ -303,8 +313,12 @@ def gui():
             return
         with LOG.open('a',encoding='utf-8') as out:
             desktop_proc=subprocess.Popen([sys.executable,str(ROOT/'launcher.py'),'--desktop'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
+        launcher_visibility(root,False)
     def browser_fallback():
-        if ready:webbrowser.open(URL)
+        if ready:
+            webbrowser.open(URL)
+            # Keep a visible recovery window when the user explicitly chooses a browser.
+            launcher_visibility(root,True,False)
     open_btn=button('Abrir academia',open_app,True);restart_btn=button('Reiniciar',restart);close_btn=button('Encerrar',close)
     fallback_btn=button('Navegador',browser_fallback);fallback_btn.configure(state='disabled')
     open_btn.configure(state='disabled');restart_btn.configure(state='disabled')
@@ -312,7 +326,7 @@ def gui():
     root.protocol('WM_DELETE_WINDOW',close)
     def launch():
         nonlocal starting,ready,warning,existing
-        starting=True;ready=False;existing=False;warning='';open_btn.configure(state='disabled');restart_btn.configure(state='disabled')
+        starting=True;ready=False;existing=False;warning='';open_btn.configure(state='disabled');restart_btn.configure(state='disabled');launcher_visibility(root,True)
         threading.Thread(target=worker,daemon=True).start()
     def refresh_status():
         if ready:
@@ -333,9 +347,11 @@ def gui():
                     starting=False;ready=True;existing=kind=='existing';title.set('CAISSA pronto')
                     detail.set('Versão '+str(e[1]['version'])+' · treinamento local disponível.'+(' Atualização não aplicada: '+warning if warning else ''))
                     open_btn.configure(state='normal');fallback_btn.configure(state='normal');restart_btn.configure(state='disabled' if existing else 'normal')
-                    open_app();root.after(850,root.iconify)
+                    try:open_app()
+                    except Exception as exc:
+                        log('Falha ao abrir janela: '+str(exc));title.set('Falha ao abrir janela desktop');detail.set(str(exc));launcher_visibility(root,True,False)
                 elif kind=='error':
-                    stop_child();starting=False;ready=False;title.set('Não foi possível iniciar');detail.set(e[1]+'\nLog: data/launcher.log');restart_btn.configure(state='normal')
+                    stop_child();starting=False;ready=False;title.set('Não foi possível iniciar');detail.set(e[1]+'\nLog: data/launcher.log');restart_btn.configure(state='normal');launcher_visibility(root,True,False)
                 elif kind=='health' and ready:
                     status=e[1]
                     if status:
@@ -345,15 +361,15 @@ def gui():
                             restart_after_exit=True;restart_for_update();return
                         detail.set('Versão '+str(status['version'])+' · '+format(status['count'],',').replace(',','.')+' exercícios\n'+(job.get('message') or 'Banco disponível.')+'\n'+(install.get('message') or ('Stockfish disponível.' if status['engine'] else 'Motor ainda não disponível.'))+('\nAtualização pronta; reinício automático aguardando componentes.' if status.get('restart_requested') else '\nAtualização preparada.' if status.get('pending') else ''))
                     elif proc and proc.poll() is not None:
-                        ready=False;title.set('Servidor encerrado');detail.set('Use Reiniciar ou consulte data/launcher.log.');open_btn.configure(state='disabled')
+                        ready=False;title.set('Servidor encerrado');detail.set('Use Reiniciar ou consulte data/launcher.log.');open_btn.configure(state='disabled');launcher_visibility(root,True,False)
         except queue.Empty:pass
         if desktop_proc and desktop_proc.poll() is not None and ready and not starting:
             if desktop_proc.returncode:
-                title.set('Falha ao abrir janela desktop');detail.set('Confira data/launcher.log. Use Navegador como alternativa.');root.deiconify()
+                title.set('Falha ao abrir janela desktop');detail.set('Confira data/launcher.log. Use Navegador como alternativa.');launcher_visibility(root,True,False)
             elif not busy_import and not existing:
                 stop_child();root.destroy();return
             else:
-                title.set('Componentes em instalação');root.deiconify()
+                title.set('Componentes em instalação' if busy_import else 'Servidor local já aberto');launcher_visibility(root,True,False)
             desktop_proc=None
         tick=(tick+9)%max(1,canvas.winfo_width()+100)
         w=canvas.winfo_width()
