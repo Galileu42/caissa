@@ -328,6 +328,42 @@ pub async fn mobile_request(app:tauri::AppHandle,path:String,body:Option<Value>)
 }
 #[cfg(test)]
 mod tests{
+ #[test]fn native_user_data(){
+  use super::*;
+  let p=std::env::temp_dir().join(format!("caissa-user-data-{}",std::process::id()));let _=fs::remove_dir_all(&p);fs::create_dir_all(&p).unwrap();
+  let state=json!({"rating":1200,"history":[],"preferences":{}});
+  let game=json!({"white":"A","black":"B","event":"Teste","date":"2026.12.09","result":"*","pgn":"1.e4 e5 *","folder":"Geral"});
+  assert_eq!(migrate(&p,&json!({"profile":{"revision":4,"state":state},"library":[game]})).unwrap()["added"],1);
+  assert_eq!(migrate(&p,&json!({"profile":{"revision":4,"state":{"rating":1400,"history":[]}},"library":[]})).unwrap()["already"],true);
+  assert_eq!(profile_read(&p).unwrap()["revision"],4);
+  assert_eq!(profile_read(&p).unwrap()["state"]["rating"],1200);
+  assert_eq!(profile_write(&p,&json!({"revision":3,"state":state})).unwrap()["conflict"],true);
+  assert_eq!(profile_write(&p,&json!({"revision":4,"state":{"rating":1300,"history":[]}})).unwrap()["revision"],5);
+  let dates=backups(&p).unwrap();let date=dates["dates"][0].as_str().unwrap();
+  assert_eq!(backup_read(&p,date).unwrap()["rating"],1200);
+  assert!(restore(&p,&json!({"date":date})).is_err());
+  assert_eq!(restore(&p,&json!({"date":date,"confirm":"RESTAURAR"})).unwrap()["restored"],true);
+  assert_eq!(profile_read(&p).unwrap()["state"]["rating"],1200);
+  assert_eq!(library_insert(&p,&json!({"folder":"Geral","games":[game]})).unwrap()["added"],0);
+  for i in 0..3{let gs=(0..100).map(|j|json!({"pgn":format!("[Event \"Game {}\"]\n1.e4 e5 *",i*100+j),"white":"Teste"})).collect::<Vec<_>>();assert_eq!(library_insert(&p,&json!({"folder":"Coleção","games":gs})).unwrap()["added"],100);}
+  let rows=library_query(&p,"api/library/games?q=Teste&limit=30&offset=30").unwrap();assert_eq!(rows["total"],301);assert_eq!(rows["rows"].as_array().unwrap().len(),30);
+  assert_eq!(library_game(&p,"api/library/game?id=1").unwrap()["pgn"],"1.e4 e5 *");
+  let v=json!({"lines":[{"depth":14,"type":"cp","score":10,"pv":["e2e4"]}]});
+  assert_eq!(cache(&p,&json!({"key":"test"}),false).unwrap(),Value::Null);
+  cache(&p,&json!({"key":"test","value":v}),true).unwrap();assert_eq!(cache(&p,&json!({"key":"test"}),false).unwrap(),v);
+  assert_eq!(diagnostics(&p).unwrap()["databases"]["perfil e biblioteca"]["state"],"ok");
+  fs::remove_dir_all(p).unwrap();
+ }
+ #[test]fn public_archive_validation(){
+  use super::*;
+  assert!(username("api/chesscom/archives?username=../../bad").is_err());
+  assert!(valid_month("2026/12"));assert!(!valid_month("2026/13"));
+  let a=parse_archives("tester",&json!({"archives":["https://api.chess.com/pub/player/tester/games/2026/12","https://evil.example/2026/11","https://api.chess.com/pub/player/tester/games/2026/11"]}));
+  assert_eq!(a["months"],json!(["2026/12","2026/11"]));
+  let g=json!({"rules":"chess","end_time":1,"pgn":"1.e4 e5 *","white":{"username":"tester","rating":1000,"result":"win"},"black":{"username":"other","rating":1000,"result":"resigned"}});
+  assert_eq!(parse_games("tester","2026/12",&json!({"games":[g,{"rules":"chess960","end_time":2,"pgn":"*"}]}))["games"].as_array().unwrap().len(),1);
+ }
+
  use super::*;
  #[test]fn import_and_filter(){let p=std::env::temp_dir().join(format!("caissa-mobile-test-{}",std::process::id()));fs::create_dir_all(&p).unwrap();let csv=include_bytes!("../../../demo.csv");assert_eq!(build_db(&csv[..],&db(&p)).unwrap(),6);assert_eq!(query(&p,"api/puzzles?n=3").unwrap().as_array().unwrap().len(),3);assert_eq!(db_status(&p).unwrap()["count"],6);let all=query(&p,"api/puzzles?order=stream&n=6").unwrap();let a=all.as_array().unwrap();assert_eq!(a.len(),6);let id=a[0]["id"].as_str().unwrap();let q=query(&p,&format!("api/puzzles?order=stream&afterId={id}&n=6")).unwrap();assert_eq!(q.as_array().unwrap().len(),5);assert!(query(&p,"api/puzzles?min=3000&max=1000").is_err());fs::remove_dir_all(p).unwrap();}
  #[test]fn real_three_piece_tables(){if std::env::var("CAISSA_TEST_REAL_TB").as_deref()!=Ok("1"){return}let p=std::env::temp_dir().join(format!("caissa-syzygy-test-{}",std::process::id()));fs::create_dir_all(&p).unwrap();download_tb(&p,3).unwrap();assert_eq!(tb_status(&p)["complete_pieces"],3);let win=tablebase(&p,&json!({"fen":"k7/8/2K5/3Q4/8/8/8/8 w - - 0 1","online":false})).unwrap();assert_eq!(win["category"],"win");assert!(win["moves"].as_array().unwrap().len()>0);assert!(win["dtz"].is_number());fs::remove_dir_all(p).unwrap();}
