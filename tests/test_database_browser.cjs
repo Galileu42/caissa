@@ -42,6 +42,38 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
+
+  await page.locator('nav [data-nav=academy]').click();
+  await page.locator('#academyTabs [data-tab=academyOpenings]').click();
+  await page.locator('#openingResults .opening-result-row').first().waitFor();
+  assert.equal(await page.locator('#openingBoard .square').count(),64);
+  await page.locator('#openingSearch').fill('Siciliana');
+  await page.locator('#openingResults .opening-result-row').first().waitFor();
+  assert.match(await page.locator('#openingResults .opening-result-row').first().textContent(),/Sicilian|Siciliana/i);
+  await page.locator('#openingResults .opening-result-row').first().click();
+  await page.locator('#openingNext').click();
+  assert.match(await page.locator('#openingProgress').textContent(),/^1 \/ /);
+  await page.locator('#openingSearch').fill('Ruy Lopez Spassky');
+  await page.locator('#openingResults .opening-result-row').first().click();
+  assert.match(await page.locator('#openingProgress').textContent(),/0 \/ 36/);
+  await page.locator('#openingSearch').fill('Siciliana');
+  await page.locator('#openingResults .opening-result-row').filter({hasText:/B20.*Defesa Siciliana · 1 lances/}).first().click();
+  await page.locator('#openingNext').click();await page.locator('#openingNext').click();
+  await page.route('**/api/study/masters',r=>r.fulfill({json:{source:'Lichess Masters (fixture)',moves:[{uci:'g1f3',white:70,draws:20,black:10},{uci:'b1c3',white:20,draws:10,black:10}]}}));
+  await page.locator('#theoryMasters').click();await page.locator('#theoryRows button').first().waitFor();
+  await page.locator('#theoryRows button').first().click();assert.match(await page.locator('#openingProgress').textContent(),/3 \/ 3/);
+  await page.route('**/api/analyze',r=>{const d=r.request().postDataJSON();assert.equal(d.depth,28);assert.equal(d.live,true);return r.fulfill({json:{engine:'Stockfish test',lines:[{type:'cp',score:20,depth:28,pv:['d7d6']}]}})});
+  await page.locator('#theoryDepth').selectOption('28');await page.locator('#theoryAnalyze').click();await page.locator('#theoryEngineRows button').first().waitFor();assert.match(await page.locator('#theoryEngineRows').textContent(),/Profundidade 28/);
+  await page.locator('#openingStudy .opening-editor summary').click();await page.locator('#openingSaveLine').click();
+  await page.locator('[data-opening-tab=repertoire]').click();
+  assert.equal(await page.locator('#openingBoard').isVisible(),false);
+  assert.ok(await page.locator('#academyOpeningList .tools').count()>0);
+  await page.locator('[data-opening-tab=catalogue]').click();
+  for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){
+    await page.setViewportSize(size);
+    assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2),'openings overflow '+size.width);
+    const board=await page.locator('#openingBoard').boundingBox();assert.ok(board&&Math.abs(board.width-board.height)<3);
+  }
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{if(browser)await browser.close();proc.kill()}
