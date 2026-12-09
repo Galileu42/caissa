@@ -228,7 +228,26 @@ def profile_read():
     with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
         row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
-        return {'revision':row[0],'state':json.loads(row[1])} if row else {'revision':0,'state':None}
+        if not row:return {'revision':0,'state':None}
+        def valid(raw):
+            if not raw:return None
+            try:
+                d=json.loads(raw)
+                if isinstance(d,dict) and type(d.get('rating')) in (int,float) and 0<=d['rating']<=4000 and isinstance(d.get('history'),list) and all(isinstance(x,dict) and isinstance(x.get('puzzle'),dict) and type(x.get('ok')) is bool for x in d['history']):return d
+            except (ValueError,TypeError):pass
+            return None
+        state=valid(row[1])
+        if state is not None:return {'revision':row[0],'state':state}
+        previous=c.execute('SELECT previous FROM profile WHERE id=1').fetchone()[0]
+        state=valid(previous);source='revisão anterior'
+        if state is None:
+            for path in sorted((DATA/'backups').glob('profile-????-??-??.json'),reverse=True):
+                try:state=valid(path.read_text(encoding='utf-8'))
+                except OSError:continue
+                if state is not None:source=path.name;break
+        if state is None:raise ValueError('Perfil danificado sem cópia recuperável; preserve o banco original.')
+        # Keep corrupted payload intact until the user explicitly saves a new revision.
+        return {'revision':row[0],'state':state,'recovered':source}
 
 def profile_write(body):
     if not isinstance(body,dict) or type(body.get('revision')) is not int or body['revision']<0: raise ValueError('Revisão inválida')
@@ -357,7 +376,8 @@ def profile_backup_read(date):
     if not path.is_file():raise ValueError('Backup não encontrado')
     return json.loads(path.read_text(encoding='utf-8'))
 
-def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
+def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,request_id=None):
+    engine.check_cancel(request_id)
     if not isinstance(fens,list) or not 1<=len(fens)<=4:raise ValueError('Bloco de revisão deve ter 1 a 4 posições')
     for fen in fens:engine.validate_fen(fen)
     if type(multipv) is not int or multipv not in (1,3):raise ValueError('Variantes de revisão inválidas')
@@ -365,7 +385,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
     if hash_mb is not None and (type(hash_mb) is not int or hash_mb not in (128,256,512,1024)):raise ValueError('Memória Hash inválida')
     depth=max(8,min(22,int(depth)))
     path=engine.binary()
-    if not path:return engine.analyze_batch(fens,depth,multipv,threads,hash_mb)
+    if not path:return engine.analyze_batch(fens,depth,multipv,threads,hash_mb,**({'request_id':request_id} if request_id else {}))
     stat=Path(path).stat()
     identity=[str(Path(path).resolve()),stat.st_size,stat.st_mtime_ns,updates.version(),depth,multipv,threads,hash_mb]
     keys=[json.dumps(identity+[fen],separators=(',',':')) for fen in fens]
@@ -385,7 +405,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
     except (sqlite3.Error,OSError,ValueError,TypeError):hits={}
     missing=list(dict.fromkeys(key for key in keys if key not in hits))
     if missing:
-        values=engine.analyze_batch([fens[keys.index(k)] for k in missing],depth,multipv,threads,hash_mb)
+        values=engine.analyze_batch([fens[keys.index(k)] for k in missing],depth,multipv,threads,hash_mb,**({'request_id':request_id} if request_id else {}))
         hits.update(zip(missing,values))
         try:
             with closing(sqlite3.connect(db,timeout=5)) as c:
@@ -396,6 +416,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None):
                 c.execute('DELETE FROM evaluations WHERE k IN (SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 4096)')
                 c.commit()
         except (sqlite3.Error,OSError,ValueError,TypeError):pass
+    engine.check_cancel(request_id)
     return [hits[k] for k in keys]
 
 # External queries are explicit and restricted to the official public services.
@@ -514,10 +535,13 @@ class Handler(BaseHTTPRequestHandler):
                 if size>2048: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
                 return self.reply(study_masters(d['fen']) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
+            if self.path=='/api/analyze/cancel':
+                if size>2048:return self.send_error(413)
+                d=json.loads(self.rfile.read(size));return self.reply(engine.cancel_search(d['request_id']))
             if self.path=='/api/analyze/batch':
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
-                return self.reply({'results':cached_review_batch(d['fens'],d.get('depth',14),d.get('multipv',3),d.get('threads'),d.get('hash_mb'))})
+                return self.reply({'results':cached_review_batch(d['fens'],d.get('depth',14),d.get('multipv',3),d.get('threads'),d.get('hash_mb'),d.get('request_id'))})
             if self.path in ('/api/update/config','/api/analyze'):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
