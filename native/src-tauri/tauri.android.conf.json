@@ -1,0 +1,13 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Caissa · Prévia Android"
+      }
+    ]
+  },
+  "bundle": {
+    "targets": "all"
+  }
+}
