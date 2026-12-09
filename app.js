@@ -746,7 +746,7 @@ CaissaLab();
 
 // Caissa Database: official archives are immutable; studies are separate per game.
 (()=>{
- let folder='Oficial · Lichess';const page=el('section','','page');page.id='page-database';page.hidden=true;
+ let folder='';const page=el('section','','page');page.id='page-database';page.hidden=true;
  page.innerHTML='<div class="page-head"><p class="eyebrow">ACERVO OFICIAL</p><h1>Caissa Database</h1><p>Pesquise, estude e salve partidas de mestres.</p></div><div class="storage-location"><h3>Sincronização do acervo</h3><p class="muted">Lichess Broadcast · CC BY-SA 4.0. Importação mensal incremental; pode usar vários GB. Fonte: https://database.lichess.org/#broadcasts.</p><div class="tools"><button id="officialSync" class="primary">Ativar / atualizar agora</button><button id="officialPause">Pausar sincronização</button></div><progress id="officialProgress" hidden style="width:100%"></progress><p id="officialStatus" role="status">Consultando biblioteca…</p></div><div class="storage-location"><h3>Partidas oficiais</h3><label for="officialSearch">Jogador ou torneio</label><input id="officialSearch" type="search" placeholder="Ex.: Mundial, Carlsen, Candidatos"><div class="tools"><button id="officialFind">Pesquisar</button><button id="officialPrev">Anterior</button><button id="officialNext">Próxima</button></div><p id="officialCount" role="status"></p><div id="officialGames"></div></div>';
  $('page-review').parentElement.append(page);pageNames.database='Database';
  const nav=el('button');nav.dataset.nav='database';nav.append(el('span','♜'),document.createTextNode('Database'));nav.onclick=()=>showPage('database');document.querySelector('nav').append(nav);
@@ -980,20 +980,20 @@ CaissaLab();
  const filters=fold('Filtros avançados',filterNodes);
  const quick=el('div','','db-quick');quick.append($('catFilter'),$('catStats'),$('catCollections'));
  const reset=el('button','Limpar filtros');reset.onclick=()=>{for(const k of ['catFrom','catTo','catRating','catEco','catPlayer','catCollection','officialSearch'])$(k).value='';$('catColor').value='all';$('catResult').value='';offset=0;search()};quick.append(reset);
- cat.remove();results.insertBefore(filters,$('officialCount'));filters.append(quick);
+ results.insertBefore(filters,$('officialCount'));filters.append(quick);
  results.querySelector('h3').textContent='Pesquisar partidas';
  const feedback=el('div','','db-feedback');feedback.append($('catStatus'),$('catRows'));
  results.append(feedback);panes.games.append(results);
  const manual=el('div','','storage-location');manual.append(el('h3','Importar PGN próprio'),...historical);
  const tools=el('div','','storage-location');tools.append(el('h3','Índice e proteção dos dados'),$('catEnable').closest('label'),$('catIndexStatus'),$('catBackup').parentElement,restore,$('catDuplicates'),audit);
- panes.storage.append(recentPanel,monthly,historic,lumbra,manual,tools);
+ cat.remove();panes.storage.append(recentPanel,monthly,historic,lumbra,manual,tools);
  // The search and explorer share the FEN; player filters remain in the game search.
  extra.querySelector('h3').textContent='Encontrar uma posição';
  for(const p of Array.from(extra.children))if(p.tagName==='P'&&p.textContent.startsWith('Importe arquivos'))manual.append(p);
  panes.positions.append(extra,explorer);explorer.append(batchExercises,newsBadge);
  const prep=el('p','Para preparar um adversário, use os filtros de jogador e cor em Partidas.','muted');explorer.prepend(prep);
  panes.live.append(live);
- function dbSelect(key,scroll=true){for(const [k,p] of Object.entries(panes)){p.hidden=k!==key;tabButtons[k].setAttribute('aria-pressed',String(k===key))}if(key!=='live')panes[key].append(feedback);if(scroll)$('content').scrollTop=0}
+ function dbSelect(key,scroll=true){for(const [k,p] of Object.entries(panes)){p.hidden=k!==key;tabButtons[k].setAttribute('aria-pressed',String(k===key))}if(key==='games')results.insertBefore(feedback,$('officialCount'));else if(key!=='live')panes[key].append(feedback);if(scroll)$('content').scrollTop=0}
  dbSelect('games',false);
  const oldFind=findPos.onclick;findPos.onclick=()=>{dbSelect('positions',false);oldFind()};
  const oldAdaptive=$('catAdaptive').onclick;$('catAdaptive').onclick=()=>{dbSelect('positions',false);oldAdaptive()};
