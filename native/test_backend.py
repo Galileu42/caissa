@@ -3,7 +3,7 @@ import json, os, subprocess, sys, tempfile, urllib.request, urllib.error
 from pathlib import Path
 with tempfile.TemporaryDirectory() as d:
     exe=Path(sys.argv[1]).resolve()
-    child=subprocess.Popen([str(exe)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,"LOCALAPPDATA":d})
+    child=subprocess.Popen([str(exe),"--no-engine"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env={**os.environ,"LOCALAPPDATA":d})
     try:
         hello=json.loads(child.stdout.readline())
         root=f"http://127.0.0.1:{hello['port']}"
