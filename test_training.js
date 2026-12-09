@@ -19,7 +19,9 @@ const sample=Array.from({length:80},(_,i)=>({puzzle:{id:'e'+i,rating:1400,themes
  const a={type:'cp',score:100,pv:['e2e4']},b={type:'cp',score:500,pv:[]};
  require('node:assert/strict').equal(R.reviewClassification(a,b,'d2d4').kind,'blunder');
  require('node:assert/strict').equal(R.reviewClassification(a,b,'e2e4').kind,'best');
- require('node:assert/strict').equal(R.reviewClassification(a,{type:'cp',score:-100,pv:[]},'d2d4').kind,'best');
+ require('node:assert/strict').equal(R.reviewClassification(a,{type:'cp',score:-100,pv:[]},'d2d4').kind,'excellent');
 }
 
 {const R=require('./training.js'),assert=require('node:assert/strict');const h=[{rated:true,ratingAfter:1210,ratingBefore:1200,time:'2026-12-01T10:00:00Z',ok:true},{rated:false,ratingAfter:1210},{rated:true,ratingAfter:1190,ratingBefore:1210,time:'2026-12-08T10:00:00Z',ok:false},{rated:true}];assert.deepEqual(R.ratingHistory(h).map(x=>x.rating),[1210,1190]);assert.equal(R.ratingHistory(h,1)[0].index,2);assert.equal(R.ratingHistory(h,'7d',Date.parse('2026-12-08T12:00:00Z')).length,1);}
+
+{const R=require('./training.js'),C=require('./chess.js'),assert=require('node:assert/strict');assert.equal(R.expectedScore({type:'cp',score:0,wdl:[100,800,100]}),.5);assert.equal(R.gameAccuracy([{accuracy:100,weight:1},{accuracy:10,weight:0}]),100);assert.equal(R.gameAccuracy([{accuracy:100,weight:0}]),null);assert.ok(R.gameAccuracy([{accuracy:100,weight:1},{accuracy:25,weight:2}])<50);const p=C.parse('4k3/8/8/3q4/8/5N2/8/4K3 w - - 0 1');const m=C.legal(p).find(x=>C.key(x)==='f3e5');assert.ok(m);assert.ok(Array.isArray(R.reviewMotifs(C,p,m)));}

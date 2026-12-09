@@ -28,3 +28,8 @@ assert len(batch)==2 and all(len(x['lines'])==3 and x['target_depth']==8 and x['
 try: engine.analyze_batch([fen]*5,8,3)
 except ValueError: pass
 else: raise AssertionError('Unbounded batch')
+
+assert all('wdl' in x and sum(x['wdl'])==1000 for x in batch[0]['lines'])
+try: engine.analyze_batch([fen],8,3,threads=0)
+except ValueError: pass
+else: raise AssertionError('Invalid threads')

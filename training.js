@@ -34,13 +34,17 @@ function estimate(history,theme=null){
 }
 // Independent review model: approximate expected score, not Chess.com's proprietary calibration.
 const reviewClasses={brilliant:['!!','Brilhante','#26a69a'],great:['!','Ótimo','#5c8bb0'],best:['★','Melhor','#81b64c'],excellent:['✓','Excelente','#81b64c'],good:['✓','Bom','#95b776'],book:['▤','Livro','#a88865'],inaccuracy:['?!','Imprecisão','#e9b63f'],mistake:['?','Erro','#e69135'],miss:['✕','Oportunidade perdida','#e56b70'],blunder:['??','Erro grave','#ca3431']};
-function expectedScore(line){if(!line||!Number.isFinite(line.score))throw Error('Avaliação indisponível');if(line.type==='mate')return line.score>0?1:0;return 1/(1+Math.exp(-.00368208*line.score))}
-function reviewClassification(before,after,move,{great=false,brilliant=false,book=false,previousLoss=0}={}){
- const p=expectedScore(before),q=1-expectedScore(after),loss=move===before.pv?.[0]?0:Math.max(0,p-q);
- let kind=loss>=.20?'blunder':loss>=.10?'mistake':loss>=.05?'inaccuracy':loss>=.02?'good':loss>0?'excellent':'best';
+function expectedScore(line){if(!line||!Number.isFinite(line.score))throw Error('Avaliação indisponível');if(line.type==='mate')return line.score>0?1:0;if(Array.isArray(line.wdl)&&line.wdl.length===3&&line.wdl.every(x=>Number.isFinite(x)&&x>=0)&&line.wdl.reduce((a,b)=>a+b,0)===1000)return (line.wdl[0]+line.wdl[1]/2)/1000;return 1/(1+Math.exp(-.00368208*line.score))}
+function reviewClassification(before,after,move,{great=false,brilliant=false,book=false,previousLoss=0,playedLine=null,forced=false}={}){
+ const p=expectedScore(before),q=playedLine?expectedScore(playedLine):1-expectedScore(after),best=move===before.pv?.[0],loss=best?0:Math.max(0,p-q);
+ let kind=loss>=.20?'blunder':loss>=.10?'mistake':loss>=.05?'inaccuracy':loss>=.02?'good':best?'best':'excellent';
  if(book&&loss<.02)kind='book';else if(brilliant&&loss<.02&&q>=.5)kind='brilliant';else if(great&&loss<.02)kind='great';else if(previousLoss>=.10&&p>=.75&&q<.65&&loss>=.10)kind='miss';
- return {kind,loss,accuracy:100*Math.exp(-4*loss),before:p,after:q};
+ return {kind,loss,accuracy:Math.max(0,Math.min(100,100*Math.exp(-4.8*loss))),before:p,after:q,forced,weight:forced?0:book&&loss<.02?.5:1+Math.min(1,loss*5)};
 }
+// Transparent independent score: combine weighted arithmetic and harmonic means.
+// Exclude forced moves unless no alternative exists anywhere; penalize costly errors.
+function gameAccuracy(rows){if(!rows.length)return null;let active=rows.filter(x=>x.weight>0);if(!active.length)return null;let w=0,a=0,h=0;for(const x of active){w+=x.weight;a+=x.weight*x.accuracy;h+=x.weight/Math.max(1,x.accuracy)}return Math.max(0,Math.min(100,(a/w+w/h)/2))}
+function reviewMotifs(C,pos,move){const next=C.apply(pos,move),side=pos.t,from=move[1],piece=next.b[from].toLowerCase(),value={p:1,n:3,b:3,r:5,q:9,k:100},names={p:'peão',n:'cavalo',b:'bispo',r:'torre',q:'dama',k:'rei'},out=[];const dirs={n:[-33,-31,-18,-14,14,18,31,33],b:[-17,-15,15,17],r:[-16,-1,1,16],q:[-17,-16,-15,-1,1,15,16,17],k:[-17,-16,-15,-1,1,15,16,17],p:[-16*side-1,-16*side+1]};const targets=[];const on=i=>i>=0&&i<128&&!(i&0x88);const sliding=['b','r','q'].includes(piece);for(const d of dirs[piece]||[]){let first=null;for(let i=from+d;on(i);i+=d){const p=next.b[i];if(p!=='.'){if(C.side(p)===-side){if(first===null){if(value[p.toLowerCase()]>=3)targets.push(i);first=i;if(!sliding||p.toLowerCase()==='k')break}else{if(p.toLowerCase()==='k')out.push('Cravada absoluta: '+names[next.b[first].toLowerCase()]+' em '+C.sq(first)+' está entre a peça atacante e o rei.');break}}else break}if(!sliding)break}}if(targets.length>=2)out.push('Ataque duplo: a peça em '+C.sq(from)+' ataca '+targets.map(i=>names[next.b[i].toLowerCase()]+' em '+C.sq(i)).join(' e ')+'. Isso não garante ganho de material.');return out}
 function parseReviewPGN(text,C,startFen){
  if(typeof text!=='string'||text.length>150000)throw Error('PGN muito grande');
  const tags={};let body=text.replace(/^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\s*\]\s*$/gm,(_,k,v)=>{tags[k]=v.replace(/\\"/g,'"');return ''});
@@ -57,5 +61,5 @@ function ratingHistory(history,limit=0,now=Date.now()){
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
  return Number(limit)>0?rows.slice(-Number(limit)):rows;
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory};if(typeof module!=='undefined')module.exports=root.Training;
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);
