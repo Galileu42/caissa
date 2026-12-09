@@ -56,6 +56,56 @@ function parseReviewPGN(text,C,startFen){
  for(let token of main.replace(/\d+\.(?:\.\.)?/g,' ').trim().split(/\s+/)){if(!token||token==='...'||/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token))continue;if(moves.length>=400)throw Error('Limite de 400 meios-lances');const s=positions.at(-1),legal=C.legal(s),m=legal.find(m=>C.key(m)===token||normalize(C.san(s,m))===normalize(token));if(!m)throw Error('Lance inválido '+token+' (meio-lance '+(moves.length+1)+')');moves.push({uci:C.key(m),san:C.san(s,m),side:s.t,number:s.full});positions.push(C.apply(s,m))}
  return {positions,moves,tags};
 }
+
+// PGN RAV tree. Position before the preceding move is the variation root.
+function parseStudyTree(text,C,startFen){
+ if(typeof text!=='string'||text.length>150000)throw Error('PGN muito grande');
+ const tags={};let body=text.replace(/^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\s*\]\s*$/gm,(_,k,v)=>{tags[k]=v.replace(/\\(["\\])/g,'$1');return ''});
+ if(tags.Variant&&!/^(Standard|Chess)$/i.test(tags.Variant))throw Error('Somente xadrez padrão');
+ const initial=C.parse(tags.FEN||startFen),root={fen:C.fen(initial),children:[],comment:'',nags:[]};if(C.checked(initial,-initial.t))throw Error('Posição ilegal');
+ const tokens=body.match(/\{[^}]*\}|;[^\n]*|\(|\)|\$\d+|\d+\.(?:\.\.)?|[^\s(){};$]+/g)||[],stack=[];let current=root,parent=null,count=0;
+ const normalize=x=>x.replace(/0/g,'O').replace(/[+#?!]+$/g,'');
+ for(const token of tokens){
+  if(token[0]==='{'||token[0]===';'){current.comment=(current.comment+' '+(token[0]==='{'?token.slice(1,-1):token.slice(1))).trim().slice(0,2000);continue}
+  if(token[0]===',limit=0,now=Date.now()){
+ const rows=history.filter(x=>x.rated!==false&&Number.isFinite(x.ratingAfter)).map((x,i)=>({index:i+1,rating:x.ratingAfter,before:Number.isFinite(x.ratingBefore)?x.ratingBefore:null,time:Number.isFinite(Date.parse(x.time))?x.time:null,ok:!!x.ok,puzzleRating:Number.isFinite(x.puzzle?.rating)?x.puzzle.rating:null,seconds:Number.isFinite(x.seconds)?x.seconds:null}));
+ if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
+ return Number(limit)>0?rows.slice(-Number(limit)):rows;
+}
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges};if(typeof module!=='undefined')module.exports=root.Training;
+})(typeof window!=='undefined'?window:globalThis);
+){if(current.nags.length<12)current.nags.push(token);continue}
+  if(token==='('){if(!parent||stack.length>=32)throw Error('Variante PGN inválida');stack.push([current,parent]);current=parent;parent=null;continue}
+  if(token===')'){if(!stack.length)throw Error('Variante PGN inválida');[current,parent]=stack.pop();continue}
+  if(/^(?:\d+\.(?:\.\.)?|\.\.\.|1-0|0-1|1\/2-1\/2|\*)$/.test(token))continue;
+  if(++count>3000)throw Error('Limite de 3000 meios-lances na árvore');
+  const p=C.parse(current.fen),m=C.legal(p).find(m=>C.key(m)===token||normalize(C.san(p,m))===normalize(token));if(!m)throw Error('Lance inválido na árvore: '+token);
+  const uci=C.key(m),node={fen:C.fen(C.apply(p,m)),uci,san:C.san(p,m),comment:'',nags:[],children:[]};const existing=current.children.find(x=>x.uci===uci);parent=current;if(existing)current=existing;else{current.children.push(node);current=node}
+  const suffix=token.match(/[!?]+$/)?.[0],nag={'!':'$1','?':'$2','!!':'$3','??':'$4','!?':'$5','?!':'$6'}[suffix];if(nag&&!current.nags.includes(nag))current.nags.push(nag)
+ }
+ if(stack.length)throw Error('Variante PGN incompleta');return {tags,root};
+}
+function exportStudyTree(tree,C,startFen){
+ const quote=x=>String(x).replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/[\r\n]/g,' '),tags={...tree.tags};if(tree.root.fen!==startFen){tags.SetUp='1';tags.FEN=tree.root.fen}
+ const comment=x=>x?'{'+String(x).replace(/[{}]/g,'').replace(/\r?\n/g,' ')+'}':'';
+ function moveText(parent,n){const p=C.parse(parent.fen);return [p.full+(p.t===1?'.':'...'),n.san,...(n.nags||[]).filter(x=>/^\$\d+$/.test(x)),comment(n.comment)].filter(Boolean).join(' ')}
+ function line(parent){if(!parent.children.length)return '';const [main,...alts]=parent.children;return [moveText(parent,main),...alts.map(n=>'('+moveText(parent,n)+' '+line(n)+')'),line(main)].filter(Boolean).join(' ')}
+ return Object.entries(tags).filter(([k])=>/^[A-Za-z0-9_]+$/.test(k)).map(([k,v])=>'['+k+' "'+quote(v)+'"]').join('\n')+'\n\n'+[comment(tree.root.comment),line(tree.root),/^(1-0|0-1|1\/2-1\/2)$/.test(tags.Result)?tags.Result:'*'].filter(Boolean).join(' ');
+}
+function strategicFeatures(C,p,side){
+ const pawns=[],opp=[],pieces=[];for(let i=0;i<128;i++)if(!(i&0x88)){const x=p.b[i];if(C.side(x)===side){pieces.push(i);if(x.toLowerCase()==='p')pawns.push(i)}else if(C.side(x)===-side&&x.toLowerCase()==='p')opp.push(i)}
+ const files=Array.from({length:8},(_,f)=>pawns.filter(i=>(i&7)===f).length);
+ const isolated=pawns.filter(i=>!files[(i&7)-1]&&!files[(i&7)+1]).length,doubled=files.reduce((n,x)=>n+Math.max(0,x-1),0),passed=pawns.filter(i=>!opp.some(j=>Math.abs((i&7)-(j&7))<=1&&((i>>4)-(j>>4))*side>0)).length;
+ const home=side===1?7:0,developed=pieces.filter(i=>['n','b'].includes(p.b[i].toLowerCase())&&(i>>4)!==home).length,openRooks=pieces.filter(i=>p.b[i].toLowerCase()==='r'&&!files[i&7]&&!opp.some(j=>(j&7)===(i&7))).length;
+ const mobility=C.legal({...p,t:side,ep:p.t===side?p.ep:-1}).length,king=p.b.indexOf(side===1?'K':'k'),shield=pawns.filter(i=>Math.abs((i&7)-(king&7))<=1&&((king>>4)-(i>>4))*side===1).length;
+ return {isolated,doubled,passed,developed,openRooks,mobility,shield};
+}
+function strategicChanges(C,before,after){
+ const side=before.t,a=strategicFeatures(C,before,side),b=strategicFeatures(C,after,side),messages=[];
+ for(const [key,phrase] of [['passed','peões passados'],['isolated','peões isolados'],['doubled','peões dobrados'],['developed','peças menores fora da fileira inicial'],['openRooks','torres em colunas abertas'],['shield','peões na fileira imediatamente à frente do rei']])if(a[key]!==b[key])messages.push(phrase+': '+a[key]+' → '+b[key]+'.');
+ return messages;
+}
+
 function ratingHistory(history,limit=0,now=Date.now()){
  const rows=history.filter(x=>x.rated!==false&&Number.isFinite(x.ratingAfter)).map((x,i)=>({index:i+1,rating:x.ratingAfter,before:Number.isFinite(x.ratingBefore)?x.ratingBefore:null,time:Number.isFinite(Date.parse(x.time))?x.time:null,ok:!!x.ok,puzzleRating:Number.isFinite(x.puzzle?.rating)?x.puzzle.rating:null,seconds:Number.isFinite(x.seconds)?x.seconds:null}));
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
