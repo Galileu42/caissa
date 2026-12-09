@@ -43,7 +43,7 @@ with tempfile.TemporaryDirectory() as d:
         with patch.object(server.updates,'version',return_value='99.42.7'):
             assert_version('99.42.7')
         with urllib.request.urlopen(url+'/api/puzzles?theme=mateIn2') as r: assert len(json.load(r))==2
-        for path,headers,data,code in [('/api/status',{'Host':'evil.test'},None,403),('/api/import',{'Origin':'https://evil.test'},b'',403),('/missing',{},None,404)]:
+        for path,headers,data,code in [('/api/status',{'Host':'evil.test'},None,403),('/api/import',{'Origin':'https://evil.test'},b'',403),('/api/profile',{'Sec-Fetch-Site':'cross-site'},None,403),('/api/profile',{'Origin':'https://evil.test'},None,403),('/api/analyze',{'Content-Type':'text/plain'},b'{}',415),('/api/update/local',{'Content-Type':'text/plain'},b'bad',415),('/api/analyze',{'Content-Type':'application/json','Transfer-Encoding':'chunked'},b'{}',400),('/missing',{},None,404)]:
             try: urllib.request.urlopen(urllib.request.Request(url+path,headers=headers,data=data));raise AssertionError('unexpected success')
             except urllib.error.HTTPError as e: assert e.code==code,(e.code,code)
     finally: http.shutdown();http.server_close();t.join()
