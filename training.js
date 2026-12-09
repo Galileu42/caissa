@@ -67,14 +67,7 @@ function parseStudyTree(text,C,startFen){
  const normalize=x=>x.replace(/0/g,'O').replace(/[+#?!]+$/g,'');
  for(const token of tokens){
   if(token[0]==='{'||token[0]===';'){current.comment=(current.comment+' '+(token[0]==='{'?token.slice(1,-1):token.slice(1))).trim().slice(0,2000);continue}
-  if(token[0]===',limit=0,now=Date.now()){
- const rows=history.filter(x=>x.rated!==false&&Number.isFinite(x.ratingAfter)).map((x,i)=>({index:i+1,rating:x.ratingAfter,before:Number.isFinite(x.ratingBefore)?x.ratingBefore:null,time:Number.isFinite(Date.parse(x.time))?x.time:null,ok:!!x.ok,puzzleRating:Number.isFinite(x.puzzle?.rating)?x.puzzle.rating:null,seconds:Number.isFinite(x.seconds)?x.seconds:null}));
- if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
- return Number(limit)>0?rows.slice(-Number(limit)):rows;
-}
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges};if(typeof module!=='undefined')module.exports=root.Training;
-})(typeof window!=='undefined'?window:globalThis);
-){if(current.nags.length<12)current.nags.push(token);continue}
+  if(token[0]==='$'){if(current.nags.length<12)current.nags.push(token);continue}
   if(token==='('){if(!parent||stack.length>=32)throw Error('Variante PGN inválida');stack.push([current,parent]);current=parent;parent=null;continue}
   if(token===')'){if(!stack.length)throw Error('Variante PGN inválida');[current,parent]=stack.pop();continue}
   if(/^(?:\d+\.(?:\.\.)?|\.\.\.|1-0|0-1|1\/2-1\/2|\*)$/.test(token))continue;
@@ -111,5 +104,5 @@ function ratingHistory(history,limit=0,now=Date.now()){
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
  return Number(limit)>0?rows.slice(-Number(limit)):rows;
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs};if(typeof module!=='undefined')module.exports=root.Training;
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);
