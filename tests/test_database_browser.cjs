@@ -20,6 +20,10 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#histStart').isVisible(),false);
   await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
   await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
+  await page.locator('#dbCoverage').filter({hasText:'partidas no acervo local'}).waitFor();
+  await page.locator('#dbOpponent').fill('Bob');await page.locator('#dbOpponentApply').click();await page.locator('#officialGames button').filter({hasText:'Bob'}).waitFor();
+  await page.locator('#dbPlayerOutcome').selectOption('loss');await page.locator('#officialGames').filter({hasText:'Nenhuma partida'}).waitFor();
+  await page.locator('#dbPlayerOutcome').selectOption('win');await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#db-pane-games .db-fold summary').click();assert.equal(await page.locator('#catFrom').isVisible(),true);
   await page.locator('#db-pane-games .db-fold summary').click();
   for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){
@@ -42,6 +46,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
+  await page.locator('#dbReviewBack').click();await page.locator('#db-pane-positions').waitFor();assert.equal(await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).count(),1);
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{if(browser)await browser.close();proc.kill()}

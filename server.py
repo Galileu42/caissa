@@ -676,9 +676,13 @@ def library_insert(body):
             added=c.total_changes-before
         return {'added':added,'total':c.execute('SELECT COUNT(*) FROM games').fetchone()[0]}
 
+def library_search_name(name):
+    import unicodedata
+    return catalogue_name(''.join(ch for ch in unicodedata.normalize('NFKD',name) if not unicodedata.combining(ch)))
+
 def library_players(q):
     """Discover distinct recorded player names before selecting their games."""
-    terms=catalogue_name(q.get('q',[''])[0][:200]).split()[:8]
+    terms=library_search_name(q.get('q',[''])[0][:200]).split()[:8]
     folder=q.get('folder',[''])[0][:80]
     if not terms:return {'rows':[],'more':False}
     with closing(game_library_conn()) as c:
@@ -686,7 +690,7 @@ def library_players(q):
         # works immediately after import, even before metadata indexing.
         c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
         c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
-        c.create_function('player_name',1,catalogue_name,deterministic=True)
+        c.create_function('player_name',1,library_search_name,deterministic=True)
         source=' WHERE folder=?' if folder else ''
         args=[folder] if folder else []
         match=' AND '.join('instr(player_name(name),?)>0' for _ in terms)
@@ -730,14 +734,32 @@ def library_query(q):
         if color=='white':where.append('m.wn=?');args.append(name)
         elif color=='black':where.append('m.bn=?');args.append(name)
         else:where.append('(m.wn=? OR m.bn=?)');args.extend([name,name])
+    opponent=q.get('opponent',[''])[0][:200]
+    outcome=q.get('outcome',[''])[0]
+    if outcome not in ('','win','draw','loss'):raise ValueError('Resultado inválido')
+    if opponent or outcome:
+        if not exact:raise ValueError('Selecione um jogador para filtrar adversário ou resultado pessoal')
+        branches=[];branch_args=[]
+        for own,other,win,loss in [('white','black','1-0','0-1'),('black','white','0-1','1-0')]:
+            if color not in ('all',own):continue
+            parts=['g.'+own+'=?'];branch_args.append(exact)
+            for term in library_search_name(opponent).split()[:8]:
+                parts.append('instr(player_name(g.'+other+'),?)>0');branch_args.append(term)
+            if outcome:
+                parts.append('g.result=?');branch_args.append({'win':win,'loss':loss,'draw':'1/2-1/2'}[outcome])
+            branches.append('('+' AND '.join(parts)+')')
+        where.append('('+' OR '.join(branches)+')');args.extend(branch_args)
     collection=q.get('collection',[''])[0][:80]
     if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     sql=' WHERE '+' AND '.join(where) if where else ''
+    order={'recent':"g.date DESC,g.id DESC",'oldest':"g.date ASC,g.id ASC",'rating':"MIN(m.wr,m.br) DESC,g.date DESC,g.id DESC",'imported':"g.id DESC"}.get(q.get('sort',['imported'])[0])
+    if order is None:raise ValueError('Ordenação inválida')
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
+        c.create_function('player_name',1,library_search_name,deterministic=True)
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id'
         total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br'+base+sql+' ORDER BY g.id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -1516,7 +1538,8 @@ def catalogue_status():
     with CAT_LOCK:d=dict(CAT_STATE)
     with closing(game_library_conn()) as c:
         total=c.execute('SELECT COUNT(*) FROM games WHERE folder IN '+CAT_SQL).fetchone()[0]
-        d.update(total=total,metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta').fetchone()[0],indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed').fetchone()[0],positions=enabled,free=shutil.disk_usage(DATA).free)
+        d.update(total=total,metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0],indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed i JOIN games g ON g.id=i.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0],positions=enabled,free=shutil.disk_usage(DATA).free)
+        d['sources']=[dict(r) for r in c.execute('SELECT folder,COUNT(*) games,MIN(date) first,MAX(date) last FROM games WHERE folder IN '+CAT_SQL+' GROUP BY folder ORDER BY folder')]
     return d
 
 def catalogue_config(body):

@@ -629,3 +629,19 @@ body.lab-focus .shell>main{max-width:1400px}
 .db-edit-controls fieldset{min-width:0;border:1px solid var(--line);border-radius:8px;margin:10px 0;padding:8px}
 .db-position-scope{display:grid;gap:6px;margin:10px 0}
 @media(max-width:850px){.db-position-editor{grid-template-columns:minmax(0,1fr)}}
+
+/* v1.20: database coverage, opponent preparation and return to search */
+.db-coverage-wrap{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding-bottom:12px;margin-bottom:14px}
+.db-coverage{display:grid;gap:4px;min-width:0}
+.db-coverage-wrap button{flex:none}
+.db-game-controls,.db-player-filters{display:grid;gap:6px;margin:10px 0}
+.db-player-filters[hidden]{display:none!important}
+.db-player-filters{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:end}
+.db-player-filters label[for=dbOpponent]{grid-column:1;grid-row:1}
+#dbOpponent{grid-column:1;grid-row:2}
+.db-player-filters label[for=dbPlayerOutcome]{grid-column:2;grid-row:1}
+#dbPlayerOutcome{grid-column:2;grid-row:2}
+#dbOpponentApply{grid-column:3;grid-row:2}
+.db-game-side{font-size:20px;flex:none}
+#dbReviewBack{margin:6px 0}
+@media(max-width:550px){.db-coverage-wrap{align-items:flex-start;flex-direction:column}.db-player-filters{display:flex;flex-direction:column;align-items:stretch}.db-coverage-wrap button{width:100%}}

@@ -216,6 +216,19 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(result['rows'][0]['white'],'Carlsen, Magnus')
         self.assertEqual(server.library_query({'player_exact':['Carlsen, Magnus'],'color':['black']})['total'],0)
 
+    def test_player_opponent_outcome_sort_and_coverage(self):
+        one=PGN.replace('[Black "Bob"]','[Black "José"]')
+        two=PGN.replace('2026.12.01','2020.01.01').replace('[White "Alice"]','[White "José"]').replace('[Black "Bob"]','[Black "Alice"]')
+        server.broadcast_import_stream(io.StringIO(one+'\n\n'+two),None,None,chess.pgn)
+        self.assertEqual(server.library_players({'q':['jose']})['rows'][0]['name'],'José')
+        query={'player_exact':['Alice'],'opponent':['jose']}
+        self.assertEqual(server.library_query(query)['total'],2)
+        self.assertEqual(server.library_query({**query,'outcome':['win']})['rows'][0]['white'],'Alice')
+        self.assertEqual(server.library_query({**query,'outcome':['loss']})['rows'][0]['black'],'Alice')
+        self.assertEqual(server.library_query({**query,'sort':['oldest']})['rows'][0]['date'],'2020.01.01')
+        self.assertEqual(server.library_query({**query,'sort':['recent']})['rows'][0]['date'],'2026.12.01')
+        self.assertEqual(sum(r['games'] for r in server.catalogue_status()['sources']),2)
+
     def test_catalogue_saved_analysis_and_backup(self):
         import json
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
