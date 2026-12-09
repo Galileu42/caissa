@@ -1635,6 +1635,42 @@ def catalogue_analysis_read(gid):
 
 CAT_BACKUP_LOCK=threading.Lock()
 
+
+def catalogue_coverage():
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=c.execute("""SELECT CASE WHEN lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' THEN 'Candidatos' ELSE 'Mundiais' END category,COALESCE(m.year,0) year,COUNT(*) games FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id WHERE g.folder IN """+CAT_SQL+""" AND (lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' OR lower(g.event) LIKE '%world chess champ%' OR lower(g.event) LIKE '%world champ%' OR lower(g.event) LIKE '%w ch%' OR lower(g.event) LIKE '%wch%' OR lower(g.event) LIKE '%campeonato mundial%') GROUP BY 1,2 ORDER BY 1,2""").fetchall()
+    return {'rows':[dict(x) for x in rows],'scope':'Estimativa por nome do evento no PGN; inclui possíveis variantes, rápidas e femininos. Não comprova cobertura oficial integral.'}
+
+def catalogue_expected(line):
+    import math
+    if line['type']=='mate':return float(line['score']>0)
+    wdl=line.get('wdl')
+    if isinstance(wdl,list) and len(wdl)==3 and all(type(x) is int and x>=0 for x in wdl) and sum(wdl)==1000:return (wdl[0]+wdl[1]/2)/1000
+    return 1/(1+math.exp(-.00368208*max(-100000,min(100000,line['score']))))
+
+def catalogue_exercises():
+    parser=broadcast_parser()
+    with closing(game_library_conn()) as c:
+        catalogue_analysis_schema(c)
+        rows=c.execute('SELECT g.pgn,g.white,g.black,a.payload FROM catalogue_analyses a JOIN games g ON g.id=a.game_id ORDER BY a.saved DESC LIMIT 50').fetchall()
+    result={}
+    for row in rows:
+        game=parser.read_game(io.StringIO(row['pgn']))
+        if game is None or game.errors:continue
+        scores=json.loads(row['payload']);board=game.board()
+        for ply,played in enumerate(game.mainline_moves()):
+            if ply>=len(scores):break
+            lines=scores[ply]['lines']
+            if len(lines)>=2:
+                a,b=lines[:2]
+                if a['depth']>=16 and a['depth']==b['depth'] and a['pv'] and b['pv'] and a['pv'][0]!=b['pv'][0] and catalogue_expected(a)-catalogue_expected(b)>=.12:
+                    if a['pv'][0] in {m.uci() for m in board.legal_moves}:
+                        fen=board.fen()
+                        result[fen]={'fen':fen,'solution':[a['pv'][0]],'loss':catalogue_expected(a)-catalogue_expected(b),'label':'Posição crítica de partida','source':row['white']+' × '+row['black'],'due':0,'streak':0}
+            board.push(played)
+    return {'rows':sorted(result.values(),key=lambda x:x['loss'],reverse=True)[:50],'scope':'Até 50 exercícios candidatos de análises já salvas; estimativas Stockfish, não prova de unicidade absoluta.'}
+
 def catalogue_backup(full=False):
     with CAT_BACKUP_LOCK:return _catalogue_backup(full)
 
@@ -1691,6 +1727,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
             if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/catalogue/coverage':return self.reply(catalogue_coverage())
+            if u.path=='/api/catalogue/exercises':return self.reply(catalogue_exercises())
             if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
             if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
             if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
