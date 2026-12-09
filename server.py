@@ -300,13 +300,13 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
-    if opts.port==8765 and (opts.managed or not opts.no_browser): use_permanent_library()
+    if opts.port==8765: use_permanent_library()
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
     server=ThreadingHTTPServer(('127.0.0.1',opts.port),Handler); url=f'http://127.0.0.1:{opts.port}/'; print('CAISSA:',url,'— mantenha esta janela aberta.')
     if not opts.no_auto_import and (opts.managed or not opts.no_browser): start_import(automatic=True)
-    if opts.managed or not opts.no_browser: engine.start_install()
+    if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
     if not opts.no_browser:
         threading.Timer(.5,lambda:webbrowser.open(url)).start()
     try: server.serve_forever()
