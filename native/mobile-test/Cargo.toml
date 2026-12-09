@@ -1,0 +1,14 @@
+[package]
+name = "caissa-mobile-data-tests"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking", "json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+csv = "1.3"
+zstd = "0.13"
+sha2 = "0.10"
+fs2 = "0.4"
+shakmaty = "0.30"
+shakmaty-syzygy = "0.28.1"
