@@ -234,6 +234,19 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.catalogue_duplicates()['rows'][0]['n'],2)
         self.assertEqual(server.library_query({})['total'],2)
 
+    def test_catalogue_coverage_and_batch_exercises(self):
+        pgn=PGN.replace('Fixture','World Chess Championship')
+        server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn,False)
+        self.assertEqual(server.catalogue_coverage()['rows'][0]['category'],'Mundiais')
+        gid=server.library_query({})['rows'][0]['id']
+        scores=[{'lines':[{'type':'cp','score':200,'depth':18,'pv':['e2e4']},{'type':'cp','score':-200,'depth':18,'pv':['d2d4']}]}]+[{'lines':[{'type':'cp','score':10,'depth':18,'pv':[]}]} for _ in range(4)]
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'catalogue_analysis_identity',return_value='engine'):
+            server.catalogue_analysis_save({'id':gid,'scores':scores})
+            result=server.catalogue_exercises()
+            self.assertEqual(len(result['rows']),1)
+            self.assertEqual(result['rows'][0]['solution'],['e2e4'])
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
