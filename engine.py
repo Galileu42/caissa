@@ -153,7 +153,7 @@ class UCISession:
             try:
                 for line in self.p.stdout:self.q.put(line.strip())
             finally:self.q.put(None)
-        threading.Thread(target=pump,daemon=True).start()
+        self.reader=threading.Thread(target=pump,name='CAISSA-UCI-reader',daemon=True);self.reader.start()
         try:self.send('uci');self.wait('uciok')
         except BaseException:self.close();raise
     def send(self,line):
@@ -181,6 +181,7 @@ class UCISession:
             if self.p.poll() is None:self.p.kill()
             self.p.wait(timeout=5)
         finally:
+            self.reader.join(timeout=5)
             for f in (self.p.stdin,self.p.stdout):
                 if f:
                     try:f.close()
@@ -241,6 +242,15 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
     except BaseException:
         close_session();raise
     finally:LOCK.release()
+
+
+def session_diagnostics():
+    # No process memory guesses; report only observed resource counters.
+    session=_SESSION
+    if session is None:return {'active':False,'reader_threads':sum(t.name=='CAISSA-UCI-reader' for t in threading.enumerate())}
+    try:
+        return {'active':session.p.poll() is None,'pid':session.p.pid,'reader_threads':sum(t.name=='CAISSA-UCI-reader' for t in threading.enumerate()),'queued_lines':session.q.qsize(),'threads':session.options.get('Threads'),'hash_mb':session.options.get('Hash'),'busy':LOCK.locked()}
+    except (OSError,AttributeError):return {'active':False}
 
 def analyze(fen,depth=16,multipv=3,skill=20):
     return search_positions([fen],depth,multipv,skill)[0]
