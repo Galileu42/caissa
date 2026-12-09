@@ -149,6 +149,153 @@ fn tablebase(p:&Path,body:&Value)->R<Value>{
  let mut rows=vec![];for m in pos.legal_moves(){let uci=shakmaty::uci::UciMove::from_move(m,CastlingMode::Standard).to_string();let next=pos.clone().play(m)?;let(c,d)=probe(&tb,&next).unwrap_or(("unknown",None));rows.push(json!({"uci":uci,"category":c,"dtz":d}));}
  Ok(json!({"source":"Syzygy local","category":category,"dtz":dtz,"moves":rows}))
 }
+
+// Native user data: transactional profile, snapshots, PGN and persistent analysis cache.
+fn user_db(p:&Path)->R<Connection>{
+ let c=Connection::open(p.join("user.sqlite"))?;c.busy_timeout(Duration::from_secs(15))?;
+ c.execute_batch("PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;
+ CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT);
+ CREATE TABLE IF NOT EXISTS backups(day TEXT PRIMARY KEY,payload TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS quarantine(id INTEGER PRIMARY KEY,payload TEXT NOT NULL,created TEXT DEFAULT CURRENT_TIMESTAMP);
+ CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY,digest TEXT UNIQUE NOT NULL,folder TEXT NOT NULL,white TEXT NOT NULL,black TEXT NOT NULL,event TEXT NOT NULL,date TEXT NOT NULL,result TEXT NOT NULL,pgn TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id);
+ CREATE TABLE IF NOT EXISTS evaluations(k TEXT PRIMARY KEY,payload TEXT NOT NULL,used INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS migrations(name TEXT PRIMARY KEY);")?;
+ Ok(c)
+}
+fn payload(v:&Value)->R<String>{
+ if !v.is_object()||!v["rating"].as_f64().is_some_and(|n|(0.0..=4000.0).contains(&n)){return Err("Rating inválido".into())}
+ let hist=v["history"].as_array().ok_or("Histórico inválido")?;
+ if hist.len()>100000{return Err("Histórico excede limite".into())}
+ for x in hist{let p=&x["puzzle"];if !x["ok"].is_boolean()||!["id","fen","moves","themes"].iter().all(|k|p[*k].is_string())||!p["rating"].is_number(){return Err("Registro inválido no histórico".into())}}
+ for k in ["skills","cards","favorites","rushErrors","preferences"]{if v.get(k).is_some()&&!v[k].is_object(){return Err(format!("Perfil inválido: {k}").into())}}
+ let raw=serde_json::to_string(v)?;if raw.len()>24*1024*1024{return Err("Perfil excede 24 MiB".into())}Ok(raw)
+}
+fn valid_state(raw:&str)->Option<Value>{let v:Value=serde_json::from_str(raw).ok()?;payload(&v).ok()?;Some(v)}
+fn snapshot(c:&Connection,raw:&str)->R<()>{
+ c.execute("INSERT OR IGNORE INTO backups(day,payload) VALUES(date('now'),?)",[raw])?;
+ c.execute("DELETE FROM backups WHERE day NOT IN(SELECT day FROM backups ORDER BY day DESC LIMIT 14)",[])?;Ok(())
+}
+fn profile_read(p:&Path)->R<Value>{
+ use rusqlite::OptionalExtension;
+ let c=user_db(p)?;let row=c.query_row("SELECT revision,payload,previous FROM profile WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))).optional()?;
+ let Some((rev,raw,previous))=row else{return Ok(json!({"revision":0,"state":null}))};
+ if let Some(state)=valid_state(&raw){return Ok(json!({"revision":rev,"state":state}))}
+ if let Some(state)=previous.as_deref().and_then(valid_state){return Ok(json!({"revision":rev,"state":state,"recovered":"revisão anterior"}))}
+ let mut s=c.prepare("SELECT day,payload FROM backups ORDER BY day DESC")?;let mut rows=s.query([])?;
+ while let Some(row)=rows.next()?{let raw:String=row.get(1)?;if let Some(state)=valid_state(&raw){return Ok(json!({"revision":rev,"state":state,"recovered":row.get::<_,String>(0)?}))}}
+ Err("Perfil danificado sem cópia recuperável. Preserve os dados.".into())
+}
+fn profile_write(p:&Path,b:&Value)->R<Value>{
+ use rusqlite::OptionalExtension;
+ let revision=b["revision"].as_i64().filter(|x|*x>=0).ok_or("Revisão inválida")?;
+ let raw=payload(&b["state"])?;let mut c=user_db(p)?;let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+ let current=tx.query_row("SELECT revision,payload FROM profile WHERE id=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?))).optional()?;
+ let rev=current.as_ref().map(|x|x.0).unwrap_or(0);
+ if rev!=revision{return Ok(json!({"conflict":true,"revision":rev}))}
+ let previous=current.as_ref().map(|x|x.1.as_str()).filter(|x|valid_state(x).is_some());
+ snapshot(&tx,previous.unwrap_or(&raw))?;
+ tx.execute("INSERT OR REPLACE INTO profile VALUES(1,?,?,?)",params![rev+1,raw,previous])?;tx.commit()?;
+ Ok(json!({"revision":rev+1,"saved":true,"backup":true}))
+}
+fn backups(p:&Path)->R<Value>{let c=user_db(p)?;let mut s=c.prepare("SELECT day FROM backups ORDER BY day DESC")?;let dates=s.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;Ok(json!({"dates":dates,"directory":"SQLite privado do Caissa"}))}
+fn backup_read(p:&Path,day:&str)->R<Value>{
+ let c=user_db(p)?;let raw:String=c.query_row("SELECT payload FROM backups WHERE day=?",[day],|r|r.get(0))?;
+ valid_state(&raw).ok_or("Backup inválido".into())
+}
+fn restore(p:&Path,b:&Value)->R<Value>{
+ if b["confirm"]!="RESTAURAR"{return Err("Confirmação necessária".into())}
+ let raw=payload(&backup_read(p,b["date"].as_str().ok_or("Data inválida")?)?)?;
+ let mut c=user_db(p)?;let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+ tx.execute("INSERT INTO quarantine(payload) SELECT payload FROM profile WHERE id=1",[])?;
+ let rev:i64=tx.query_row("SELECT coalesce(max(revision),0)+1 FROM profile",[],|r|r.get(0))?;
+ tx.execute("INSERT OR REPLACE INTO profile VALUES(1,?,?,NULL)",params![rev,raw])?;tx.commit()?;
+ Ok(json!({"restored":true,"revision":rev,"quarantine":"tabela de quarentena do SQLite (perfil anterior preservado)"}))
+}
+fn insert_game(c:&Connection,folder:&str,g:&Value)->R<usize>{
+ if folder.trim().is_empty()||folder.chars().count()>80{return Err("Pasta inválida".into())}
+ let pgn=g["pgn"].as_str().filter(|s|!s.is_empty()&&s.chars().count()<=150000).ok_or("PGN inválido")?;
+ let mut meta=Vec::new();for k in ["white","black","event","date","result"]{let s=g.get(k).map(|x|x.as_str().ok_or("Metadado inválido")).transpose()?.unwrap_or("");if s.chars().count()>200{return Err("Metadados excedem limite".into())}meta.push(s)}
+ let mut h=Sha256::new();h.update(folder);h.update([0]);h.update(pgn);let digest=format!("{:x}",h.finalize());
+ Ok(c.execute("INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)",params![digest,folder,meta[0],meta[1],meta[2],meta[3],meta[4],pgn])?)
+}
+fn library_insert(p:&Path,b:&Value)->R<Value>{
+ if serde_json::to_vec(b)?.len()>8*1024*1024{return Err("Lote excede 8 MiB".into())}
+ let games=b["games"].as_array().filter(|x|(1..=100).contains(&x.len())).ok_or("Lote de 1 a 100 partidas")?;
+ let folder=b.get("folder").map(|v|v.as_str().ok_or("Pasta inválida")).transpose()?.unwrap_or("Geral");
+ let mut c=user_db(p)?;let tx=c.transaction()?;let mut added=0;for g in games{added+=insert_game(&tx,folder,g)?}tx.commit()?;
+ let total:i64=c.query_row("SELECT count(*) FROM games",[],|r|r.get(0))?;Ok(json!({"added":added,"total":total}))
+}
+fn arg(path:&str,key:&str)->String{reqwest::Url::parse(&format!("https://caissa.invalid/{path}")).ok().and_then(|u|u.query_pairs().find(|(k,_)|k==key).map(|(_,v)|v.into_owned())).unwrap_or_default()}
+fn library_query(p:&Path,path:&str)->R<Value>{
+ let c=user_db(p)?;let q:String=arg(path,"q").chars().take(200).collect();let folder:String=arg(path,"folder").chars().take(80).collect();
+ let limit=arg(path,"limit").parse::<i64>().unwrap_or(30).clamp(1,100);let offset=arg(path,"offset").parse::<i64>().unwrap_or(0).clamp(0,10000000);
+ let filter=" WHERE (?1='' OR folder=?1) AND (?2='' OR instr(lower(white),lower(?2)) OR instr(lower(black),lower(?2)) OR instr(lower(event),lower(?2)) OR instr(lower(pgn),lower(?2)))";
+ let total:i64=c.query_row(&format!("SELECT count(*) FROM games{filter}"),params![folder,q],|r|r.get(0))?;
+ let mut s=c.prepare(&format!("SELECT id,folder,white,black,event,date,result FROM games{filter} ORDER BY id DESC LIMIT ?3 OFFSET ?4"))?;
+ let rows=s.query_map(params![folder,q,limit,offset],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"folder":r.get::<_,String>(1)?,"white":r.get::<_,String>(2)?,"black":r.get::<_,String>(3)?,"event":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?,"result":r.get::<_,String>(6)?})))?.collect::<Result<Vec<_>,_>>()?;
+ let mut s=c.prepare("SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000")?;let folders=s.query_map([],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;Ok(json!({"rows":rows,"folders":folders,"total":total}))
+}
+fn library_game(p:&Path,path:&str)->R<Value>{
+ let c=user_db(p)?;let id=arg(path,"id").parse::<i64>()?;
+ Ok(c.query_row("SELECT id,folder,white,black,event,date,result,pgn FROM games WHERE id=?",[id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"folder":r.get::<_,String>(1)?,"white":r.get::<_,String>(2)?,"black":r.get::<_,String>(3)?,"event":r.get::<_,String>(4)?,"date":r.get::<_,String>(5)?,"result":r.get::<_,String>(6)?,"pgn":r.get::<_,String>(7)?})))?)
+}
+fn migrate(p:&Path,b:&Value)->R<Value>{
+ let mut c=user_db(p)?;let tx=c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+ let done:i64=tx.query_row("SELECT count(*) FROM migrations WHERE name='webview-v1'",[],|r|r.get(0))?;
+ if done>0{return Ok(json!({"migrated":false,"already":true}))}
+ let mut added=0;
+ if let Some(games)=b["library"].as_array(){if games.len()>100{return Err("Biblioteca antiga excede limite".into())}for g in games{added+=insert_game(&tx,g["folder"].as_str().unwrap_or("Geral"),g)?}}
+ if !b["profile"]["state"].is_null(){
+ let raw=payload(&b["profile"]["state"])?;
+ let n:i64=tx.query_row("SELECT count(*) FROM profile",[],|r|r.get(0))?;
+ if n==0{let rev=b["profile"]["revision"].as_i64().unwrap_or(1).max(1);tx.execute("INSERT INTO profile VALUES(1,?,?,NULL)",params![rev,raw])?;snapshot(&tx,&raw)?;}
+ else{tx.execute("INSERT INTO quarantine(payload) VALUES(?)",[raw])?;}
+ }
+ tx.execute("INSERT INTO migrations VALUES('webview-v1')",[])?;tx.commit()?;Ok(json!({"migrated":true,"added":added}))
+}
+fn diagnostics(p:&Path)->R<Value>{
+ let _=user_db(p)?;let mut results=serde_json::Map::new();
+ for (name,path) in [("perfil e biblioteca",p.join("user.sqlite")),("exercícios",db(p))]{let state=if !path.exists(){"ausente"}else{match Connection::open_with_flags(&path,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c|c.query_row("PRAGMA quick_check(1)",[],|r|r.get::<_,String>(0))){Ok(x) if x=="ok"=>"ok",_=>"erro"}};results.insert(name.into(),json!({"state":state,"bytes":size(&path)}));}
+ Ok(json!({"version":option_env!("CARGO_PKG_VERSION"),"databases":results,"free":free(p),"cpu":std::thread::available_parallelism().map(|x|x.get()).unwrap_or(1),"syzygy":tb_status(p)}))
+}
+fn external_json(url:&str,query:&[(&str,&str)],token:Option<&str>,max:usize)->R<Value>{
+ let cli=reqwest::blocking::Client::builder().timeout(Duration::from_secs(25)).redirect(reqwest::redirect::Policy::none()).user_agent("Caissa Android/2.0 (independent local chess analysis)").build()?;
+ let mut req=cli.get(url).query(query).header("Accept","application/json");if let Some(t)=token{req=req.bearer_auth(t)}
+ let resp=req.send()?;if !resp.status().is_success(){return Err(format!("Serviço externo indisponível (HTTP {}). Tente mais tarde ou use PGN manual.",resp.status()).into())}
+ let mut bytes=Vec::new();resp.take((max+1) as u64).read_to_end(&mut bytes)?;if bytes.len()>max{return Err("Resposta externa excede o limite".into())}let d:Value=serde_json::from_slice(&bytes)?;if !d.is_object(){return Err("Resposta externa inválida".into())}Ok(d)
+}
+fn username(path:&str)->R<String>{let n=arg(path,"username").trim().to_ascii_lowercase();if !(3..=50).contains(&n.len())||!n.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-'){return Err("Nome de usuário Chess.com inválido".into())}Ok(n)}
+fn valid_month(s:&str)->bool{let b=s.as_bytes();b.len()==7&&b[4]==b'/'&&b[..4].iter().all(u8::is_ascii_digit)&&matches!(&b[5..],b"01"|b"02"|b"03"|b"04"|b"05"|b"06"|b"07"|b"08"|b"09"|b"10"|b"11"|b"12")}
+fn parse_archives(n:&str,d:&Value)->Value{
+ let prefix=format!("https://api.chess.com/pub/player/{n}/games/");let mut months=BTreeSet::new();
+ for u in d["archives"].as_array().into_iter().flatten(){if let Some(s)=u.as_str().and_then(|s|s.strip_prefix(&prefix)){if valid_month(s){months.insert(s.to_owned());}}}json!({"username":n,"months":months.into_iter().rev().collect::<Vec<_>>()})
+}
+fn parse_games(n:&str,month:&str,d:&Value)->Value{
+ let mut games=vec![];for g in d["games"].as_array().into_iter().flatten(){if g["rules"]!="chess"||g["end_time"].as_i64().unwrap_or(0)<=0||!g["pgn"].as_str().is_some_and(|s|!s.is_empty()&&s.len()<=150000){continue}
+ let w=&g["white"];let b=&g["black"];if ![w,b].iter().any(|p|p["username"].as_str().is_some_and(|s|s.eq_ignore_ascii_case(n))){continue}
+ let player=|p:&Value|json!({"username":p["username"].as_str().unwrap_or("").chars().take(100).collect::<String>(),"rating":p["rating"],"result":p["result"].as_str().unwrap_or("").chars().take(40).collect::<String>()});
+ games.push(json!({"white":player(w),"black":player(b),"time_class":g["time_class"],"end_time":g["end_time"],"rated":g["rated"].as_bool().unwrap_or(false),"pgn":g["pgn"]}));}
+ games.sort_by_key(|g|std::cmp::Reverse(g["end_time"].as_i64().unwrap_or(0)));json!({"username":n,"month":month,"games":games})
+}
+fn chesscom(path:&str,archives:bool)->R<Value>{let n=username(path)?;let month=arg(path,"month");let suffix=if archives{"archives"}else{if !valid_month(&month){return Err("Mês inválido".into())}&month};let d=external_json(&format!("https://api.chess.com/pub/player/{n}/games/{suffix}"),&[],None,20*1024*1024)?;Ok(if archives{parse_archives(&n,&d)}else{parse_games(&n,&month,&d)})}
+fn masters(b:&Value)->R<Value>{
+ let fen=b["fen"].as_str().filter(|s|s.len()<=160).ok_or("FEN inválida")?;let _:Chess=fen.parse::<Fen>()?.into_position(CastlingMode::Standard)?;
+ let token=b["token"].as_str().filter(|s|!s.is_empty());if token.is_some_and(|t|!(10..=200).contains(&t.len())||!t.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-')){return Err("Token inválido".into())}
+ let d=external_json("https://explorer.lichess.ovh/masters",&[("fen",fen)],token,2*1024*1024)?;
+ let pos:Chess=fen.parse::<Fen>()?.into_position(CastlingMode::Standard)?;
+ let moves=d["moves"].as_array().into_iter().flatten().take(30).filter(|m|["white","draws","black"].iter().all(|k|m[*k].is_u64())&&m["uci"].as_str().is_some_and(|u|u.parse::<shakmaty::uci::UciMove>().ok().and_then(|m|m.to_move(&pos).ok()).is_some())).map(|m|json!({"uci":m["uci"],"white":m["white"],"draws":m["draws"],"black":m["black"]})).collect::<Vec<_>>();
+ Ok(json!({"source":"Lichess Masters","opening":d["opening"]["name"].as_str().unwrap_or("").chars().take(150).collect::<String>(),"moves":moves}))
+}
+fn cache(p:&Path,b:&Value,write:bool)->R<Value>{
+ let k=b["key"].as_str().filter(|s|s.len()<=2048).ok_or("Chave inválida")?;let c=user_db(p)?;
+ if write{let raw=serde_json::to_string(&b["value"])?;if raw.len()>512*1024||!b["value"]["lines"].as_array().is_some_and(|a|!a.is_empty()){return Err("Avaliação inválida".into())}
+ c.execute("INSERT OR REPLACE INTO evaluations VALUES(?,?,unixepoch())",params![k,raw])?;
+ c.execute("DELETE FROM evaluations WHERE k IN(SELECT k FROM evaluations ORDER BY used DESC LIMIT -1 OFFSET 2000)",[])?;return Ok(json!({"ok":true}))}
+ use rusqlite::OptionalExtension;let raw=c.query_row("SELECT payload FROM evaluations WHERE k=?",[k],|r|r.get::<_,String>(0)).optional()?;
+ if let Some(raw)=raw{c.execute("UPDATE evaluations SET used=unixepoch() WHERE k=?",[k])?;return Ok(serde_json::from_str(&raw)?)}Ok(Value::Null)
+}
+
 #[cfg(target_os="android")]
 #[tauri::command]
 pub async fn mobile_request(app:tauri::AppHandle,path:String,body:Option<Value>)->Result<Value,String>{
@@ -156,6 +303,20 @@ pub async fn mobile_request(app:tauri::AppHandle,path:String,body:Option<Value>)
  let p=data(&app).map_err(|e|e.to_string())?;let b=body.unwrap_or(Value::Null);
  tauri::async_runtime::spawn_blocking(move||->R<Value>{match path.split('?').next().unwrap_or(""){
  "/api/status"=>db_status(&p),
+ "/api/mobile/migrate"=>migrate(&p,&b),
+ "/api/profile"=>if b.is_null(){profile_read(&p)}else{profile_write(&p,&b)},
+ "/api/profile/backups"=>backups(&p),
+ "/api/profile/backup"=>backup_read(&p,&arg(&path,"date")),
+ "/api/profile/restore-backup"=>restore(&p,&b),
+ "/api/library/import"=>library_insert(&p,&b),
+ "/api/library/games"=>library_query(&p,&path),
+ "/api/library/game"=>library_game(&p,&path),
+ "/api/chesscom/archives"=>chesscom(&path,true),
+ "/api/chesscom/games"=>chesscom(&path,false),
+ "/api/study/masters"=>masters(&b),
+ "/api/diagnostics"=>diagnostics(&p),
+ "/api/mobile/cache/get"=>cache(&p,&b,false),
+ "/api/mobile/cache/put"=>cache(&p,&b,true),
  "/api/puzzles"=>query(&p,&path),
  "/api/import"=>Ok(start_db(p)),
  "/api/syzygy/status"=>Ok(tb_status(&p)),
