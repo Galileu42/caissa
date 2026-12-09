@@ -1630,16 +1630,20 @@ def catalogue_analysis_identity():
 def catalogue_analysis_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS catalogue_analyses(game_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,payload TEXT NOT NULL,saved INTEGER NOT NULL)')
 
+def validate_catalogue_scores(scores):
+    if not isinstance(scores,list) or not 2<=len(scores)<=1001:raise ValueError('Avaliações inválidas')
+    for row in scores:
+        if not isinstance(row,dict) or not isinstance(row.get('lines'),list) or not 1<=len(row['lines'])<=3:raise ValueError('Avaliação inválida')
+        for line in row['lines']:
+            if not isinstance(line,dict) or line.get('type') not in ('cp','mate') or type(line.get('score')) is not int or type(line.get('depth')) is not int or not isinstance(line.get('pv'),list) or len(line['pv'])>218 or not all(isinstance(x,str) and re.fullmatch('[a-h][1-8][a-h][1-8][qrbn]?',x) for x in line['pv']):raise ValueError('Linha inválida')
+
 def catalogue_analysis_save(body):
     if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('scores'),list) or not 2<=len(body['scores'])<=1001:raise ValueError('Análise inválida')
     gid=body['id'];scores=body['scores'];identity=catalogue_analysis_identity()
     if not identity:raise ValueError('Motor indisponível')
     parser=broadcast_parser();game=parser.read_game(io.StringIO(library_game(gid)['pgn']))
     if game is None or game.errors or len(scores)!=1+sum(1 for _ in game.mainline_moves()):raise ValueError('Análise não corresponde à partida')
-    for row in scores:
-        if not isinstance(row,dict) or not isinstance(row.get('lines'),list) or not 1<=len(row['lines'])<=3:raise ValueError('Avaliação inválida')
-        for line in row['lines']:
-            if not isinstance(line,dict) or line.get('type') not in ('cp','mate') or type(line.get('score')) is not int or type(line.get('depth')) is not int or not isinstance(line.get('pv'),list) or len(line['pv'])>218 or not all(isinstance(x,str) and re.fullmatch('[a-h][1-8][a-h][1-8][qrbn]?',x) for x in line['pv']):raise ValueError('Linha inválida')
+    validate_catalogue_scores(scores)
     payload=json.dumps(scores,separators=(',',':'),allow_nan=False)
     if len(payload.encode())>4*1024**2:raise ValueError('Análise excede limite de 4 MiB')
     with closing(game_library_conn()) as c:
@@ -1721,6 +1725,72 @@ def _catalogue_backup(full=False):
         for old in sorted(folder.glob('studies-*.json'),reverse=True)[14:]:old.unlink(missing_ok=True)
     return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
 
+
+def catalogue_backups_list():
+    folder=DATA/'database-backups'
+    rows=[{'name':p.name,'bytes':p.stat().st_size} for p in sorted(folder.glob('studies-*.json'),reverse=True) if re.fullmatch(r'studies-\d{8}\.json',p.name)]
+    return {'rows':rows[:14]}
+
+def catalogue_restore(body):
+    # Restore only locally generated study snapshots, never arbitrary filesystem paths.
+    if not isinstance(body,dict) or body.get('confirm') is not True or not isinstance(body.get('name'),str) or not re.fullmatch(r'studies-\d{8}\.json',body['name']):raise ValueError('Selecione um backup local e confirme a restauração')
+    path=DATA/'database-backups'/body['name']
+    with CAT_BACKUP_LOCK:
+        if not path.is_file() or path.is_symlink() or path.stat().st_size>128*1024**2:raise ValueError('Backup indisponível ou maior que 128 MiB')
+        d=json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(d,dict) or d.get('version')!=1:raise ValueError('Formato de backup inválido')
+    for k in ('studies','collections','watches','analyses'):
+        if not isinstance(d.get(k,[]),list) or len(d.get(k,[]))>100000:raise ValueError('Backup inválido')
+    parser=broadcast_parser();restored={'games':0,'studies':0,'collections':0,'watches':0,'analyses':0,'skipped':0}
+    prepared={}
+    # Parse and validate originals outside the write transaction.
+    for kind in ('studies','collections','analyses'):
+        for x in d.get(kind,[]):
+            if not isinstance(x,dict):raise ValueError('Registro inválido')
+            digest=x.get('digest');folder=x.get('folder');pgn=x.get('original') if kind=='studies' else x.get('pgn')
+            if not isinstance(digest,str) or not re.fullmatch(r'[a-f0-9]{64}',digest) or folder not in CAT_FOLDERS or not isinstance(pgn,str) or not 1<=len(pgn)<=150000:raise ValueError('Partida de backup inválida')
+            if digest in prepared:
+                if prepared[digest][0]!=folder or prepared[digest][-1]!=pgn:raise ValueError('Originais conflitantes no backup')
+                continue
+            game=parser.read_game(io.StringIO(pgn))
+            if game is None or game.errors or not game.board().is_valid() or not list(game.mainline_moves()):raise ValueError('PGN original inválido no backup')
+            h=game.headers;prepared[digest]=(folder,*[h.get(k,'?')[:200] for k in ('White','Black','Event','Date','Result')],pgn)
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_schema(c);catalogue_analysis_schema(c)
+            c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+            ids={}
+            for digest,row in prepared.items():
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(digest,*row));restored['games']+=c.total_changes-before
+                g=c.execute('SELECT id,folder,pgn FROM games WHERE digest=?',(digest,)).fetchone()
+                if g and g['folder']==row[0] and g['pgn']==row[-1]:ids[digest]=g['id']
+            for x in d.get('studies',[]):
+                gid=ids.get(x['digest']);pgn=x.get('study')
+                if not gid or not isinstance(pgn,str) or not 1<=len(pgn)<=150000:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO official_studies VALUES(?,?)',(gid,pgn));n=c.total_changes-before;restored['studies']+=n;restored['skipped']+=1-n
+            for x in d.get('collections',[]):
+                gid=ids.get(x['digest']);name=x.get('name')
+                if not gid or not isinstance(name,str) or not 1<=len(name.strip())<=80:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_collections VALUES(?,?)',(name.strip(),gid));restored['collections']+=c.total_changes-before
+            for x in d.get('watches',[]):
+                if not isinstance(x,dict) or not isinstance(x.get('label'),str) or not isinstance(x.get('fen'),str) or type(x.get('created')) is not int:restored['skipped']+=1;continue
+                try:b=catalogue_board(x['fen'])
+                except ValueError:restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_watch VALUES(?,?,?,?)',(catalogue_key(b),b.fen(),x['label'][:100],x['created']));restored['watches']+=c.total_changes-before
+            # Saved analyses can be recovered only when structurally valid; existing ones win.
+            for x in d.get('analyses',[]):
+                gid=ids.get(x['digest']);payload=x.get('payload');identity=x.get('identity');saved=x.get('saved')
+                if not gid or not isinstance(payload,str) or len(payload.encode())>4*1024**2 or not isinstance(identity,str) or len(identity)>100000 or type(saved) is not int:restored['skipped']+=1;continue
+                try:
+                    scores=json.loads(payload);game=parser.read_game(io.StringIO(prepared[x['digest']][-1]))
+                    if len(scores)!=1+sum(1 for _ in game.mainline_moves()):raise ValueError('Tamanho incompatível')
+                    validate_catalogue_scores(scores)
+                except (ValueError,TypeError,KeyError,AttributeError):restored['skipped']+=1;continue
+                before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_analyses VALUES(?,?,?,?)',(gid,identity,payload,saved));n=c.total_changes-before;restored['analyses']+=n;restored['skipped']+=1-n
+    CAT_WAKE.set()
+    return restored
+
+
 def catalogue_backup_loop():
     while True:
         try:
@@ -1751,6 +1821,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/catalogue/coverage':return self.reply(catalogue_coverage())
             if u.path=='/api/catalogue/exercises':return self.reply(catalogue_exercises())
+            if u.path=='/api/catalogue/backups':return self.reply(catalogue_backups_list())
             if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
             if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
             if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
@@ -1813,6 +1884,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/catalogue/restore':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(catalogue_restore(json.loads(self.rfile.read(size))))
             if self.path=='/api/catalogue/analysis':
                 if size>5*1024**2 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(catalogue_analysis_save(json.loads(self.rfile.read(size))))
