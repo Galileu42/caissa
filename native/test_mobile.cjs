@@ -37,5 +37,13 @@ const server=http.createServer((req,res)=>{const p=path.resolve(root,'.'+new URL
  await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor({timeout:120000});
  assert.ok(await page.locator('#reviewMoves .review-badge').count()>0);assert.equal(await page.locator('#liveReviewEnabled').isChecked(),true);
  await page.locator('#tacticalReviewReturn').click();assert.ok(await page.locator('#reviewLine .review-step .review-badge').count()>0);
+
+ await page.locator('.sidebar [data-nav=academy]').click();
+ await page.locator('#academyTabs [data-tab=academyOverview]').click();
+ assert.equal(await page.locator('#academySkills .dash-skill').count(),6);
+ assert.equal(await page.locator('#labCalendar .lab-day').count(),35);
+ await page.locator('#labCalendar .lab-day').first().click();assert.match(await page.locator('#labDayDetail').textContent(),/min/);
+ await page.locator('#labGoal').selectOption('60');assert.match(await page.locator('#labGoalStatus').textContent(),/60 min/);
+ await page.setViewportSize({width:320,height:720});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
  console.log('Real Stockfish WASM, safe areas, navigation and coach review passed');
  }finally{if(browser)await browser.close();server.close()}})().catch(e=>{console.error(e);process.exitCode=1});

@@ -78,3 +78,11 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.throws(()=>T.tacticalReviewPGN(C,fen,['e2e4']),/ilegal/);a.equal(T.parseReviewPGN(T.tacticalReviewPGN(C,fen,[]),C,fen).moves.length,0);
  console.log('Tactical review PGN: black-to-move, legal moves and empty analysis OK');
 }
+
+{const T=require('./training.js'),a=require('node:assert/strict');
+ a.deepEqual(T.goalSummary([{seconds:1800},{seconds:1900},{seconds:1799}],30),{completed:2,streak:2,remaining:1});
+ a.deepEqual(T.goalSummary([{seconds:0},{seconds:1800},{seconds:1800}],30),{completed:2,streak:2,remaining:0});
+ a.deepEqual(T.goalSummary([{seconds:1800},{seconds:0},{seconds:1}],30),{completed:1,streak:0,remaining:1799});
+ a.deepEqual(T.goalSummary([],30),{completed:0,streak:0,remaining:1800});
+ console.log('Dashboard goal streak, completed days, remaining seconds and empty history OK');
+}
