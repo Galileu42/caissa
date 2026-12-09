@@ -70,7 +70,7 @@ async function flushProfile(){
 function save(){profilePending=JSON.parse(JSON.stringify(stats));cacheProfile(true);flushProfile();updateStats()}
 function applyPreferences(){
  stats.preferences=stats.preferences||{};syncCustomPieces();
- for(const key of ['appearance','palette','pieceSet','sound']){
+ for(const key of ['appearance','palette','pieceSet','sound','moveIndicators']){
   const input=$(key);let pref=stats.preferences[key];if(!pref)try{pref=localStorage.getItem('caissa-'+key)}catch{}
   if([...input.options].some(o=>o.value===pref))input.value=pref;
   else if(key==='pieceSet')input.value=DEFAULT_PIECE_SET;
@@ -308,7 +308,7 @@ function updateThemePreset(){const active=document.body.dataset.palette==='medie
 function buildThemePreview(){const preview=$('medievalPreview');for(const [i,p] of [...'rnbqkpRNBQKP'].entries()){const tile=el('span','','preview-tile '+((i%6+Math.floor(i/6))%2?'dark':'light'));const img=document.createElement('img');img.src=pieceURLs[DEFAULT_PIECE_SET][p];img.alt='';img.draggable=false;tile.append(img);preview.append(tile)}}
 $('medievalPreset').onclick=()=>{stats.preferences=stats.preferences||{};for(const [key,value] of [['palette','medievalWood'],['pieceSet',DEFAULT_PIECE_SET]]){$(key).value=value;document.body.dataset[key]=value;stats.preferences[key]=value}draw();updateThemePreset();save()};
 buildThemePreview();initGallery();
-for(const key of ['appearance','palette','pieceSet','sound']){$(key).onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences[key]=$(key).value;document.body.dataset[key]=$(key).value;if(key==='pieceSet')draw();updateThemePreset();save()}}
+for(const key of ['appearance','palette','pieceSet','sound','moveIndicators']){$(key).onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences[key]=$(key).value;document.body.dataset[key]=$(key).value;if(key==='pieceSet')draw();updateThemePreset();save()}}
 document.addEventListener('keydown',e=>{if(e.target.matches('input,select,textarea,button')||$('page-train').hidden)return;if(e.key==='Escape'){selection=-1;draw()}if(e.key==='Enter'&&!$('next').disabled){e.preventDefault();$('next').click()}});
 setInterval(()=>{if(!puzzle||done)return;const sec=Math.floor((Date.now()-startedAt)/1000);$('clock').textContent='Tempo: '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0')},1000);
 
