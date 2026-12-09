@@ -120,7 +120,9 @@ def binary():
             for p in sorted(folder.glob('stockfish*')):
                 if p.is_file() and ((os.name=='nt' and p.suffix.lower()=='.exe') or (os.name!='nt' and os.access(p,os.X_OK))): return str(p)
     return shutil.which('stockfish') or ('/usr/games/stockfish' if Path('/usr/games/stockfish').is_file() else None)
-def analyze(fen,depth=16,multipv=3):
+def analyze(fen,depth=16,multipv=3,skill=20):
+    if type(skill) is not int or not 0<=skill<=20: raise ValueError('Nível Stockfish inválido: use 0 a 20')
+    if skill!=20 and multipv!=1: raise ValueError('Nível reduzido disponível apenas para jogar contra o motor')
     if not isinstance(fen,str) or not re.fullmatch(r'[prnbqkPRNBQK1-8/]+ [wb] (?:-|K?Q?k?q?) (?:-|[a-h][36]) \d{1,6} \d{1,6}',fen): raise ValueError('FEN inválida')
     rows=fen.split()[0].split('/')
     if len(rows)!=8 or any(sum(int(x) if x.isdigit() else 1 for x in row)!=8 for row in rows) or fen.split()[0].count('K')!=1 or fen.split()[0].count('k')!=1: raise ValueError('FEN inválida')
@@ -147,12 +149,12 @@ def analyze(fen,depth=16,multipv=3):
                 if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
                 if line.startswith(prefix): return line
                 if time.monotonic()>end: raise TimeoutError('Stockfish não respondeu')
-        send('uci');wait('uciok');send('setoption name Threads value '+str(max(1,min(4,(os.cpu_count() or 2)//2))));send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 10000 if int(depth)>=20 else 5000))
+        send('uci');wait('uciok');send('setoption name Threads value '+str(max(1,min(4,(os.cpu_count() or 2)//2))));send('setoption name Hash value 128');send('setoption name MultiPV value '+str(count));send('setoption name Skill Level value '+str(skill));send('isready');wait('readyok');send('position fen '+fen);send('go depth '+str(max(8,min(22,int(depth))))+' movetime '+str(15000 if multipv==0 else 10000 if int(depth)>=20 else 5000))
         search_started=time.monotonic();lines={};end=search_started+25
         while time.monotonic()<end:
             line=q.get(timeout=max(.01,end-time.monotonic()))
             if line is None: raise RuntimeError('Stockfish encerrou inesperadamente')
-            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-search_started)*1000)}
+            if line.startswith('bestmove'): return {'bestmove':line.split()[1],'lines':[lines[k] for k in sorted(lines)],'requested':multipv,'skill':skill,'engine':ENGINE_INFO['name'],'elapsed_ms':round((time.monotonic()-search_started)*1000)}
             m=re.search(r'\bdepth (\d+).*?\bmultipv (\d+).*?\bscore (cp|mate) (-?\d+).*?\bpv (.+)',line)
             if m:
                 d,k,typ,score,pv=m.groups();lines[int(k)]={'depth':int(d),'type':typ,'score':int(score),'pv':pv.split()}

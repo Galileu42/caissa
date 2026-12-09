@@ -212,3 +212,12 @@ main{min-width:0;padding:0 clamp(14px,2vw,30px)}
 
 /* Stockfish analysis controls */
 .engine-controls{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-items:center}.engine-controls .check{grid-column:1/-1;margin:5px 0}.engine-controls label{font-size:11px;margin:0}.engine-controls select{font-size:12px;padding:6px}.analysis-line strong{font-variant-numeric:tabular-nums}#enginePath{overflow-wrap:anywhere}
+
+/* Stockfish opponent controls and evaluation beside the existing board. */
+.practice-controls{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.practice-controls #enginePractice{flex:1 1 100%;margin:0}
+.practice-level{display:flex;align-items:center;gap:6px;flex:1 1 130px;margin:0;font-size:11px}
+.practice-level span{float:none;font-weight:600}
+.practice-level select{padding:5px 6px;font-size:11px}
+.practice-bar{margin:0;font-size:11px;flex:0 1 auto}
+@media(min-width:851px){.board-frame{position:relative}.board-frame>.evaluation{position:absolute;right:100%;margin-right:4px;top:0;bottom:0;width:17px;gap:2px}.board-frame .eval-track{width:13px}.board-frame #evalScore{font-size:10px;white-space:nowrap}}

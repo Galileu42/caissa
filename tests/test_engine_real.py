@@ -14,4 +14,11 @@ assert len({x['pv'][0] for x in r['lines']})==20, r
 assert r['bestmove'] in {x['pv'][0] for x in r['lines']}
 assert len(engine.analyze(fen,8,3)['lines'])==3
 assert r['engine']==info['name'] and r['elapsed_ms']>=0
+for skill in (0,8,20):
+    move=engine.analyze(fen,8,1,skill)
+    assert move['skill']==skill and move['bestmove'] in {x['pv'][0] for x in r['lines']}
+for skill in (-1,21,True,'8'):
+    try: engine.analyze(fen,8,1,skill)
+    except ValueError: pass
+    else: raise AssertionError('Invalid level accepted')
 print('Stockfish real: 20 lances iniciais e MultiPV 3 OK')

@@ -739,3 +739,6 @@ Ao baixar uma atualização ou selecionar um ZIP confiável, o app verifica o sa
 
 ## CAISSA 1.3.13 — identidade e Stockfish
 Ícone nativo multirresolução redesenhado e suavizado; identidade Windows mantida e atalhos atualizados. Stockfish passa por verificação UCI/isready real e exibe nome e caminho do motor. Na análise livre, profundidades 12/18/22 e análise automática opcional; variantes na perspectiva das brancas. Limites de tempo continuam aplicados, de modo que a profundidade máxima não é garantida. Não há análise automática durante problemas avaliados. A instalação oficial permanece automática no Windows.
+
+## CAISSA 1.3.14 — treino contra Stockfish
+Seis níveis usam o parâmetro UCI Skill Level (0, 4, 8, 12, 16, 20); não equivalem a Elo humano. O adversário usa limites de profundidade e tempo. A barra opcional é recalculada com Skill Level 20, profundidade máxima 12, no início e após a resposta do adversário; não mostra setas durante a partida. Os exercícios avaliados continuam sem avaliação ao vivo. O tabuleiro preserva a largura original no desktop com a barra no espaço lateral; telas estreitas usam o encaixe anterior.

@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
                 if self.path=='/api/update/config': updates.save_config(d.get('url',''));return self.reply({'ok':True})
-                return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3)))
+                return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3),d.get('skill',20)))
             if self.path!='/api/import': return self.send_error(404)
         except Exception as e: return self.reply({'error':str(e)},400)
         if not start_import(): return self.reply({'error':'Importação em andamento'},409)
