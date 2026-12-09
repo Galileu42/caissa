@@ -30,3 +30,16 @@ const sample=Array.from({length:80},(_,i)=>({puzzle:{id:'e'+i,rating:1400,themes
 const tree=T.parseStudyTree('[White "A"]\n1.e4 e5 (1...c5 $1 {Siciliana} 2.Nf3 (2.d4) d6) 2.Nf3 Nc6 *',C,start);
 const e4=tree.root.children[0];assert.deepEqual(e4.children.map(x=>x.uci),['e7e5','c7c5']);assert.equal(e4.children[1].comment,'Siciliana');assert.deepEqual(e4.children[1].children.map(x=>x.uci),['g1f3','d2d4']);const re=T.parseStudyTree(T.exportStudyTree(tree,C,start),C,start);assert.deepEqual(re.root,tree.root);assert.throws(()=>T.parseStudyTree('1.e4 (1.e5)',C,start));const p=C.parse('8/4k3/8/8/3P4/8/4K3/8 w - - 0 1');assert.equal(T.strategicFeatures(C,p,1).passed,1);assert.equal(T.strategicFeatures(C,p,1).isolated,1);
 console.log('Nested PGN import/export and strategic features OK');}
+
+
+{const T=require('./training.js'),C=require('./chess.js'),assert=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const raw='[White "A"]\n[Result "1-0"]\n\n1.e4 {ignore 0-1 here} e5 (1...c5 0-1) 1-0\n\n[White "B"]\n[Result "*"]\n\n1.d4 d5 *';
+ const games=T.splitPGNGames(raw);assert.equal(games.length,2);assert.equal(T.parseReviewPGN(games[0],C,start).moves.length,2);assert.equal(T.parseReviewPGN(games[1],C,start).tags.White,'B');
+ const opera='1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0';
+ assert(C.mate(T.parseReviewPGN(opera,C,start).positions.at(-1)));
+ const now=new Date('2026-12-08T12:00:00'),h=[{time:now.toISOString(),rated:true,ok:true,puzzle:{id:'1',themes:'fork'},seconds:60},{time:now.toISOString(),rated:true,ok:false,puzzle:{id:'2',themes:'fork'},seconds:20}];
+ const x=T.recentThemeStats(h,+now)[0];assert.equal(x.n,2);assert.equal(x.accuracy,50);assert(x.lower<50&&x.upper>50);assert.equal(T.studyCalendar(h,[],35,now).at(-1).seconds,80);
+ assert(T.candidateFeedback({type:'cp',score:0,wdl:[100,800,100]},{type:'cp',score:0,wdl:[100,800,100]}).acceptable);
+ assert(!T.candidateFeedback({type:'cp',score:400},{type:'cp',score:400}).acceptable);
+ console.log('PGN collection, historical game, calendar, confidence interval and candidate evaluation OK');
+}
