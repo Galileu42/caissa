@@ -82,12 +82,28 @@ fn native_open_https(app:tauri::AppHandle,url:String)->Result<(),String>{
     if url.len()>4096||!url.starts_with("https://")||url.chars().any(char::is_control){return Err("Link inválido".into())}
     app.opener().open_url(url,None::<&str>).map_err(|e|e.to_string())
 }
+#[cfg(target_os="android")]
+#[tauri::command]
+async fn android_check_update()->Result<serde_json::Value,String>{
+    if option_env!("CAISSA_ANDROID_SIGNED")!=Some("1"){return Ok(serde_json::json!({"enabled":false,"message":"APK de teste sem chave permanente. Consulte as versões oficiais."}))}
+    let current=option_env!("CAISSA_ANDROID_VERSION_CODE").unwrap_or("0").parse::<u64>().map_err(|e|e.to_string())?;
+    let client=reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e|e.to_string())?;
+    let r=client.get("https://github.com/Galileu42/caissa/releases/download/native-preview-channel/android.json").send().await.map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;
+    let body=r.text().await.map_err(|e|e.to_string())?;
+    let d:serde_json::Value=serde_json::from_str(&body).map_err(|e|e.to_string())?;
+    let code=d["versionCode"].as_u64().ok_or("Versão de Android inválida")?;
+    let url=d["url"].as_str().ok_or("Link de APK ausente")?;
+    if !url.starts_with("https://github.com/Galileu42/caissa/releases/download/native-v")||!url.ends_with("/Caissa_Android_ARM64.apk"){return Err("Canal Android inválido".into())}
+    Ok(serde_json::json!({"enabled":true,"available":code>current,"version":d["version"],"url":url}))
+}
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(){
     let builder=tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(target_os="windows")]
     let builder=desktop::configure(builder);
-    #[cfg(not(target_os="windows"))]
+    #[cfg(target_os="android")]
+    let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https,android_check_update]);
+    #[cfg(not(any(target_os="windows",target_os="android")))]
     let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https]);
     builder.run(tauri::generate_context!()).expect("Erro ao iniciar o Caissa");
 }
