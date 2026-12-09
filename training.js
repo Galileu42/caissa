@@ -649,7 +649,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  if(!pane||!extra||!toolbar)return;
  const makeButton=(id,label,fn)=>{const b=el('button',label);b.id=id;b.type='button';b.onclick=fn;return b};
  const pref=()=>stats.preferences||(stats.preferences={});
- let snapshots=new Map(),timer=null,countdown=null,postJob=null;
+ let snapshots=new Map(),durations=new Map(),timer=null,countdown=null,postJob=null;
+ const metric=el('div');metric.append(el('small','Tempo médio'),el('strong','—'));metric.lastChild.id='puzzleMeanTime';pane.querySelector('.live-metrics').append(metric);
  const nav=el('div','','puzzle-navigation');
  const prev=makeButton('previousPuzzle','← Exercício anterior',()=>navigate(index-1));
  const next=$('next');nav.append(prev,next);pane.append(nav);
@@ -690,7 +691,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(!canNavigate()||target<0||target>=items.length||target===index||!snapshots.has(target))return;
   cancelAdvance();cancelPost();capture();load(target);restore(snapshots.get(target));
  }
- const oldStart=startSession;startSession=function(...args){const prior=snapshots;snapshots=new Map();const ok=oldStart.apply(this,args);if(!ok){snapshots=prior;controls()}return ok};
+ const oldStart=startSession;startSession=function(...args){const prior=snapshots,priorDurations=durations;snapshots=new Map();durations=new Map();const ok=oldStart.apply(this,args);if(!ok){snapshots=prior;durations=priorDurations;controls()}return ok};
  const oldLoad=load;load=function(i){cancelAdvance();cancelPost();oldLoad(i)};
  const oldNext=next.onclick;next.onclick=async()=>{if(!canNavigate())return;cancelAdvance();cancelPost();if(snapshots.has(index+1)){navigate(index+1);return}if(!done)return;capture();await oldNext()};
  const oldRetry=$('retryPuzzle').onclick;$('retryPuzzle').onclick=()=>{cancelAdvance();cancelPost();oldRetry()};
@@ -702,6 +703,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const oldOpen=openReview;openReview=function(...args){cancelAdvance();cancelPost();oldOpen.apply(this,args);refreshControls()};
  const originalAnalyze=$('analyze').onclick;$('analyze').onclick=()=>{cancelAdvance();cancelPost();originalAnalyze();refreshControls()};
  const oldExit=$('analysisExit').onclick;$('analysisExit').onclick=()=>{cancelAdvance();cancelPost();oldExit();refreshControls();postEvaluate()};
+ const oldClear=analysisClear;analysisClear=function(){oldClear();if(analysisMode&&!enginePracticeSide&&evalToggle.checked&&!C.legal(state).length){currentEval={type:C.checked(state)?'mate':'cp',score:C.checked(state)?-1:0,pv:[]};setEvaluation(currentEval,state);if(C.checked(state))$('evalScore').textContent='Mate'}};
  const oldEvaluation=setEvaluation;setEvaluation=function(x,p){oldEvaluation(x,p);if(!enginePracticeSide&&(!evalToggle.checked||!done&&!analysisMode))$('evaluation').hidden=true};
  function postEvaluate(){
   cancelPost();if(!evalToggle.checked||!puzzle||!done||analysisMode||sessionMode==='rush'||$('page-train').hidden||pane.hidden){if(!analysisMode&&!enginePracticeSide)$('evaluation').hidden=true;return}
@@ -721,9 +723,10 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   reset.disabled=!done||busy||sessionMode==='rush'||!puzzle&&!analysisMode;
   toggle.disabled=free.disabled;toggle.checked=analysisMode;auto.disabled=sessionMode==='rush';evalToggle.disabled=sessionMode==='rush'||!!enginePracticeSide;
   if(!analysisMode&&!done)$('evaluation').hidden=true;
+  const times=[...durations.values()],seconds=times.length?Math.round(times.reduce((a,b)=>a+b,0)/times.length):null;$('puzzleMeanTime').textContent=seconds===null?'—':Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
  }
  const oldControls=controls;controls=function(){oldControls();refreshControls()};
- const oldFinish=finish;finish=function(){oldFinish();if(sessionMode==='rush')return;refreshControls();if(auto.checked&&canAuto())armAdvance();else postEvaluate()};
+ const oldFinish=finish;finish=function(){const time=Math.max(0,(Date.now()-startedAt)/1000);if(!retrying&&sessionMode!=='rush'&&!durations.has(index))durations.set(index,time);oldFinish();if(sessionMode==='rush')return;refreshControls();if(auto.checked&&canAuto())armAdvance();else postEvaluate()};
  // Opening a detailed review or manually interacting with the completed board must not skip it.
  pane.addEventListener('click',e=>{if(e.target.closest('#reviewPosition,#tacticalAnalyze,#tacticalReviewActions,#reviewLine,#enginePractice,#favorite,#analysisTools,#hint,#solve,#skip')){cancelAdvance();cancelPost()}},true);
  $('board').addEventListener('pointerdown',()=>{if(done)cancelAdvance()},true);

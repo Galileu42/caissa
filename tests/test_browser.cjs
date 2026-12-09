@@ -26,7 +26,7 @@ await page.locator('nav [data-nav=train]').click();await page.locator('#analyze'
  await page.locator('nav [data-nav=train]').click();
  await page.evaluate(()=>{if(analysisMode)$('analysisExit').click();done=true;busy=false;startSession([0,1].map(i=>({id:'nav-smoke-'+i,fen:'6k1/8/5KQ1/8/8/8/8/8 b - - 0 1',moves:'g8h8 g6g7',rating:1200,popularity:100,themes:'mateIn1'})),'normal')});
  await page.locator('#puzzleAutoNext').check();
- await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7 "]').click();
+ await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7"]').click();
  await page.locator('#sessionLabel').filter({hasText:'2 / 2'}).waitFor({timeout:10000});
  const beforeNav=await page.evaluate(()=>({rating:stats.rating,history:stats.history.length,results:results.length}));
  await page.locator('#previousPuzzle').click();assert.match(await page.locator('#sessionLabel').textContent(),/1 \/ 2/);
@@ -34,7 +34,7 @@ await page.locator('nav [data-nav=train]').click();await page.locator('#analyze'
  await page.locator('#puzzleAutoNext').uncheck();
  await page.locator('#puzzleEvalToggle').uncheck();assert.equal(await page.locator('#evaluation').isVisible(),false);
  await page.locator('#trainingFreeMode').click();assert.equal(await page.locator('#puzzleFreeToggle').isChecked(),true);
- await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7 "]').click();
+ await page.locator('#board [aria-label^="g6 "]').click();await page.locator('#board [aria-label^="g7"]').click();
  await page.locator('#trainingFreeMode').click();
  await page.locator('#next').click();assert.match(await page.locator('#sessionLabel').textContent(),/2 \/ 2/);
  assert.deepEqual(await page.evaluate(()=>({rating:stats.rating,history:stats.history.length,results:results.length})),beforeNav);
