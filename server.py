@@ -15,6 +15,15 @@ URL='https://database.lichess.org/lichess_db_puzzle.csv.zst'
 LOCK=threading.Lock(); job={'phase':'idle','rows':0,'message':''}
 MIN_FREE=15*1024**3
 ACTIVE_PHASES=('download','import','indexing','verify')
+AUTO_RESTART=False
+RESTART_REQUESTED=threading.Event()
+
+def request_restart():
+    if not AUTO_RESTART: return {'accepted':False,'reason':'launcher'}
+    with updates.UPDATE_LOCK:
+        if not updates.pending_info(): raise ValueError('Nenhum pacote validado para instalar')
+        RESTART_REQUESTED.set()
+    return {'accepted':True}
 
 def use_permanent_library(root=ROOT, localappdata=None):
     """Migrate existing local files once; never overwrite or delete the original."""
@@ -253,7 +262,7 @@ def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
-    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists()}
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
@@ -291,6 +300,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(data,409 if data.get('conflict') else 200)
             if self.path=='/api/update/local': return self.reply(updates.stage(self.rfile.read(size)))
             if self.path=='/api/update/download': return self.reply(updates.download())
+            if self.path=='/api/update/restart': return self.reply(request_restart())
             if self.path=='/api/engine/install': return self.reply(engine.start_install())
             if self.path in ('/api/update/config','/api/analyze'):
                 if size>8192: return self.send_error(413)
@@ -304,6 +314,7 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
+    AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
     if opts.port==8765: use_permanent_library()
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:

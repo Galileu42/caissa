@@ -167,6 +167,9 @@ def local_lock():
 def log(msg):
     with LOG.open('a',encoding='utf-8') as out: out.write(time.strftime('%Y-%m-%d %H:%M:%S ')+str(msg)+'\n')
 
+def should_restart(status,existing,busy):
+    return bool(status and not existing and not busy and status.get('pending') and status.get('restart_requested'))
+
 def apply_update():
     import updates
     try:
@@ -236,7 +239,7 @@ def gui():
                     subprocess.run([python_console(),'-m','pip','install','pywebview==6.1'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,timeout=300,check=True,creationflags=NO_WINDOW)
             report('Iniciando servidor local','Abrindo a academia e preparando Stockfish e exercícios.')
             with LOG.open('a',encoding='utf-8') as out:
-                child=subprocess.Popen([python_console(),'-u',str(ROOT/'server.py'),'--no-browser','--managed'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
+                child=subprocess.Popen([python_console(),'-u',str(ROOT/'server.py'),'--no-browser','--managed'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW,env={**os.environ,'CAISSA_AUTO_RESTART':'1'})
             events.put(('child',child))
             deadline=time.monotonic()+75
             while time.monotonic()<deadline:
@@ -271,6 +274,14 @@ def gui():
         if starting or existing:return
         if busy_import and not messagebox.askyesno('CAISSA','Interromper a instalação em andamento e reiniciar?',parent=root):return
         stop_child();launch()
+    def restart_for_update():
+        nonlocal ready
+        ready=False
+        root.deiconify();title.set('Atualizando CAISSA');detail.set('Salvando a instalação e reabrindo a academia…')
+        stop_child()
+        # Start a fresh launcher after applying the update; the next process must use the new code.
+        root.destroy()
+    restart_after_exit=False
     def open_app():
         nonlocal desktop_proc
         if not ready:return
@@ -305,7 +316,7 @@ def gui():
             threading.Thread(target=check,daemon=True).start()
         root.after(3000,refresh_status)
     def poll():
-        nonlocal proc,desktop_proc,starting,ready,existing,busy_import,tick,warning
+        nonlocal proc,desktop_proc,starting,ready,existing,busy_import,tick,warning,restart_after_exit
         try:
             while True:
                 e=events.get_nowait();kind=e[0]
@@ -324,7 +335,9 @@ def gui():
                     if status:
                         job=status['job'];install=status.get('engine_install',{})
                         busy_import=job.get('phase') in ('download','import','indexing','verify') or install.get('phase') in ('download','verify')
-                        detail.set('Versão '+str(status['version'])+' · '+format(status['count'],',').replace(',','.')+' exercícios\n'+(job.get('message') or 'Banco disponível.')+'\n'+(install.get('message') or ('Stockfish disponível.' if status['engine'] else 'Motor ainda não disponível.'))+('\nAtualização preparada: reinicie.' if status.get('pending') else ''))
+                        if should_restart(status,existing,busy_import):
+                            restart_after_exit=True;restart_for_update();return
+                        detail.set('Versão '+str(status['version'])+' · '+format(status['count'],',').replace(',','.')+' exercícios\n'+(job.get('message') or 'Banco disponível.')+'\n'+(install.get('message') or ('Stockfish disponível.' if status['engine'] else 'Motor ainda não disponível.'))+('\nAtualização pronta; reinício automático aguardando componentes.' if status.get('restart_requested') else '\nAtualização preparada.' if status.get('pending') else ''))
                     elif proc and proc.poll() is not None:
                         ready=False;title.set('Servidor encerrado');detail.set('Use Reiniciar ou consulte data/launcher.log.');open_btn.configure(state='disabled')
         except queue.Empty:pass
@@ -343,6 +356,12 @@ def gui():
     launch();poll();root.after(3000,refresh_status)
     try:root.mainloop()
     finally:stop_child();lock.close()
+    if restart_after_exit:
+        version,err=apply_update()
+        if err:log('Reinício após falha de atualização: '+err)
+        # Lock is released before spawning; the new launcher opens the updated desktop.
+        with LOG.open('a',encoding='utf-8') as out:
+            subprocess.Popen([sys.executable,str(ROOT/'launcher.py')],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
     return 0
 
 def main():

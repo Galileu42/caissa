@@ -16,6 +16,14 @@ with tempfile.TemporaryDirectory() as d:
             status=json.load(r); assert status['count']==6
         installed=server.updates.version()
         assert status['version']==installed
+        assert status['auto_restart'] is False and status['restart_requested'] is False
+        req=urllib.request.Request(url+'/api/update/restart',data=b'{}',headers={'Content-Type':'application/json'})
+        with urllib.request.urlopen(req) as r: assert json.load(r)['accepted'] is False
+        from unittest.mock import patch
+        with patch.object(server,'AUTO_RESTART',True),patch.object(server.updates,'pending_info',return_value={'version':'99.0.0'}):
+            with urllib.request.urlopen(req) as r: assert json.load(r)['accepted'] is True
+            with urllib.request.urlopen(url+'/api/status') as r: assert json.load(r)['restart_requested'] is True
+        server.RESTART_REQUESTED.clear()
         def assert_version(expected):
             with urllib.request.urlopen(url+'/') as r: html=r.read().decode('utf-8')
             assert f'CAISSA / {expected}</small>' in html

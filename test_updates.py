@@ -29,3 +29,10 @@ with tempfile.TemporaryDirectory() as d:
 try:engine.analyze('bad\nquit');raise AssertionError('bad FEN accepted')
 except ValueError:pass
 print('Atualizador: versão, caminhos, hash, instalação e preservação de dados OK')
+
+from launcher import should_restart
+assert should_restart({'pending':True,'restart_requested':True},False,False)
+assert not should_restart({'pending':True,'restart_requested':True},False,True)
+assert not should_restart({'pending':True,'restart_requested':True},True,False)
+assert not should_restart({'pending':True,'restart_requested':False},False,False)
+assert not should_restart({'pending':False,'restart_requested':True},False,False)
