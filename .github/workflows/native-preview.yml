@@ -1,12 +1,12 @@
 name: Caissa - compilacao nativa 2.0
 on:
   push:
-    branches: [native-2.0]
+    branches: [native-2.0, coach-native-alpha4]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: caissa-native-preview
+  group: caissa-native-preview-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   windows:
@@ -79,6 +79,8 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
       - run: python native/build_assets.py android
+      - name: Verify chess and coach model
+        run: node test_training.js
       - name: Verify native data service on host
         env:
           CAISSA_TEST_REAL_TB: '1'
