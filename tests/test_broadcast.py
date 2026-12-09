@@ -138,6 +138,38 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.lumbra_status()['phase'],'paused')
             self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
 
+    def test_recent_round_queue_and_final_games(self):
+        import json
+        now=1800000000
+        events={'tour':{'name':'World Championship'},'rounds':[{'id':'abcdefgh','ongoing':True},{'id':'ijklmnop','finished':True},{'id':'qrstuvwx','startsAt':now*1000}]}
+        self.assertEqual(server.recent_discover(json.dumps(events).encode(),now),2)
+        self.assertEqual({row['id'] for row in server.recent_due(now)},{'abcdefgh','ijklmnop'})
+        complete=PGN.replace('2026.12.01','2026.12.09')
+        unfinished=complete.replace('Alice','Carol').replace('[Result "1-0"]','[Result "*"]').replace('Nc6 1-0','Nc6 *')
+        with patch.object(server,'live_request',return_value=(complete+'\n\n'+unfinished).encode()):
+            rows={r['id']:r for r in server.recent_due(now)}
+            self.assertEqual(server.recent_import_round(rows['abcdefgh'],chess.pgn,now),(1,1))
+            self.assertEqual(server.recent_import_round(rows['ijklmnop'],chess.pgn,now),(0,1))
+        self.assertEqual(server.recent_status()['pending'],1)
+        self.assertEqual(server.recent_status()['rounds'],1)
+        self.assertEqual([r['id'] for r in server.recent_due(now+60)],['abcdefgh'])
+        events['rounds'][0].update(ongoing=False,finished=True)
+        server.recent_discover(json.dumps(events).encode(),now+60)
+        self.assertEqual(server.recent_due(now+60)[0]['finished'],1)
+        self.assertEqual(server.broadcast_status()['games'],1)
+
+    def test_recent_preferences_private_token(self):
+        self.assertEqual(server.recent_preferences(),(True,''))
+        with self.assertRaises(ValueError):
+            server.recent_config({'enabled':True,'token':'bad!'})
+        with patch.object(server,'RECENT_WAKE',__import__('threading').Event()):
+            status=server.recent_config({'enabled':False,'token':'testtoken_12345'})
+            self.assertFalse(status['enabled'])
+            self.assertTrue(status['token_configured'])
+            self.assertNotIn('testtoken_12345',str(status))
+            self.assertEqual(server.recent_preferences(),(False,'testtoken_12345'))
+            self.assertFalse(server.recent_config({'enabled':True,'token':''})['token_configured'])
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
