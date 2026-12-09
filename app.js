@@ -820,8 +820,35 @@ CaissaLab();
  page.append(extra);
 
  const historic=el('div','','storage-location');
- historic.innerHTML='<h3>Acervo histórico automático · 1783–2009</h3><p>Base acadêmica com cerca de 3,5 milhões de registros brutos. O número final depende da validação e deduplicação. Reserve pelo menos 10 GiB livres. Fonte: Schaigorodsky, Perotti e Billoni (2016), CC BY 4.0, DOI 10.6084/m9.figshare.4276523.v1.</p><div class="tools"><button id="histStart" class="primary">Baixar e importar acervo histórico</button><button id="histPause" disabled>Pausar</button></div><progress id="histProgress" hidden style="width:100%"></progress><p id="histStatus" role="status"></p><p class="muted">2010–2019: coleções OTB 2010–2014 e 2015–2019 disponíveis no Lumbra’s Gigabase, sob licença CC BY-NC 4.0. Baixe no site da fonte após aceitar sua licença, extraia o PGN e importe no terminal com python server.py --import-historic "arquivo.pgn" --lumbra-noncommercial. Não use a coleção em serviços comerciais sem licença adicional.</p>';
+ historic.innerHTML='<h3>Acervo histórico automático · 1783–2009</h3><p>Base acadêmica com cerca de 3,5 milhões de registros brutos. O número final depende da validação e deduplicação. Reserve pelo menos 10 GiB livres. Fonte: Schaigorodsky, Perotti e Billoni (2016), CC BY 4.0, DOI 10.6084/m9.figshare.4276523.v1.</p><div class="tools"><button id="histStart" class="primary">Baixar e importar acervo histórico</button><button id="histPause" disabled>Pausar</button></div><progress id="histProgress" hidden style="width:100%"></progress><p id="histStatus" role="status"></p><p class="muted">Para complementar 2010–2019 e outros períodos, utilize a coleção Lumbra abaixo.</p>';
  page.append(historic);
+
+ const lumbra=el('div','','storage-location');
+ lumbra.innerHTML='<h3>Lumbra’s Gigabase · partidas presenciais</h3><p>Complemente o acervo com os arquivos OTB 2010–2014, 2015–2019 ou outros períodos anteriores a 2020. Os dados ficam no seu dispositivo, em coleção separada, sob CC BY-NC 4.0.</p><p><a href="https://lumbrasgigabase.com/en/download-area-en/?lgbdl_3_314=2" target="_blank" rel="noopener noreferrer">Abrir downloads oficiais do Lumbra</a> · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">Licença</a></p><p class="muted">Aceite os termos no site da fonte e baixe a coleção. Extraia o .7z para PGN com o 7-Zip; selecione o PGN ou um ZIP que o contenha (até 8 GiB). Não é necessário usar o terminal. Reserve espaço adicional para o banco.</p><label><input id="lumbraAccepted" type="checkbox"> Obtive este arquivo legalmente, aceito a licença e utilizarei o acervo apenas para fins não comerciais.</label><label for="lumbraFile">Arquivo PGN ou ZIP</label><input type="file" id="lumbraFile" accept=".pgn,.zip"><div class="tools"><button id="lumbraStart" class="primary" disabled>Importar Lumbra</button><button id="lumbraPause" disabled>Cancelar / pausar</button></div><progress id="lumbraProgress" hidden style="width:100%"></progress><p id="lumbraStatus" role="status" aria-live="polite">Consultando coleção…</p>';
+ page.append(lumbra);
+ let lumBusy=false,lumActive=false,lumUpload=false,lumCancel=false,lumCount=-1,lumRefresh=false;
+ function lumButtons(){$('lumbraStart').disabled=lumActive||lumUpload||!$('lumbraAccepted').checked||!$('lumbraFile').files.length;$('lumbraPause').disabled=!(lumActive||lumUpload)}
+ $('lumbraAccepted').onchange=lumButtons;$('lumbraFile').onchange=lumButtons;
+ async function lumbraStatus(){
+  if(lumBusy||page.hidden)return;lumBusy=true;
+  try{const d=await api('/api/broadcast/lumbra/status');lumActive=['upload','import'].includes(d.phase);lumButtons();$('lumbraProgress').hidden=!lumActive;
+   if(d.phase==='upload'&&d.total_bytes){$('lumbraProgress').max=d.total_bytes;$('lumbraProgress').value=d.bytes}else $('lumbraProgress').removeAttribute('value');
+   $('lumbraStatus').textContent=d.games.toLocaleString('pt-BR')+' partidas na coleção · '+d.message+(d.phase==='import'?' · '+d.seen.toLocaleString('pt-BR')+' examinadas':'');
+   if(d.phase==='done'&&!lumRefresh){lumRefresh=true;folder='Histórico · Não comercial';$('dbCollection').value=folder;offset=0;void search()}
+   if(lumCount!==d.games){const initial=lumCount<0;lumCount=d.games;if(!initial&&folder==='Histórico · Não comercial')void search()}
+  }catch(e){$('lumbraStatus').textContent=e.message}finally{lumBusy=false}
+ }
+ $('lumbraStart').onclick=async()=>{
+  if(lumUpload||lumActive||!$('lumbraAccepted').checked)return;const file=$('lumbraFile').files[0];if(!file||!/\.(pgn|zip)$/i.test(file.name)||file.size>8*1024**3){$('lumbraStatus').textContent='Selecione um PGN ou ZIP de até 8 GiB.';return}
+  lumUpload=true;lumCancel=false;lumRefresh=false;lumButtons();let started=false;
+  try{const session=await api('/api/broadcast/lumbra/start',{accepted:true,name:file.name,size:file.size});started=true;
+   for(let i=0;i<file.size;){if(lumCancel)throw Error('Importação cancelada.');const part=file.slice(i,i+session.chunk);const response=await fetch('/api/broadcast/lumbra/chunk?offset='+i,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Caissa-Import':session.token},body:part});const d=await response.json();if(!response.ok||d.offset!==i+part.size)throw Error(d.error||'Falha ao preparar bloco.');i=d.offset;$('lumbraProgress').hidden=false;$('lumbraProgress').max=file.size;$('lumbraProgress').value=i}
+   if(lumCancel)throw Error('Importação cancelada.');await api('/api/broadcast/lumbra/finish',{token:session.token});lumActive=true;
+  }catch(e){if(started)try{await api('/api/broadcast/lumbra/pause',{})}catch{}$('lumbraStatus').textContent=e.message}finally{lumUpload=false;lumButtons();await lumbraStatus()}
+ };
+ $('lumbraPause').onclick=async()=>{lumCancel=true;try{await api('/api/broadcast/lumbra/pause',{});await lumbraStatus()}catch(e){$('lumbraStatus').textContent=e.message}};
+ setInterval(lumbraStatus,3000);
+
  let histBusy=false,histLast=-1;
  async function historicStatus(){
   if(histBusy||page.hidden)return;histBusy=true;
