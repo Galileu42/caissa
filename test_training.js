@@ -86,3 +86,13 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.deepEqual(T.goalSummary([],30),{completed:0,streak:0,remaining:1800});
  console.log('Dashboard goal streak, completed days, remaining seconds and empty history OK');
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ a.equal(T.openingCatalog.length,3865);a.equal(new Set(T.openingCatalog.map(x=>x[0])).size,500);
+ a.ok(T.openingSearch('siciliana najdorf','B').length>0);a.ok(T.openingSearch('B90').length>0);
+ // Validate every line with a shared prefix cache, avoiding repeated SAN conversion.
+ const cache=new Map([['',C.parse(start)]]);
+ for(const [eco,name,pgn] of T.openingCatalog){let prefix='',p=cache.get('');for(const token of pgn.replace(/\d+\.(?:\.\.)?/g,' ').trim().split(/\s+/)){const next=prefix+' '+token;if(!cache.has(next)){const m=C.legal(p).find(m=>C.san(p,m).replace(/[+#?!]+$/g,'')===token.replace(/[+#?!]+$/g,''));a.ok(m,eco+' '+name+': '+token);cache.set(next,C.apply(p,m))}p=cache.get(next);prefix=next}}
+ const p=C.parse(start),m=C.legal(p).find(m=>C.key(m)==='e2e4');a.match(T.openingComment(C,p,m),/centro|centrais/);
+ console.log('All 3865 opening reference lines legal; all 500 ECO codes; search and commentary OK');
+}
