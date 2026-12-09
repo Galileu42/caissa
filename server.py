@@ -669,13 +669,31 @@ def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
-    if folder:where.append('folder=?');args.append(folder)
+    if folder:where.append('g.folder=?');args.append(folder)
     if search:
-        where.append('(instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?)) OR instr(lower(pgn),lower(?)))');args.extend([search]*4)
+        where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+    for key,column in [('from','m.year'),('to','m.year'),('rating','MIN(m.wr,m.br)')]:
+        value=q.get(key,[''])[0]
+        if value:
+            if not re.fullmatch(r'\d{1,4}',value):raise ValueError('Filtro numérico inválido')
+            where.append(column+('<=?' if key=='to' else '>=?'));args.append(int(value))
+    for key,column in [('eco','m.eco'),('result','g.result')]:
+        value=q.get(key,[''])[0][:20]
+        if value:where.append(column+'=?');args.append(value)
+    player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
+    if player:
+        name=catalogue_name(player)
+        if color=='white':where.append('m.wn=?');args.append(name)
+        elif color=='black':where.append('m.bn=?');args.append(name)
+        else:where.append('(m.wn=? OR m.bn=?)');args.extend([name,name])
+    collection=q.get('collection',[''])[0][:80]
+    if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     sql=' WHERE '+' AND '.join(where) if where else ''
     with closing(game_library_conn()) as c:
-        total=c.execute('SELECT COUNT(*) FROM games'+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT id,folder,white,black,event,date,result FROM games'+sql+' ORDER BY id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
+        catalogue_schema(c)
+        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id'
+        total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br'+base+sql+' ORDER BY g.id DESC LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -1161,31 +1179,31 @@ def position_key(board):
     return ' '.join(board.fen(en_passant='legal').split()[:4])
 
 def library_positions(body):
-    if not isinstance(body,dict) or not isinstance(body.get('fen'),str) or len(body['fen'])>150:raise ValueError('FEN inválida')
-    parser=broadcast_parser()
-    import chess
-    board=chess.Board(body['fen'])
-    if not board.is_valid():raise ValueError('Posição ilegal')
-    target=position_key(board)
+    if not isinstance(body,dict):raise ValueError('Consulta inválida')
+    board=catalogue_board(body.get('fen'));mode=body.get('mode','exact')
+    if mode not in ('exact','pawns','material','pieces'):raise ValueError('Modo inválido')
     cursor=body.get('cursor',0);q=body.get('q','')
     if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
-    # Bounded keyset batches: exact results, including transpositions. No multi-million-row blocking scan.
+    target=catalogue_pattern(board,mode);matches=[];scanned=0
     with closing(game_library_conn()) as c:
-        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN ('Oficial · Lichess','Histórico · PGN') AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,q,q,q,q)).fetchall()
-    matches=[];scanned=0
+        catalogue_schema(c)
+        if mode=='exact' and body.get('indexed') is True:
+            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,q,q,q,q)).fetchall()
+            matches=[dict(r) for r in rows[:200]]
+            return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
+        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,q,q,q,q)).fetchall()
+    parser=broadcast_parser()
     for row in rows[:200]:
         cursor=row['id'];scanned+=1
         game=parser.read_game(io.StringIO(row['pgn']))
         if game is None or game.errors:continue
-        p=game.board()
-        for ply in range(1+sum(1 for _ in game.mainline_moves())):
-            if position_key(p)==target:
+        p=game.board();iterator=iter(game.mainline_moves());ply=0
+        while True:
+            if catalogue_pattern(p,mode)==target:
                 item=dict(row);item.pop('pgn');item['ply']=ply;matches.append(item);break
-            # Use a single iterator for the moves to avoid quadratic rescans.
-            if ply==0:iterator=iter(game.mainline_moves())
-            try:p.push(next(iterator))
+            try:p.push(next(iterator));ply+=1
             except StopIteration:break
-    return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200}
+    return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200,'indexed':False}
 
 LIVE_LOCK=threading.Lock()
 LIVE_CACHE={}
@@ -1457,7 +1475,8 @@ def catalogue_batch(parser,positions=False,limit=100):
     target='catalogue_indexed' if positions else 'catalogue_meta'
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     if not rows:return 0
     meta=[];keys=[];done=[]
     for row in rows:
@@ -1482,7 +1501,7 @@ def catalogue_loop():
             if shutil.disk_usage(DATA).free<2*1024**3:raise ValueError('Indexação pausada: menos de 2 GiB livres')
             with closing(game_library_conn()) as c:
                 catalogue_schema(c)
-                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()
+                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_meta),0) LIMIT 1').fetchone()
             enabled=catalogue_enabled()
             if pending or enabled:
                 parser=broadcast_parser()
