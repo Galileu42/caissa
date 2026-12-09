@@ -275,3 +275,42 @@ globalThis.CaissaLab=function academyLab(){
  const home=el('div','','panel');home.id='labHome';home.append(el('h2','Continuar estudando'),button('Plano diário',()=>{showPage('academy');academyTab('academyOverview')}),button('Laboratório',()=>{showPage('academy');academyTab('academyLab')}),button('Biblioteca e busca',()=>{showPage('academy');academyTab('academyLab');studySearch()}));const homePref=button('Ocultar atalhos iniciais',()=>{prefs().hideHome=!prefs().hideHome;homeLinks.hidden=!!prefs().hideHome;homePref.textContent=prefs().hideHome?'Mostrar atalhos iniciais':'Ocultar atalhos iniciais';save()});const homeLinks=el('div','','tools');while(home.children.length>1)homeLinks.append(home.children[1]);home.append(homeLinks,homePref);$('page-home').append(home);
  const oldShow=showPage;showPage=function(name){if(name!=='academy')cancel();oldShow(name);if(name==='train'||name==='academy'){stylePicker.value=prefs().opponentStyle||'normal';if(name==='train'&&!analysisMode)clearBlind()}if(name==='home'){homeLinks.hidden=!!prefs().hideHome;homePref.textContent=prefs().hideHome?'Mostrar atalhos iniciais':'Ocultar atalhos iniciais'}if(name!=='review'){document.body.classList.remove('lab-focus');focus.textContent='Modo concentração'}};
 };
+
+/* v1.9: presentation layer; existing engine, navigation and profile contracts stay intact. */
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const by=id=>document.getElementById(id), make=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n};
+ const guide=(id,txt)=>{const n=by(id);if(n)n.before(make('p',txt,'ux-guide'))};
+ const label=(id,txt)=>{const n=by(id);if(n)n.textContent=txt};
+ const heading=(parent,txt)=>{const n=by(parent)?.querySelector('h2');if(n)n.textContent=txt};
+ const tabs=(id,attr,defs)=>{const n=by(id);if(!n)return;for(const b of n.querySelectorAll('button')){const d=defs[b.dataset[attr]];if(!d)continue;b.replaceChildren(make('span',d[0]),make('small',d[1]));}};
+ const details=(anchor,nodes,title,id)=>{if(!anchor||!nodes.every(Boolean))return;const d=make('details','','ux-details');if(id)d.id=id;d.append(make('summary',title));anchor.before(d);for(const n of nodes)d.append(n);return d};
+ tabs('academyTabs','tab',{academyOverview:['Plano diário','Organize seus estudos'],academyPractice:['Prática dirigida','Cálculo, tática e repetição'],academyOpenings:['Aberturas','Monte seu repertório'],academyEndings:['Finais','Treine posições e partidas'],academyLab:['Aulas e ferramentas','Aprenda, pratique e pesquise']});
+ tabs('labTabs','lab',{courses:['Aulas','Aprenda conceitos'],coach:['Lances candidatos','Compare suas ideias'],master:['Partidas clássicas','Aprenda com exemplos'],coordinates:['Coordenadas','Reconheça as casas'],blind:['Xadrez às cegas','Treine a visualização'],library:['Biblioteca','Organize partidas PGN'],repertoire:['Importar repertório','Estude linhas de abertura'],search:['Pesquisar estudos','Encontre seu conteúdo']});
+ heading('academyOverview','Seu plano de estudo');
+ guide('academyMinutes','Escolha quanto tempo você tem por dia. O plano abaixo divide esse tempo entre as habilidades mais importantes.');
+ const minutes=by('academyMinutes');if(minutes){for(const o of minutes.options)o.textContent=o.value+' minutos';}
+ label('academyAdaptive','Treinar minha maior dificuldade');
+ guide('academySkills','Com mais exercícios resolvidos, o Caissa consegue identificar melhor suas dificuldades. Os resultados abaixo são do seu treino, não de partidas oficiais.');
+ const backup=by('academyBackups'),report=by('academyReport'),fs=by('academyFullscreen');
+ if(report&&backup&&fs){details(report,[report,backup.parentElement,by('academyBackupStatus'),fs],'Dados, backup e tela cheia','uxAcademyData');}
+ heading('academyPractice','Pratique habilidades específicas');
+ guide('academyWoodSize','Método Woodpecker: resolva sempre o mesmo conjunto de problemas para reconhecer padrões com mais rapidez a cada ciclo.');
+ label('academyWoodNew','Criar conjunto de exercícios');label('academyWoodStart','Repetir meus exercícios');
+ guide('academyCalcVisibility','Calcule antes de tocar nas peças. Escolha se quer ver o tabuleiro completo ou treinar a visualização mental.');
+ const ans=document.querySelector('label[for=academyAnswer]');if(ans)ans.textContent='Digite os lances que você calculou (ex.: Nf3 ou g1f3)';
+ heading('academyOpenings','Meu repertório de aberturas');
+ guide('academyOpeningName','Salve uma sequência de lances que deseja memorizar. O Caissa ajuda a revisar suas linhas no momento certo.');
+ heading('academyEndings','Treine finais de partida');
+ label('academySyzygyLocal','Consultar final offline (Syzygy)');label('academySyzygyOnline','Consultar final online (Syzygy)');
+ guide('academyEditorSide','Monte uma posição para testar ideias, estudar finais ou jogar contra o computador.');
+ heading('academyLab','Aprenda e pratique');
+ const labTabs=by('labTabs');if(labTabs){const p=labTabs.previousElementSibling;if(p?.tagName==='P')p.textContent='Escolha uma atividade abaixo. Cada ferramenta trabalha uma habilidade diferente.';const desc=make('p','','ux-guide');desc.id='uxLabGuide';labTabs.after(desc);const descriptions={courses:'Escolha uma aula e responda ao desafio para aplicar o conceito.',coach:'Sugira até três lances e veja como o motor avalia suas alternativas.',master:'Estude partidas famosas ou importe sua própria partida para adivinhar os lances.',coordinates:'Identifique as casas do tabuleiro rapidamente, de ambos os lados.',blind:'Pratique a visualização de posições sem depender de todas as peças na tela.',library:'Importe e organize arquivos de partidas. Abra qualquer partida salva para analisá-la.',repertoire:'Importe linhas de abertura com variantes para memorizar e revisar.',search:'Procure aulas, partidas, repertório e outros conteúdos que você já salvou.'};const sync=()=>{const active=labTabs.querySelector('[aria-pressed=true]');desc.textContent=descriptions[active?.dataset.lab]||descriptions.courses};labTabs.addEventListener('click',sync);sync();}
+ const tb=by('syzygyManager');if(tb){const title=tb.querySelector('h3'),p=tb.querySelector('p');if(title)title.textContent='Finais exatos offline (Syzygy)';if(p)p.textContent='Essas tabelas permitem consultar o resultado perfeito de finais com poucas peças. O Stockfish as usa automaticamente depois da instalação. O conjunto recomendado de 5 peças ocupa cerca de 1 GB.';const sel=by('tbPieces');if(sel)for(const o of sel.options)o.textContent=o.value==='5'?'Até 5 peças · recomendado':o.value==='4'?'Até 4 peças · menor download':'Até 3 peças · básico';label('tbInstall','Baixar tabelas de finais');}
+ const live=by('liveInfinite');if(live?.parentElement)live.parentElement.title='O Stockfish continua procurando lances melhores até você parar ou trocar a posição.';
+ const engine=by('engineDepth');if(engine)guide('engineDepth','Quanto maior a profundidade, mais o motor calcula. Análises profundas podem demorar.');
+ const review=by('reviewDepth');if(review){const p=make('p','Escolha a profundidade da análise. Uma busca mais profunda pode levar mais tempo.','ux-guide');review.parentElement.before(p);}
+ const results=by('reviewResults');if(results){const p=results.lastElementChild;if(p?.tagName==='P'&&p.textContent.includes('CAPS2'))details(p,[p],'Como a precisão e os lances são classificados');}
+ const history=by('settingsUpdates')?.querySelector('.storage-location');if(history){const p=make('p','1.9.0 · Interface mais clara, navegação guiada e adaptação ao toque.');history.children[0]?.after(p);details(history,[history],'Histórico de versões');}
+ const home=by('labHome');if(home){const target=by('page-home')?.querySelector('.activity-grid');if(target)target.before(home);const h=home.querySelector('h2');if(h)h.textContent='Continue seus estudos';}
+ const nav=document.querySelector('.sidebar nav');if(nav)nav.setAttribute('aria-label','Navegação principal do Caissa');
+});
