@@ -89,6 +89,8 @@ fn native_open_https(app:tauri::AppHandle,url:String)->Result<(),String>{
     app.opener().open_url(url,None::<&str>).map_err(|e|e.to_string())
 }
 #[cfg(target_os="android")]
+mod mobile;
+#[cfg(target_os="android")]
 #[tauri::command]
 async fn android_check_update()->Result<serde_json::Value,String>{
     if option_env!("CAISSA_ANDROID_SIGNED")!=Some("1"){return Ok(serde_json::json!({"enabled":false,"message":"APK de teste sem chave permanente. Consulte as versões oficiais."}))}
@@ -108,7 +110,7 @@ pub fn run(){
     #[cfg(target_os="windows")]
     let builder=desktop::configure(builder);
     #[cfg(target_os="android")]
-    let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https,android_check_update]);
+    let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https,android_check_update,mobile::mobile_request]);
     #[cfg(not(any(target_os="windows",target_os="android")))]
     let builder=builder.invoke_handler(tauri::generate_handler![native_open_release,native_open_https]);
     builder.run(tauri::generate_context!()).expect("Erro ao iniciar o Caissa");
