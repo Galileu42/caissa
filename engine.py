@@ -226,7 +226,7 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
     path=binary()
     if not path:raise RuntimeError('Stockfish indisponível. Confira a instalação nas configurações.')
     verify_engine(path)
-    if live:
+    if live or request_id:
         deadline=time.monotonic()+8
         while not LOCK.acquire(timeout=.15):
             check_cancel(request_id)
@@ -290,7 +290,14 @@ def search_positions(fens,depth,multipv,skill,review=False,threads_requested=Non
     except BaseException as exc:
         prior=progress_read(request_id) if request_id else {}
         if request_id:progress_write(request_id,**{**prior,'status':'cancelled' if isinstance(exc,InterruptedError) else 'error'})
-        close_session();raise
+        # A cancelled search is stopped at the UCI boundary. A broken engine is replaced.
+        if isinstance(exc,InterruptedError) and _SESSION is not None and prior.get('status')=='running':
+            try:
+                _SESSION.send('stop');_SESSION.wait('bestmove',timeout=3)
+                _SESSION.send('isready');_SESSION.wait('readyok',timeout=3)
+            except Exception:close_session()
+        else:close_session()
+        raise
     finally:LOCK.release()
 
 
