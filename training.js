@@ -641,3 +641,91 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  $('openingSaveLine').onclick=()=>{if(!g)return;$('academyOpeningName').value=entry.label.slice(0,80);$('academyOpeningSide').value=$('openingSide').value;$('academyOpeningPGN').value=entry.pgn;$('academyOpeningSave').click();$('openingFeedback').textContent=$('academyOpeningStatus').textContent};
  list();
 });
+
+
+// Training workspace: navigation snapshots, optional live evaluation and hands-free practice.
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const pane=$('sessionPane'),extra=pane?.querySelector('.session-extra'),toolbar=document.querySelector('#page-train .board-toolbar');
+ if(!pane||!extra||!toolbar)return;
+ const makeButton=(id,label,fn)=>{const b=el('button',label);b.id=id;b.type='button';b.onclick=fn;return b};
+ const pref=()=>stats.preferences||(stats.preferences={});
+ let snapshots=new Map(),timer=null,countdown=null,postJob=null;
+ const nav=el('div','','puzzle-navigation');
+ const prev=makeButton('previousPuzzle','← Exercício anterior',()=>navigate(index-1));
+ const next=$('next');nav.append(prev,next);pane.append(nav);
+ const reset=makeButton('trainingResetPosition','↶ Reiniciar posição',()=>{cancelAdvance();cancelPost();if(!done||busy||sessionMode==='rush')return;if(analysisMode)resetAnalysis();else enterFree()});
+ const free=makeButton('trainingFreeMode','♞ Modo livre',()=>{cancelAdvance();cancelPost();if(analysisMode){$('analysisExit').click();return}enterFree()});
+ toolbar.querySelector('span')?.remove();toolbar.append(reset,free);
+ const settings=el('section','','puzzle-options');
+ settings.innerHTML='<label class="puzzle-option"><span><strong>Autoavançar ao resolver</strong><small>Próximo exercício em 2 segundos, sem clicar.</small></span><input id="puzzleAutoNext" type="checkbox" role="switch"></label><label class="puzzle-option"><span><strong>Explorar posição / mover peças</strong><small>Modo livre após concluir, sem alterar o rating.</small></span><input id="puzzleFreeToggle" type="checkbox" role="switch"></label><label class="puzzle-option"><span><strong>Barra de avaliação</strong><small>Stockfish após concluir ou durante a análise.</small></span><input id="puzzleEvalToggle" type="checkbox" role="switch"></label><div id="puzzleAutoStatus" role="status" class="muted" hidden></div>';
+ const actions=pane.querySelector('.actions'),practice=pane.querySelector('.practice-controls'),end=$('endSession');
+ extra.prepend(settings,actions,practice,end);
+ // Preserve the existing engine controls and review tools; only the session navigation is pinned.
+ const pause=makeButton('puzzlePauseAdvance','Pausar avanço',()=>{cancelAdvance();$('puzzleAutoStatus').hidden=false;$('puzzleAutoStatus').textContent='Avanço pausado neste exercício.'});
+ settings.append(pause);pause.hidden=true;
+ const auto=$('puzzleAutoNext'),toggle=$('puzzleFreeToggle'),evalToggle=$('puzzleEvalToggle');
+ function syncPrefs(){auto.checked=pref().puzzleAutoNext===true;evalToggle.checked=pref().puzzleEval!==false}
+ syncPrefs();
+ const oldPrefs=applyPreferences;applyPreferences=function(){oldPrefs();syncPrefs()};
+ function cancelAdvance(){clearTimeout(timer);clearInterval(countdown);timer=countdown=null;pause.hidden=true;$('puzzleAutoStatus').hidden=true}
+ function cancelPost(){if(postJob){const j=postJob;postJob=null;reviewCancelRequest(j.id)}}
+ function canAuto(){return !!puzzle&&done&&!busy&&!analysisMode&&!retrying&&!moveCounts.skipped&&!moveCounts.solvedShown&&sessionMode!=='rush'&&!fetchingNext&&!next.disabled&&!$('page-train').hidden&&!pane.hidden}
+ function armAdvance(){cancelAdvance();if(!auto.checked||!canAuto())return;const token=sessionToken,deadline=performance.now()+2000,notice=$('puzzleAutoStatus');pause.hidden=false;notice.hidden=false;
+  const tick=()=>notice.textContent='Próximo exercício em '+Math.max(1,Math.ceil((deadline-performance.now())/1000))+' s…';
+  tick();countdown=setInterval(tick,150);timer=setTimeout(()=>{cancelAdvance();if(token===sessionToken&&auto.checked&&canAuto())next.click()},2000);
+ }
+ function capture(){
+  if(!puzzle)return;
+  if(analysisMode)$('analysisExit').click();
+  snapshots.set(index,{puzzleId:puzzle.id,state,step,orientation,flipped,dirty,done,played:played.slice(),mistakes:mistakes.slice(),moveCounts:{...moveCounts},lastRated,retrying,lastMove:lastMove&&lastMove.slice(),mark:mark&&{...mark},elapsed:Math.max(0,Date.now()-startedAt),clock:$('clock').textContent,feedback:$('feedback').textContent,feedbackClass:$('feedback').className});
+ }
+ function restore(s){
+  if(!s||s.puzzleId!==puzzle?.id)return;
+  state=s.state;step=s.step;orientation=s.orientation;flipped=s.flipped;dirty=s.dirty;done=s.done;played=s.played.slice();mistakes=s.mistakes.slice();moveCounts={...s.moveCounts};lastRated=s.lastRated;retrying=s.retrying;lastMove=s.lastMove;mark=s.mark;animation=null;selection=-1;startedAt=Date.now()-s.elapsed;
+  $('clock').textContent=s.clock;$('feedback').textContent=s.feedback;$('feedback').className=s.feedbackClass;
+  controls();renderReview();if(done)postEvaluate();
+ }
+ function canNavigate(){return !!puzzle&&!busy&&!fetchingNext&&!enginePracticeSide&&sessionMode!=='rush'&&!$('promotion').children.length}
+ function navigate(target){
+  if(!canNavigate()||target<0||target>=items.length||target===index||!snapshots.has(target))return;
+  cancelAdvance();cancelPost();capture();load(target);restore(snapshots.get(target));
+ }
+ const oldStart=startSession;startSession=function(...args){const prior=snapshots;snapshots=new Map();const ok=oldStart.apply(this,args);if(!ok){snapshots=prior;controls()}return ok};
+ const oldLoad=load;load=function(i){cancelAdvance();cancelPost();oldLoad(i)};
+ const oldNext=next.onclick;next.onclick=async()=>{if(!canNavigate())return;cancelAdvance();cancelPost();if(snapshots.has(index+1)){navigate(index+1);return}if(!done)return;capture();await oldNext()};
+ const oldRetry=$('retryPuzzle').onclick;$('retryPuzzle').onclick=()=>{cancelAdvance();cancelPost();oldRetry()};
+ const oldEnd=end.onclick;end.onclick=()=>{cancelAdvance();cancelPost();oldEnd()};
+ const oldShow=showPage;showPage=function(name){if(name!=='train'){cancelAdvance();cancelPost()}oldShow(name)};
+ const oldTab=selectTrainingTab;selectTrainingTab=function(tab){if(tab==='filters'){cancelAdvance();cancelPost()}oldTab(tab)};
+ function enterFree(){if(!done||busy||analysisMode||sessionMode==='rush')return;cancelAdvance();cancelPost();if(puzzle){openReview(C.move(C.parse(puzzle.fen),line[0]));feedback('Modo livre · explore qualquer lance legal, sem alterar seu rating.')}else $('analyze').click();controls()}
+ toggle.onchange=()=>{if(toggle.checked)enterFree();else if(analysisMode)$('analysisExit').click();controls()};
+ const oldOpen=openReview;openReview=function(...args){cancelAdvance();cancelPost();oldOpen.apply(this,args);refreshControls()};
+ const originalAnalyze=$('analyze').onclick;$('analyze').onclick=()=>{cancelAdvance();cancelPost();originalAnalyze();refreshControls()};
+ const oldExit=$('analysisExit').onclick;$('analysisExit').onclick=()=>{cancelAdvance();cancelPost();oldExit();refreshControls();postEvaluate()};
+ const oldEvaluation=setEvaluation;setEvaluation=function(x,p){oldEvaluation(x,p);if(!enginePracticeSide&&(!evalToggle.checked||!done&&!analysisMode))$('evaluation').hidden=true};
+ function postEvaluate(){
+  cancelPost();if(!evalToggle.checked||!puzzle||!done||analysisMode||sessionMode==='rush'||$('page-train').hidden||pane.hidden){if(!analysisMode&&!enginePracticeSide)$('evaluation').hidden=true;return}
+  const p=state,token=sessionToken;if(!C.legal(p).length){currentEval={type:C.checked(p)?'mate':'cp',score:C.checked(p)?-1:0,pv:[]};setEvaluation(currentEval,p);if(C.checked(p))$('evalScore').textContent='Mate';return}
+  if(!engineReady||reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide||auto.checked&&canAuto())return;
+  $('evaluation').hidden=false;$('evalScore').textContent='…';
+  const j={id:reviewNewRequest()};postJob=j;
+  void api('/api/analyze',{fen:C.fen(p),depth:12,multipv:1,request_id:j.id}).then(d=>{if(postJob!==j||sessionToken!==token||state!==p||analysisMode||!evalToggle.checked||!done)return;const x=d.lines?.[0];if(x){currentEval=x;setEvaluation(x,p)}else $('evalScore').textContent='—'}).catch(()=>{if(postJob===j)$('evalScore').textContent='—'}).finally(()=>{if(postJob===j)postJob=null});
+ }
+ auto.onchange=()=>{pref().puzzleAutoNext=auto.checked;save();if(auto.checked&&done&&puzzle)armAdvance();else cancelAdvance()};
+ evalToggle.onchange=()=>{pref().puzzleEval=evalToggle.checked;save();if(!evalToggle.checked){cancelPost();$('evaluation').hidden=true}else if(analysisMode){if(currentEval)setEvaluation(currentEval,state);else if(engineReady&&!analysisRunning&&!enginePracticeSide)$('analyzeNow').click()}else postEvaluate()};
+ function refreshControls(){
+  prev.disabled=!canNavigate()||!snapshots.has(index-1);
+  if(canNavigate()&&snapshots.has(index+1))next.disabled=false;
+  next.textContent=fetchingNext?'Carregando…':'Próximo exercício →';
+  free.disabled=!done||busy||sessionMode==='rush';free.setAttribute('aria-pressed',String(analysisMode));free.textContent=analysisMode?'Sair do modo livre':'♞ Modo livre';
+  reset.disabled=!done||busy||sessionMode==='rush'||!puzzle&&!analysisMode;
+  toggle.disabled=free.disabled;toggle.checked=analysisMode;auto.disabled=sessionMode==='rush';evalToggle.disabled=sessionMode==='rush'||!!enginePracticeSide;
+  if(!analysisMode&&!done)$('evaluation').hidden=true;
+ }
+ const oldControls=controls;controls=function(){oldControls();refreshControls()};
+ const oldFinish=finish;finish=function(){oldFinish();if(sessionMode==='rush')return;refreshControls();if(auto.checked&&canAuto())armAdvance();else postEvaluate()};
+ // Opening a detailed review or manually interacting with the completed board must not skip it.
+ pane.addEventListener('click',e=>{if(e.target.closest('#reviewPosition,#tacticalAnalyze,#tacticalReviewActions,#reviewLine,#enginePractice,#favorite,#analysisTools,#hint,#solve,#skip')){cancelAdvance();cancelPost()}},true);
+ $('board').addEventListener('pointerdown',()=>{if(done)cancelAdvance()},true);
+ controls();
+});
