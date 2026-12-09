@@ -730,3 +730,6 @@ O painel lateral de treinamento possui duas abas exclusivas: Sessão e Configura
 
 ## CAISSA 1.3.10 — interface organizada
 Configurações e Progresso passam a usar abas independentes, com prévia de aparência ao lado da galeria, sem rolagem interna nas galerias. A rolagem continua disponível por mouse, toque e teclado sem trilhos visíveis. O treinamento mantém um painel de sessão compacto; os filtros não têm uma segunda área de rolagem. A versão exibida continua derivada de version.json.
+
+## CAISSA 1.3.11 — treinamento fixo
+Em janelas de desktop (largura a partir de 621 px e altura a partir de 480 px), a área de treino não rola como página. Cabeçalhos e controles usam menos espaço vertical; a regra de tamanho do tabuleiro e das imagens das peças permanece inalterada. Os controles principais ficam fixos e os filtros e detalhes de análise podem ser navegados internamente sem barras visíveis. Em janelas muito pequenas, mantém-se a rolagem para não cortar o tabuleiro. Testes de navegador verificam encaixe e tamanho em diferentes resoluções.

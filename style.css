@@ -154,3 +154,58 @@ main{min-width:0;padding:0 clamp(14px,2vw,30px)}
 @media(max-width:1100px){.progress-dashboard .tactical-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.appearance-layout{grid-template-columns:minmax(200px,255px) minmax(0,1fr)}}
 @media(max-width:760px){.appearance-layout,.progress-dashboard{grid-template-columns:1fr}.appearance-preview{position:static}.appearance-preview .full-preview{max-width:230px}#settingsLibrary .storage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:620px){.training-side>.panel{max-height:none;overflow:visible}.training-side{height:auto}.appearance-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,110px),1fr))}}
+
+/* 1.3.11 — lock the desktop training canvas, keeping board and piece dimensions unchanged. */
+.session-extra{min-width:0;min-height:0}
+@media (min-width:621px) and (min-height:480px){
+ html.training-view,html.training-view body{height:100%;overflow:hidden;overscroll-behavior:none}
+ .training-view .shell{height:100dvh;min-height:0;overflow:hidden}
+ .training-view main{height:100%;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding-top:10px;padding-bottom:10px}
+ .training-view .topbar{flex:0 0 auto;padding:5px 0 7px;margin:0 0 8px;min-height:0}
+ .training-view .topbar #dbBadge{padding:4px 9px}
+ .training-view main>footer,.training-view #page-train>.page-head{display:none}
+ .training-view #page-train{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+ .training-view #page-train .workspace{flex:1 1 0;min-height:0;align-items:start}
+ .training-view #page-train .trainer{padding-top:0;padding-bottom:0}
+ .training-view #page-train .board-toolbar{margin-bottom:4px}
+ .training-view #page-train .board-toolbar button{padding:4px 8px}
+ .training-view #page-train .trainhead{margin-bottom:4px}
+ .training-view #page-train .trainhead h2{margin:2px 0}
+ .training-view #page-train #promotion:empty{display:none}
+ .training-view #page-train #idleHelp{margin:6px 0 0}
+ .training-view #page-train .rush-panel{grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:5px;padding:5px;margin-bottom:5px}
+ .training-view #page-train .rush-panel strong{font-size:17px;line-height:1.2}
+ .training-view #page-train .rush-panel button{grid-column:auto;align-self:center;font-size:11px;padding:5px}
+ .training-view .training-side{height:100%;max-height:none;min-height:0;align-self:stretch}
+ .training-view .training-side #sessionPane{display:flex;flex-direction:column;overflow:hidden;padding:10px}
+ .training-view #sessionPane> :not(.session-extra){flex-shrink:0}
+ .training-view .session-extra{flex:1 1 auto;overflow:auto;overscroll-behavior:contain;scrollbar-width:none;overflow-anchor:none}
+ .training-view .session-extra::-webkit-scrollbar{display:none}
+ .training-view .session-extra:focus-visible{outline:1px solid var(--accent);outline-offset:-1px}
+ .training-view .session-extra .session-foot{margin:8px 0 0;padding:6px 0;border:0;background:transparent;font-size:11px;gap:5px}
+ .training-view .session-extra .session-foot button{font-size:11px;padding:5px}
+ .training-view .training-side .live-metrics{margin:3px 0;gap:4px}
+ .training-view .training-side .live-metrics>div{padding:5px}
+ .training-view .training-side .live-metrics strong{font-size:18px}
+ .training-view .training-side .feedback{margin:5px 0;padding:7px;min-height:34px}
+ .training-view .training-side .track{margin:4px 0}
+ .training-view .training-side .session-dots{max-height:22px;overflow:hidden;flex-wrap:nowrap}
+ .training-view .training-side .actions{margin:4px 0}
+ .training-view .training-side #next{min-width:95px}
+ .training-view .training-side #enginePractice,.training-view .training-side #endSession{padding:5px 8px;margin:2px 0;font-size:11px}
+ .training-view .training-side #filterPane{overflow:auto;overscroll-behavior:contain;scrollbar-width:none}
+ .training-view .training-side #filterPane .filter-actions{bottom:-10px}
+}
+@media (min-width:621px) and (max-width:850px) and (min-height:480px){
+ .training-view .shell{display:flex;flex-direction:column}
+ .training-view .sidebar{flex:0 0 auto}
+ .training-view main{height:auto;flex:1 1 0}
+ .training-view .topbar{display:none}
+}
+@media (min-width:621px) and (min-height:480px) and (max-height:650px){
+ .training-view .topbar{display:none}
+ .training-view .training-tabs button{padding:5px;font-size:12px}
+ .training-view #sessionPane .section-head.compact h2{font-size:14px}
+ .training-view .training-side .live-metrics small{font-size:10px}
+ .training-view .training-side .actions button{font-size:11px;padding:6px 5px}
+}
