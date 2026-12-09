@@ -1,0 +1,36 @@
+name: External public API smoke
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/external-smoke.yml'
+permissions:
+  contents: read
+jobs:
+  lichess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check actual public services
+        run: |
+          python - <<'PY'
+          import server
+          failed=[]
+          checks=[
+              ('Masters',lambda:server.study_masters('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1'),lambda d:any(m['uci']=='e2e4' for m in d['moves'])),
+              ('Syzygy',lambda:server.study_tablebase('7k/8/5K2/8/8/8/8/3Q4 w - - 0 1',True),lambda d:d['category']=='win' and bool(d['moves']))
+          ]
+          for name,call,valid in checks:
+              try:
+                  result=call()
+                  if not valid(result):raise ValueError('Unexpected public response')
+                  print(name,'live API OK')
+              except Exception as e:
+                  failed.append(name)
+                  print(name,'live API unavailable or invalid:',e)
+          if failed:raise SystemExit('External checks not confirmed: '+', '.join(failed))
+          PY
