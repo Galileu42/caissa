@@ -1598,6 +1598,41 @@ def catalogue_duplicates():
         rows=[dict(r) for r in c.execute("SELECT MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
     return {'rows':rows,'scope':'Possíveis duplicatas entre fontes; nenhuma partida ou estudo é removido.'}
 
+
+def catalogue_analysis_identity():
+    path=engine.binary()
+    if not path:return None
+    st=Path(path).stat()
+    return json.dumps([str(Path(path).resolve()),st.st_size,st.st_mtime_ns,engine.TABLEBASE_PATH,[(p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in sorted((DATA/'syzygy').glob('*.rtb?'))]],separators=(',',':'))
+
+def catalogue_analysis_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_analyses(game_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,payload TEXT NOT NULL,saved INTEGER NOT NULL)')
+
+def catalogue_analysis_save(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('scores'),list) or not 2<=len(body['scores'])<=1001:raise ValueError('Análise inválida')
+    gid=body['id'];scores=body['scores'];identity=catalogue_analysis_identity()
+    if not identity:raise ValueError('Motor indisponível')
+    parser=broadcast_parser();game=parser.read_game(io.StringIO(library_game(gid)['pgn']))
+    if game is None or game.errors or len(scores)!=1+sum(1 for _ in game.mainline_moves()):raise ValueError('Análise não corresponde à partida')
+    for row in scores:
+        if not isinstance(row,dict) or not isinstance(row.get('lines'),list) or not 1<=len(row['lines'])<=3:raise ValueError('Avaliação inválida')
+        for line in row['lines']:
+            if not isinstance(line,dict) or line.get('type') not in ('cp','mate') or type(line.get('score')) is not int or type(line.get('depth')) is not int or not isinstance(line.get('pv'),list) or len(line['pv'])>218 or not all(isinstance(x,str) and re.fullmatch('[a-h][1-8][a-h][1-8][qrbn]?',x) for x in line['pv']):raise ValueError('Linha inválida')
+    payload=json.dumps(scores,separators=(',',':'),allow_nan=False)
+    if len(payload.encode())>4*1024**2:raise ValueError('Análise excede limite de 4 MiB')
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_analysis_schema(c)
+            c.execute('INSERT INTO catalogue_analyses VALUES(?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET identity=excluded.identity,payload=excluded.payload,saved=excluded.saved',(gid,identity,payload,int(time.time())))
+    return {'saved':True}
+
+def catalogue_analysis_read(gid):
+    with closing(game_library_conn()) as c:
+        catalogue_analysis_schema(c)
+        row=c.execute('SELECT identity,payload,saved FROM catalogue_analyses WHERE game_id=?',(int(gid),)).fetchone()
+    if not row:return {'scores':None}
+    return {'scores':json.loads(row['payload']),'saved':row['saved'],'compatible':row['identity']==catalogue_analysis_identity()}
+
 def catalogue_backup(full=False):
     import tempfile
     folder=DATA/'database-backups';folder.mkdir(exist_ok=True)
@@ -1616,7 +1651,9 @@ def catalogue_backup(full=False):
             studies=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn original,s.pgn study FROM official_studies s JOIN games g ON g.id=s.game_id')]
             collections=[dict(r) for r in c.execute('SELECT c.name,g.digest,g.folder,g.pgn FROM catalogue_collections c JOIN games g ON g.id=c.game_id')]
             watches=[dict(r) for r in c.execute('SELECT fen,label,created FROM catalogue_watch')]
-        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
+            catalogue_analysis_schema(c)
+            analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
+        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
     return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
 
 def catalogue_backup_loop():
@@ -1646,6 +1683,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
+            if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
             if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
             if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
@@ -1708,6 +1746,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/catalogue/analysis':
+                if size>5*1024**2 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(catalogue_analysis_save(json.loads(self.rfile.read(size))))
             if self.path in ('/api/catalogue/config','/api/catalogue/collection','/api/catalogue/explorer','/api/catalogue/watch','/api/catalogue/backup'):
                 if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size))
