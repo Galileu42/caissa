@@ -718,3 +718,6 @@ No modo ilimitado, a consulta usa paginação por cursor (rating e ID para dific
 
 ### v1.3.2
 Ajuste do teste de navegação do treino contínuo para aguardar o rótulo da sessão sem avaliar código na página, preservando a política de segurança CSP.
+
+### v1.3.3 — Conjuntos personalizados
+Em Configurações → Aparência → Peças, importe um JSON `caissa-pieces-v1` com `name` e `pieces` (as 12 chaves PNBRQKpnbrqk; data URIs PNG/WebP, 16–512 px por dimensão, até 1,6 MB). A importação valida e decodifica todas as imagens antes de aplicar, preserva o tabuleiro e guarda o conjunto no perfil local, inclusive em backups JSON. Há um slot personalizado substituível, disponível na galeria de prévias e no seletor direto. Os 22 conjuntos integrados e o padrão Chessnut permanecem. O pacote Medieval HD é distribuído separadamente; não incluído no ZIP da versão.
