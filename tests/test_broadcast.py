@@ -247,6 +247,34 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(len(result['rows']),1)
             self.assertEqual(result['rows'][0]['solution'],['e2e4'])
 
+    def test_catalogue_restore_preserves_current_study(self):
+        import sqlite3
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        gid=server.library_query({})['rows'][0]['id']
+        server.official_study_write({'id':gid,'pgn':PGN})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':True})
+        backup=server.catalogue_backup()
+        current=PGN.replace('1. e4','1. e4 {New note}')
+        server.official_study_write({'id':gid,'pgn':current})
+        server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            result=server.catalogue_restore({'name':Path(backup['path']).name,'confirm':True})
+        self.assertEqual(result['collections'],1)
+        self.assertEqual(result['studies'],0)
+        self.assertEqual(server.official_study_read(gid)['pgn'],current)
+        with self.assertRaises(ValueError):
+            server.catalogue_restore({'name':'../games.sqlite','confirm':True})
+        with server.game_library_conn() as c:
+            self.assertEqual(c.execute('PRAGMA journal_mode').fetchone()[0],'wal')
+            c.execute('DELETE FROM official_studies')
+            c.execute('DELETE FROM catalogue_collections')
+            c.execute('DELETE FROM games')
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            result=server.catalogue_restore({'name':Path(backup['path']).name,'confirm':True})
+        self.assertEqual(result['games'],1)
+        self.assertEqual(result['studies'],1)
+        self.assertEqual(server.library_query({})['total'],1)
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
