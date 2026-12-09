@@ -9,6 +9,10 @@ INSTALL_STATE={'phase':'idle','message':'Motor ainda não instalado.'}
 SF_TAG='sf_19'
 SF_API='https://api.github.com/repos/official-stockfish/Stockfish/releases/tags/'+SF_TAG
 MAX_ENGINE=160*1024*1024
+def engine_dir():
+    local=os.environ.get('LOCALAPPDATA') if os.name=='nt' else None
+    return Path(local)/'CAISSA'/'engine' if local else ROOT/'engine'
+
 def windows_asset():
     arch=platform.machine().lower()
     if arch in ('amd64','x86_64'): arch='x86-64'
@@ -38,7 +42,7 @@ def install_windows():
             if release.get('tag_name')!=SF_TAG or release.get('prerelease') or asset['browser_download_url']!=url or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}',digest): raise ValueError('Metadados oficiais ou SHA-256 indisponíveis.')
             size=int(asset['size'])
             if not 0<size<=MAX_ENGINE: raise ValueError('Tamanho inesperado do motor')
-            folder=ROOT/'engine';folder.mkdir(exist_ok=True)
+            folder=engine_dir();folder.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='sf-',dir=folder) as tmp:
                 tmp=Path(tmp);archive=tmp/'engine.zip';h=hashlib.sha256();n=0
                 with request(url) as r, archive.open('wb') as out:
@@ -66,17 +70,20 @@ def install_windows():
             raise
 def start_install():
     with START_LOCK:
-        if binary(): return {'phase':'done','message':'Stockfish disponível.'}
+        if binary():
+            INSTALL_STATE.update(phase='done',message='Stockfish disponível.')
+            return dict(INSTALL_STATE)
         if os.name!='nt': return {'phase':'error','message':'Instale Stockfish pelo sistema operacional.'}
         if INSTALL_STATE['phase'] in ('download','verify'): return dict(INSTALL_STATE)
         INSTALL_STATE.update(phase='download',message='Preparando instalação…')
         def worker():
             try: install_windows()
-            except Exception: pass
+            except Exception as exc:
+                INSTALL_STATE.update(phase='error',message='Instalação não concluída: '+str(exc))
         threading.Thread(target=worker,daemon=True).start()
         return dict(INSTALL_STATE)
 def binary():
-    for folder in (ROOT/'engine',ROOT):
+    for folder in dict.fromkeys((engine_dir(),ROOT/'engine',ROOT)):
         if folder.exists():
             for p in sorted(folder.glob('stockfish*')):
                 if p.is_file() and ((os.name=='nt' and p.suffix.lower()=='.exe') or (os.name!='nt' and os.access(p,os.X_OK))): return str(p)
