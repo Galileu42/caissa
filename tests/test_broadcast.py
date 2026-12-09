@@ -43,6 +43,30 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.broadcast_status()['installed'],1)
         self.assertEqual(server.broadcast_status()['games'],1)
 
+    def test_historical_and_position(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            self.assertEqual(server.history_import({'pgn':PGN}),{'added':1,'rejected':0})
+            self.assertEqual(server.history_import({'pgn':PGN}),{'added':0,'rejected':0})
+            board=chess.Board()
+            board.push_san('e4')
+            board.push_san('e5')
+            result=server.library_positions({'fen':board.fen(),'q':'Alice','cursor':0})
+            self.assertEqual(result['scanned'],1)
+            self.assertEqual(len(result['rows']),1)
+            self.assertEqual(result['rows'][0]['ply'],2)
+            self.assertEqual(result['rows'][0]['folder'],'Histórico · PGN')
+            self.assertFalse(result['more'])
+            self.assertEqual(server.library_positions({'fen':board.fen(),'cursor':result['cursor']})['rows'],[])
+
+    def test_live_round(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn), patch.object(server,'live_request',return_value=PGN.encode()) as request:
+            result=server.live_round('abcdefgh')
+            self.assertEqual(result['rows'][0]['white'],'Alice')
+            self.assertEqual(result['rows'][0]['result'],'1-0')
+            self.assertEqual(request.call_args.args[0],'/api/broadcast/round/abcdefgh.pgn')
+            with self.assertRaises(ValueError):
+                server.live_round('../bad')
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
