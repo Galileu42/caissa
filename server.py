@@ -542,6 +542,43 @@ def library_game(id):
         if row is None:raise ValueError('Partida não encontrada')
         return dict(row)
 
+
+def repair_profile(body):
+    """Explicit restore of a dated snapshot to a fresh DB, preserving the old DB."""
+    if not isinstance(body,dict) or body.get('confirm')!='RESTAURAR':raise ValueError('Confirmação necessária')
+    date=body.get('date','')
+    state=profile_backup_read(date)
+    if not isinstance(state,dict) or type(state.get('rating')) not in (int,float) or not 0<=state['rating']<=4000 or not isinstance(state.get('history'),list) or len(state['history'])>100000:raise ValueError('Backup de perfil inválido')
+    for key in ('skills','cards','favorites','rushErrors','preferences'):
+        if key in state and not isinstance(state[key],dict):raise ValueError('Backup inválido: '+key)
+    for x in state['history']:
+        if not isinstance(x,dict) or type(x.get('ok')) is not bool or not isinstance(x.get('puzzle'),dict):raise ValueError('Histórico inválido')
+        p=x['puzzle']
+        if not all(isinstance(p.get(k),str) for k in ('id','fen','moves','themes')) or type(p.get('rating')) not in (int,float):raise ValueError('Exercício inválido')
+    payload=json.dumps(state,ensure_ascii=False,allow_nan=False,separators=(',',':'))
+    if len(payload.encode('utf-8'))>updates.MAX-1024:raise ValueError('Backup excede limite')
+    revision=int(time.time()*1000)
+    with PROFILE_LOCK:
+        import tempfile
+        quarantine=Path(tempfile.mkdtemp(prefix='profile-before-restore-',dir=DATA))
+        temp=quarantine/'recovered.sqlite'
+        with closing(sqlite3.connect(temp)) as c:
+            with c:
+                c.execute('CREATE TABLE profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
+                c.execute('INSERT INTO profile VALUES(1,?,?,NULL)',(revision,payload))
+            if c.execute('PRAGMA quick_check(1)').fetchone()[0]!='ok':raise ValueError('Falha na validação do banco restaurado')
+        moved=[]
+        try:
+            for path in (PROFILE,Path(str(PROFILE)+'-wal'),Path(str(PROFILE)+'-shm'),Path(str(PROFILE)+'-journal')):
+                if path.exists():
+                    dst=quarantine/path.name;os.replace(path,dst);moved.append((path,dst))
+            os.replace(temp,PROFILE)
+        except BaseException:
+            for path,dst in reversed(moved):
+                if dst.exists():os.replace(dst,path)
+            raise
+        return {'restored':True,'revision':revision,'quarantine':str(quarantine)}
+
 def diagnostics():
     results={}
     for name,path in [('perfil',PROFILE),('exercicios',DB),('biblioteca',DATA/'games.sqlite'),('cache',DATA/'review-cache.sqlite')]:
@@ -591,6 +628,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=updates.MAX: return self.send_error(413)
+            if self.path=='/api/profile/restore-backup':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(repair_profile(json.loads(self.rfile.read(size))))
             if self.path=='/api/library/import':
                 if size>8*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(415 if size<=8*1024*1024 else 413)
                 return self.reply(library_insert(json.loads(self.rfile.read(size))))
