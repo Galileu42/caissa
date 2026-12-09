@@ -13,10 +13,23 @@ package=native/"package.json";d=json.loads(package.read_text());d["version"]=ver
 out=native/"dist";out.mkdir(exist_ok=True)
 mode=sys.argv[1] if len(sys.argv)>1 else "desktop"
 if mode=="android":
-    subprocess.run([sys.executable,str(root/"scripts/build_tablet.py")],check=True,cwd=root)
-    h=(root/"tablet-dist/index.html").read_text(encoding="utf-8").replace("1.9.0 · prévia","2.0.0-alpha.1 · Android").replace("PRÉVIA TABLET","PRÉVIA ANDROID")
-    h=h.replace("</body>","<script>"+(native/"android.js").read_text(encoding="utf-8")+"</script></body>")
-    (out/"index.html").write_text(h.replace("2.0.0-alpha.1",version),encoding="utf-8")
+    import csv
+    with (root/"demo.csv").open(encoding="utf-8",newline="") as f:
+        puzzles=[dict(id=x["PuzzleId"],fen=x["FEN"],moves=x["Moves"],rating=int(x["Rating"]),popularity=int(x["Popularity"]),themes=x["Themes"],game=x["GameUrl"],openings=x["OpeningTags"]) for x in csv.DictReader(f)]
+    for name in ("chess.js","training.js","app.js","style.css"):shutil.copy2(root/name,out/name)
+    shutil.copy2(root/"scripts/tablet_api.js",out/"tablet_api.js")
+    for name in ("mobile-api.js","mobile-engine.js","mobile.css","android.js"):shutil.copy2(native/name,out/name)
+    (out/"mobile-config.js").write_text("document.documentElement.classList.add('caissa-android');window.CAISSA_MOBILE_VERSION="+json.dumps(version)+";window.CAISSA_PREVIEW_PUZZLES="+json.dumps(puzzles,ensure_ascii=False)+";",encoding="utf-8")
+    app=out/"app.js";app.write_text(app.read_text(encoding="utf-8").replace("A base completa é instalada automaticamente no primeiro início.","Baixe a base oficial quando desejar.").replace("Preparando Stockfish automaticamente…","Preparando Stockfish offline…"),encoding="utf-8")
+    h=(root/"index.html").read_text(encoding="utf-8").replace("__CAISSA_VERSION__",version).replace('<link rel="icon" href="/favicon.ico">','').replace('href="/style.css"','href="style.css"').replace('src="/','src="')
+    h=h.replace('<link rel="stylesheet" href="style.css">','<link rel="stylesheet" href="style.css"><link rel="stylesheet" href="mobile.css"><script src="mobile-config.js"></script>')
+    h=h.replace('<script src="chess.js">','<script src="tablet_api.js"></script><script src="mobile-engine.js"></script><script src="mobile-api.js"></script><script src="chess.js">')
+    h=h.replace("</body>",'<script src="android.js"></script></body>')
+    h=h.replace("No Windows, a base e o perfil são separados da pasta do programa. Atualizações não precisam baixar a base novamente. Para migrar dados antigos, atualize a instalação que já contém a base antes de abrir outra cópia.","Os exercícios ficam no armazenamento privado do aplicativo. Atualizações assinadas com a mesma chave preservam esses dados. Exporte seu progresso antes de desinstalar uma prévia.")
+    h=h.replace("A instalação inicial é automática. Reserve ao menos 15 GB livres e mantenha o CAISSA aberto. Após concluir, os problemas funcionam offline.","Download opcional. Reserve pelo menos 15 GB livres, use Wi-Fi e mantenha o aplicativo aberto até concluir. Depois, os exercícios funcionam offline.")
+    h=h.replace("O Stockfish 19 oficial é baixado automaticamente no Windows no primeiro início, quando necessário. Depois de instalado, funciona offline. O motor fica na biblioteca permanente do CAISSA.","Stockfish 19 Lite (WebAssembly, uma thread) está incluído e funciona offline. As consultas aos finais Syzygy usam um leitor próprio; o motor Lite não usa as tabelas durante a busca.")
+    h=h.replace("Tentar instalar novamente","Reiniciar motor offline")
+    (out/"index.html").write_text(h,encoding="utf-8")
 else:
     for name in ("chess.js","training.js","app.js","style.css"):shutil.copy2(root/name,out/name)
     (out/"bridge.js").write_text((native/"bridge.js").read_text(encoding="utf-8").replace("2.0.0-alpha.1",version),encoding="utf-8")
