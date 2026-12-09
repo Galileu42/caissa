@@ -257,3 +257,24 @@ main{min-width:0;padding:0 clamp(14px,2vw,30px)}
 
 /* Hide only legal destinations; keep selection, last-move marks and engine arrows. */
 body[data-move-indicators="off"] .board .square.target::after{content:none!important;display:none!important}
+
+
+/* Academy workspace and six-section navigation */
+#page-academy .panel{max-width:1000px;margin:12px auto;min-width:0}
+#academyTabs{flex-wrap:wrap}
+#academyPlan,#academySkills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:12px 0}
+#academyPlan p,#academySkills p{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0;overflow-wrap:anywhere}
+#academyErrors,#academyOpeningList,#academyOpeningStats,#academyMastersResult,#academyGameList,#academySyzygyResult{display:grid;gap:6px;margin:10px 0}
+#academyErrors button,#academyOpeningStats button,#academyMastersResult button,#academyGameList button,#academySyzygyResult button{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#academyEndingList .mode-card{min-height:82px;grid-template-columns:1fr;padding:14px}
+#academyEditorPalette{justify-content:center}
+#academyEditorPalette button{min-width:38px;min-height:38px;padding:5px}
+#academyEditorPalette button[aria-pressed=true]{border-color:var(--accent);background:var(--bg)}
+#academyEditorBoard,#academyCalcBoard{margin:14px auto}
+#academyBranchList{flex:1 1 100%;min-width:0}
+#academyBranchList button{max-width:100%;overflow-wrap:anywhere}
+#academyReviewStatus{flex-basis:100%;margin:0}
+#academyBackupDate{flex:1;min-width:100px}
+#academyClockBox{margin-bottom:6px}
+@media(max-width:850px){nav{flex-wrap:wrap;min-width:0}}
+@media(max-width:620px){.sidebar nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:3px}.sidebar nav button{justify-content:center;min-width:0;padding:6px 3px;white-space:nowrap}.sidebar nav button span{font-size:15px}#academyPlan,#academySkills{grid-template-columns:1fr}#page-academy .panel{padding:12px}#academyTabs button{flex:1 1 42%;white-space:normal}#academyEndingList{grid-template-columns:1fr}}
