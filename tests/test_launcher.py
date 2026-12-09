@@ -39,3 +39,43 @@ with patch.object(launcher.os,'name','nt'):
     launcher.launcher_visibility(window,True,False)
     window.deiconify.assert_called_once()
     window.attributes.assert_called_with('-toolwindow',False)
+
+# Native Windows verification: a withdrawn Tk window is not a visible top-level
+# window; a minimized window would still be visible according to Win32.
+if sys.platform=='win32':
+    import tkinter as tk
+    import ctypes
+    from ctypes import wintypes
+    user=ctypes.windll.user32
+    user.GetAncestor.argtypes=[wintypes.HWND,wintypes.UINT]
+    user.GetAncestor.restype=wintypes.HWND
+    user.IsWindowVisible.argtypes=[wintypes.HWND]
+    user.IsWindowVisible.restype=wintypes.BOOL
+    user.IsIconic.argtypes=[wintypes.HWND]
+    user.IsIconic.restype=wintypes.BOOL
+    user.GetWindowLongW.argtypes=[wintypes.HWND,ctypes.c_int]
+    user.GetWindowLongW.restype=ctypes.c_long
+    root=tk.Tk()
+    try:
+        root.title('CAISSA - supervisor visibility test')
+        root.geometry('320x180+100+100')
+        launcher.launcher_visibility(root,True)
+        root.update()
+        def hwnd():
+            result=user.GetAncestor(root.winfo_id(),2)
+            assert result,'Native top-level HWND unavailable'
+            return result
+        assert user.IsWindowVisible(hwnd()),'Startup window not visible'
+        assert user.GetWindowLongW(hwnd(),-20)&0x80,'Startup window is not a tool window'
+        launcher.launcher_visibility(root,False)
+        root.update()
+        assert root.state()=='withdrawn'
+        assert not user.IsWindowVisible(hwnd()),'Supervisor still visible to Win32'
+        assert not user.IsIconic(hwnd()),'Supervisor was minimized instead of withdrawn'
+        launcher.launcher_visibility(root,True,False)
+        root.update()
+        assert user.IsWindowVisible(hwnd()),'Recovery window did not reappear'
+        assert not user.GetWindowLongW(hwnd(),-20)&0x80,'Recovery window is still a tool window'
+        print('Windows native: auxiliary startup, hidden supervisor and visible recovery window OK')
+    finally:
+        root.destroy()
