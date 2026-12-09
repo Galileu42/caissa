@@ -727,3 +727,6 @@ O conjunto Medieval HD aprovado (12 imagens WebP RGBA de 256 × 256) está integ
 
 ## CAISSA 1.3.8 — treinamento compacto
 O painel lateral de treinamento possui duas abas exclusivas: Sessão e Configurar treino. Ao iniciar uma sessão com sucesso, o CAISSA retorna automaticamente à aba Sessão. Em telas de desktop o painel tem altura limitada e rolagem interna; os filtros e os comandos de análise continuam disponíveis. O Stockfish 19 oficial é instalado automaticamente no Windows quando ausente, com SHA-256 e teste UCI, em `%LOCALAPPDATA%/CAISSA/engine`. Instalações antigas do motor continuam reconhecidas; se o download falhar, o botão de nova tentativa permanece disponível. A primeira instalação requer internet; o motor não é incluído no ZIP de atualização e funciona offline depois de instalado.
+
+## CAISSA 1.3.10 — interface organizada
+Configurações e Progresso passam a usar abas independentes, com prévia de aparência ao lado da galeria, sem rolagem interna nas galerias. A rolagem continua disponível por mouse, toque e teclado sem trilhos visíveis. O treinamento mantém um painel de sessão compacto; os filtros não têm uma segunda área de rolagem. A versão exibida continua derivada de version.json.

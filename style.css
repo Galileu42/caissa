@@ -98,3 +98,59 @@ img[data-medieval-finish]{filter:var(--medieval-finish)}
 @media(min-width:851px) and (max-width:1100px){#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(250px,300px);gap:10px}}
 @media(max-width:850px){#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(240px,285px)}}
 @media(max-width:620px){#page-train .workspace{grid-template-columns:1fr;gap:8px}#page-train .board-frame{max-width:100%}.training-side{height:auto;max-height:none}.training-side>.panel{max-height:72vh}.training-side .filter-actions{position:static}.workspace:not(.active) .config{order:0}}
+
+/* 1.3.10 — a single document scroll, compact workspaces and no visible scroll rails. */
+html,body{max-width:100%;scrollbar-width:none}
+html::-webkit-scrollbar,body::-webkit-scrollbar,.training-side .panel::-webkit-scrollbar{display:none}
+main{min-width:0;padding:0 clamp(14px,2vw,30px)}
+#page-progress,#page-settings{min-height:0}
+#page-progress .page-head,#page-settings .page-head{margin-bottom:14px}
+.section-tabs{display:flex;flex-wrap:wrap;gap:5px;padding:5px;margin:0 0 14px;background:var(--panel);border:1px solid var(--line);border-radius:9px}
+.section-tabs button{flex:1 1 auto;min-width:0;padding:9px 12px;background:transparent;border-color:transparent;font-size:13px}
+.section-tabs button[aria-pressed=true]{background:var(--panel2);border-color:var(--line);color:var(--accent)}
+.tab-content,.gallery-content{min-width:0}
+.progress-dashboard{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px;align-items:start}
+.progress-dashboard .panel{padding:16px;min-width:0}
+.progress-dashboard .tactical-panel{margin:0}
+.progress-dashboard .tactical-metrics{grid-template-columns:repeat(4,minmax(0,1fr))}
+.progress-dashboard .tactical-metrics>div{padding:9px}
+.progress-dashboard .tactical-metrics strong{font-size:20px}
+#ratingGraph:empty{display:none}
+#page-progress #progressStats{margin:12px 0}
+#progressSkills h3,#settingsUpdates h3,#settingsEngine h3{margin-top:0}
+#progressSkills #performance{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:10px}
+#progressSkills .skill-card{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel2)}
+#progressReview .stack{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:8px}
+#progressData .profile-panel{max-width:none}
+#settingsLibrary .storage-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+#settingsLibrary button,#settingsUpdates button{width:auto;margin-right:5px}
+#settingsUpdates input{max-width:100%}
+#settingsLibrary,#settingsUpdates,#settingsEngine,#progressData,#progressReview{max-width:none}
+.appearance-layout{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:12px;align-items:start}
+.appearance-preview{position:sticky;top:12px;min-width:0;padding:12px}
+.appearance-preview .theme-studio-main{grid-template-columns:1fr;gap:8px;padding:8px}
+.appearance-preview .full-preview{width:100%;max-width:270px;justify-self:center}
+.appearance-preview .combo-info{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.appearance-preview .combo-info strong,.appearance-preview #comboStatus,.appearance-preview #applyCombo{grid-column:1/-1}
+.appearance-preview .combo-info button{margin:0}
+.appearance-preview .theme-preset{grid-template-columns:90px 1fr;margin:8px 0}
+.appearance-preview .appearance-advanced label{margin-top:6px;font-size:12px}
+.appearance-preview .appearance-advanced select{padding:6px 8px;font-size:12px}
+.appearance-preview .appearance-advanced p{font-size:11px}
+.appearance-options{padding:14px;min-width:0}
+.appearance-options .section-tabs{margin-bottom:10px}
+.appearance-options h3{margin:10px 0 8px;display:flex;justify-content:space-between;gap:5px}
+.appearance-gallery{max-height:none;overflow:visible;grid-template-columns:repeat(auto-fill,minmax(min(100%,116px),1fr));gap:8px;padding:0}
+.appearance-card{padding:6px;gap:4px}
+.appearance-card strong{font-size:12px}
+.appearance-card .mini-board{max-width:156px;justify-self:center}
+.import-details{margin-top:12px}
+.import-details summary{cursor:pointer;font-weight:650;font-size:12px}
+.import-details .custom-pack{margin:8px 0 0}
+.training-side>.panel{scrollbar-width:none}
+.training-side .themes,.training-side .analysis-lines,.training-side .session-dots{max-height:none;overflow:visible}
+.training-side .session-dots{min-height:0}
+@media(min-width:851px){#page-train .workspace{grid-template-columns:minmax(0,1fr) minmax(290px,350px)}}
+@media(max-width:1100px){.progress-dashboard .tactical-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.appearance-layout{grid-template-columns:minmax(200px,255px) minmax(0,1fr)}}
+@media(max-width:760px){.appearance-layout,.progress-dashboard{grid-template-columns:1fr}.appearance-preview{position:static}.appearance-preview .full-preview{max-width:230px}#settingsLibrary .storage-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:620px){.training-side>.panel{max-height:none;overflow:visible}.training-side{height:auto}.appearance-gallery{grid-template-columns:repeat(auto-fill,minmax(min(100%,110px),1fr))}}
