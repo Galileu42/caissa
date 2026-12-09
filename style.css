@@ -60,3 +60,8 @@ body[data-piece-set=medievalHD] .board .piece,.mini-board[data-pieces=medievalHD
 
 /* v1.3.6: tactical move seals, without obscuring board textures */
 .square.mark-correct,.square.mark-wrong{outline:none;box-shadow:none}.mark-correct .move-badge,.mark-wrong .move-badge{width:clamp(19px,3.5cqw,28px);height:clamp(19px,3.5cqw,28px);right:2px;top:2px;border:1px solid #ffffffe0;box-shadow:0 2px 5px #0005;color:#fff;font:800 clamp(13px,2.6cqw,19px)/1 system-ui;animation:tactical-seal-in .16s ease-out}.mark-correct .move-badge{background:#287c49}.mark-wrong .move-badge{background:#b84045}.feedback.good{border-color:#328f53;background:var(--panel2)}.session-dot.win{background:#328f53}@keyframes tactical-seal-in{from{opacity:0;transform:scale(.75)}to{opacity:1;transform:scale(1)}}@media(prefers-reduced-motion:reduce){.move-badge{animation:none!important}}
+
+/* Medieval HD material editions: consistent on the board, gallery and drag ghost. */
+img[data-medieval-finish]{filter:var(--medieval-finish)}
+.board .piece[data-medieval-finish]{filter:var(--medieval-finish) drop-shadow(0 1px 1px #0002)}
+.drag-ghost[data-medieval-finish]{filter:var(--medieval-finish) drop-shadow(0 4px 3px #0005)}
