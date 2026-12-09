@@ -375,4 +375,94 @@ $('reviewCancel').onclick=()=>{reviewEpoch++;$('reviewStatus').textContent='Canc
 document.addEventListener('keydown',e=>{if($('page-review').hidden||e.target.matches('input,textarea,select,button'))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();reviewGo(reviewIndex+(e.key==='ArrowRight'?1:-1))}});
 
 $('ratingRange').onchange=()=>{ratingPinned=false;renderRatingGraph()};$('ratingGraph').onpointermove=e=>{if(!ratingPinned)ratingPointer(e,false)};$('ratingGraph').onpointerleave=()=>{if(!ratingPinned)ratingPointSelect(ratingRows.length-1)};$('ratingGraph').onclick=e=>ratingPointer(e,true);$('ratingPointRange').oninput=e=>ratingPointSelect(Number(e.target.value),true);$('ratingPointPrev').onclick=()=>ratingPointSelect(ratingSelected-1,true);$('ratingPointNext').onclick=()=>ratingPointSelect(ratingSelected+1,true);
+
+// Interactive review variations: independent from the imported game and its accuracy.
+const renderOriginalReview=renderGameReview;
+let reviewLiveSelection=-1,reviewLivePosition=null,reviewLivePromotion=null,reviewLiveDrag=null,reviewLiveSuppress=0,reviewLiveActive=false,reviewLiveQueued=null;
+function reviewLivePos(){return reviewVariation?reviewVariation.positions[reviewVariation.index]:reviewGame.positions[reviewIndex]}
+function reviewLiveMeta(v){
+ if(!v.live)v.live={depth:Number($('reviewDepth').value),settings:{threads:Number($('reviewThreads').value),hash:Number($('reviewHash').value),engine:$('engineStatus').textContent},scores:new Map(),errors:new Map()};
+ return v.live;
+}
+function reviewLiveMove(v,i){if(i<1)return null;const p=v.positions[i-1],next=v.positions[i];return C.legal(p).find(m=>C.fen(C.apply(p,m))===C.fen(next))||null}
+function reviewLiveRow(v){
+ const i=v.index;if(i<1)return null;const p=v.positions[i-1],next=v.positions[i],m=reviewLiveMove(v,i),meta=reviewLiveMeta(v),before=meta.scores.get(C.fen(p))?.lines?.[0],after=meta.scores.get(C.fen(next))?.lines?.[0];if(!m||!before||!after)return null;
+ const all=meta.scores.get(C.fen(p)).lines,ep=reviewModel.expectedScore,great=C.legal(p).length>1&&all.length>1&&C.key(m)===before.pv?.[0]&&ep(before)>=.40&&ep(before)<.95&&all.slice(1).every(x=>x.depth===before.depth&&ep(before)-ep(x)>=.15);
+ return {move:m,uci:C.key(m),san:C.san(p,m),side:p.t,number:p.full,beforeLine:before,afterLine:after,...reviewModel.reviewClassification(before,after,C.key(m),{great,forced:C.legal(p).length===1,playedLine:all.find(x=>x.pv?.[0]===C.key(m)&&x.depth===before.depth)||null})};
+}
+function reviewLiveExplain(v,r){
+ const p=v.positions[v.index-1],next=v.positions[v.index],best=reviewLineSAN(p,r.beforeLine),reply=reviewLineSAN(next,r.afterLine),parts=[];
+ if(C.mate(next))return 'Xeque-mate: a variante termina aqui.';
+ if(!C.legal(next).length)return 'Afogamento: posição empatada.';
+ if(r.beforeLine.type==='mate'&&r.beforeLine.score>0&&!(r.afterLine.type==='mate'&&r.afterLine.score<0))parts.push('O lance deixa escapar o mate forçado encontrado pelo motor.');
+ else if(r.afterLine.type==='mate'&&r.afterLine.score>0)parts.push('O adversário dispõe de mate forçado segundo a busca.');
+ else if(r.loss>=.05)parts.push('A expectativa de resultado cai de '+Math.round(r.before*100)+'% para '+Math.round(r.after*100)+'%.');
+ else parts.push('O lance preserva aproximadamente a avaliação da posição.');
+ parts.push(...reviewModel.reviewMotifs(C,p,r.move));if(best&&r.uci!==r.beforeLine.pv?.[0])parts.push('Melhor alternativa: '+best+'.');if(reply)parts.push('Resposta e continuação do motor: '+reply+'.');return parts.join(' ');
+}
+function reviewLiveEval(pos,line){if(!line)return '—';const w=line.score*pos.t;return line.type==='mate'?(w>0?'+M':'−M')+Math.abs(w):(w>0?'+':'')+(w/100).toFixed(2)}
+function reviewLiveRequest(v){
+ if(!v||reviewBusy||$('page-review').hidden)return;const meta=reviewLiveMeta(v),i=v.index,positions=v.positions.slice(Math.max(0,i-1),i+1),missing=positions.filter(p=>!meta.scores.has(C.fen(p))&&!meta.errors.has(C.fen(p)));
+ if(!missing.length)return;
+ reviewLiveQueued={v,meta,positions:missing};if(reviewLiveActive)return;void reviewLiveDrain();
+}
+async function reviewLiveDrain(){
+ if(reviewLiveActive)return;reviewLiveActive=true;
+ try{while(reviewLiveQueued){const job=reviewLiveQueued;reviewLiveQueued=null;if(job.v!==reviewVariation||reviewBusy||$('page-review').hidden)continue;
+ const positions=job.positions.filter(p=>!job.meta.scores.has(C.fen(p))&&!job.meta.errors.has(C.fen(p)));if(!positions.length)continue;
+ try{const results=await reviewBlock(positions,job.meta.depth,job.meta.settings);results.forEach((r,i)=>job.meta.scores.set(C.fen(positions[i]),r));}
+ catch(e){positions.forEach(p=>job.meta.errors.set(C.fen(p),e.message));}
+ if(job.v===reviewVariation&&!$('page-review').hidden)renderGameReview();
+ }}finally{reviewLiveActive=false;}
+}
+function reviewLivePlay(m){
+ if(reviewBusy)return;const p=reviewLivePos(),legal=C.legal(p).find(x=>C.key(x)===C.key(m));if(!legal)return;
+ if(!reviewVariation)reviewVariation={positions:[p],moves:[],index:0};
+ const v=reviewVariation;v.positions=v.positions.slice(0,v.index+1);v.moves=v.moves.slice(0,v.index);v.moves.push(C.san(p,legal));v.positions.push(C.apply(p,legal));v.index++;
+ reviewLiveSelection=-1;reviewLivePromotion=null;$('reviewResults').hidden=false;renderGameReview();
+}
+function reviewLiveChoose(from,to){
+ const p=reviewLivePos(),choices=C.legal(p).filter(m=>m[0]===from&&m[1]===to);
+ if(choices.length===1)reviewLivePlay(choices[0]);
+ else if(choices.length>1){reviewLivePromotion={p,choices};renderGameReview();}
+}
+function reviewLiveClick(i){
+ if(reviewBusy||reviewLivePromotion)return;const p=reviewLivePos();
+ if(C.side(p.b[i])===p.t){reviewLiveSelection=reviewLiveSelection===i?-1:i;renderGameReview();return}
+ if(reviewLiveSelection>=0)reviewLiveChoose(reviewLiveSelection,i);
+}
+renderGameReview=function(){
+ const p=reviewLivePos();if(!p)return;if(p!==reviewLivePosition){reviewLivePosition=p;reviewLiveSelection=-1;reviewLivePromotion=null}
+ renderOriginalReview();
+ const v=reviewVariation,b=$('reviewBoard'),moves=C.legal(p),targets=new Set(moves.filter(m=>m[0]===reviewLiveSelection).map(m=>m[1]));
+ for(const cell of b.children){const i=C.idx(cell.getAttribute('aria-label'));cell.dataset.sq=i;cell.classList.toggle('selected',i===reviewLiveSelection);cell.classList.toggle('target',targets.has(i));cell.classList.toggle('empty',p.b[i]==='.');cell.style.cursor=!reviewBusy&&(C.side(p.b[i])===p.t||targets.has(i))?'pointer':'';cell.onclick=()=>{if(performance.now()>=reviewLiveSuppress)reviewLiveClick(i)}}
+ if(!v){if(!reviewBusy)$('reviewBoardHint').textContent+=' · Mova qualquer peça legal para explorar uma variante.';return}
+ const meta=reviewLiveMeta(v),score=meta.scores.get(C.fen(p)),line=score?.lines?.[0],r=reviewLiveRow(v),last=reviewLiveMove(v,v.index),cur=$('reviewCurrent'),hint=$('reviewBoardHint'),variants=$('reviewVariants');
+ if(last){for(const cell of b.children){const i=+cell.dataset.sq;cell.classList.toggle('last-move',i===last[0]||i===last[1]);if(r&&i===last[1])cell.append(reviewMark(r.kind))}}
+ reviewDrawArrows(p,score?.lines||[]);$('reviewEval').textContent=reviewLiveEval(p,line);const w=line?(line.type==='mate'?Math.sign(line.score)*10000:line.score)*p.t:null,fill=w===null?50:50+48*Math.tanh(w/500);$('reviewEvalFill').style.height=(reviewFlipped?100-fill:fill)+'%';
+ const relevant=v.positions.slice(Math.max(0,v.index-1),v.index+1),err=relevant.map(x=>meta.errors.get(C.fen(x))).find(Boolean);
+ hint.textContent='Variante hipotética · '+(p.t===1?'brancas':'pretas')+' a jogar · profundidade '+meta.depth+' · '+(err?'análise indisponível':line&&(!last||r)?'avaliação atualizada':'Stockfish analisando…')+'. A partida original não é alterada.';
+ if(err){hint.append(el('p',err));const retry=el('button','Tentar novamente');retry.onclick=()=>{relevant.forEach(x=>meta.errors.delete(C.fen(x)));renderGameReview()};hint.append(retry)}
+ cur.replaceChildren(el('small','VARIANTE HIPOTÉTICA · não entra na precisão da partida'));
+ if(r){cur.append(reviewMark(r.kind),el('strong',r.san+' · '+reviewKinds[r.kind][1]),el('p','Avaliação: '+reviewLiveEval(v.positions[v.index-1],r.beforeLine)+' → '+reviewLiveEval(p,r.afterLine)),el('p',reviewLiveExplain(v,r),'review-explanation'),el('small','Perda estimada de resultado: '+(100*r.loss).toFixed(1)+' pontos percentuais'))}
+ else cur.append(el('p',last?C.san(v.positions[v.index-1],last)+' · '+(err?'sem avaliação':'aguardando classificação'):'Posição da variante'));
+ variants.replaceChildren();for(const x of score?.lines||[]){const m=moves.find(m=>C.key(m)===x.pv?.[0]);if(!m)continue;const button=el('button',reviewLiveEval(p,x)+' · '+reviewLineSAN(p,x,12)+' · prof. '+x.depth,'review-variant');button.title='Jogar primeiro lance desta variante';button.onclick=()=>reviewLivePlay(m);variants.append(button)}
+ if(!moves.length)variants.append(el('p',C.checked(p)?'Xeque-mate.':'Afogamento.'));
+ if(reviewLivePromotion?.p===p){const choices=el('div','','review-board-tools');choices.append(el('span','Promover para:'));for(const m of reviewLivePromotion.choices){const button=el('button',({q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'})[m[2]]);button.onclick=()=>reviewLivePlay(m);choices.append(button)}const cancel=el('button','Cancelar');cancel.onclick=()=>{reviewLivePromotion=null;renderGameReview()};choices.append(cancel);hint.append(choices)}
+ reviewLiveRequest(v);
+};
+// Promotion is also offered on the original position, before any branch exists.
+const renderLiveReview=renderGameReview;
+renderGameReview=function(){
+ renderLiveReview();if(!reviewVariation&&reviewLivePromotion?.p===reviewLivePos()){const tools=el('div','','review-board-tools');tools.append(el('span','Promover para:'));for(const m of reviewLivePromotion.choices){const button=el('button',({q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'})[m[2]]);button.onclick=()=>reviewLivePlay(m);tools.append(button)}const cancel=el('button','Cancelar');cancel.onclick=()=>{reviewLivePromotion=null;renderGameReview()};tools.append(cancel);$('reviewBoardHint').append(tools)}
+};
+$('reviewBoard').addEventListener('pointerdown',e=>{if(e.button!==0||reviewBusy||reviewLivePromotion)return;const cell=e.target.closest('.square'),p=reviewLivePos();if(!cell||C.side(p.b[+cell.dataset.sq])!==p.t)return;reviewLiveDrag={id:e.pointerId,p,from:+cell.dataset.sq,x:e.clientX,y:e.clientY,node:null};});
+function reviewLiveClearDrag(){if(reviewLiveDrag?.node)reviewLiveDrag.node.remove();reviewLiveDrag=null;}
+window.addEventListener('pointermove',e=>{const d=reviewLiveDrag;if(!d||d.id!==e.pointerId)return;if(!d.node&&Math.hypot(e.clientX-d.x,e.clientY-d.y)<5)return;if(!d.node){const img=$('reviewBoard').querySelector('[data-sq="'+d.from+'"] .piece');if(!img){reviewLiveClearDrag();return}const rect=img.getBoundingClientRect();d.node=img.cloneNode();d.node.className='drag-ghost';d.node.style.width=rect.width+'px';d.node.style.height=rect.height+'px';document.body.append(d.node)}d.node.style.left=e.clientX+'px';d.node.style.top=e.clientY+'px';e.preventDefault()},{passive:false});
+window.addEventListener('pointerup',e=>{const d=reviewLiveDrag;if(!d||d.id!==e.pointerId)return;const active=!!d.node,target=active?document.elementFromPoint(e.clientX,e.clientY)?.closest('#reviewBoard .square'):null;reviewLiveClearDrag();if(!active)return;reviewLiveSuppress=performance.now()+250;if(d.p===reviewLivePos()&&target&&!reviewBusy){reviewLiveSelection=d.from;reviewLiveChoose(d.from,+target.dataset.sq)}e.preventDefault()});
+window.addEventListener('pointercancel',reviewLiveClearDrag);window.addEventListener('blur',reviewLiveClearDrag);
+$('reviewVariationPrev').onclick=()=>{if(reviewVariation){reviewVariation.index=Math.max(0,reviewVariation.index-1);renderGameReview()}};
+$('reviewVariationNext').onclick=()=>{if(reviewVariation){reviewVariation.index=Math.min(reviewVariation.moves.length,reviewVariation.index+1);renderGameReview()}};
+$('reviewVariationExit').onclick=()=>{reviewLiveSelection=-1;reviewLivePromotion=null;reviewVariation=null;reviewLiveQueued=null;renderGameReview()};
+
 showPage(location.hash.slice(1));bootProfile();status();setInterval(status,3000);setInterval(updateStats,60000);setInterval(flushProfile,4000);
