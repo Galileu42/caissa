@@ -742,3 +742,6 @@ Ao baixar uma atualização ou selecionar um ZIP confiável, o app verifica o sa
 
 ## CAISSA 1.3.14 — treino contra Stockfish
 Seis níveis usam o parâmetro UCI Skill Level (0, 4, 8, 12, 16, 20); não equivalem a Elo humano. O adversário usa limites de profundidade e tempo. A barra opcional é recalculada com Skill Level 20, profundidade máxima 12, no início e após a resposta do adversário; não mostra setas durante a partida. Os exercícios avaliados continuam sem avaliação ao vivo. O tabuleiro preserva a largura original no desktop com a barra no espaço lateral; telas estreitas usam o encaixe anterior.
+
+## CAISSA 1.3.15 — revisão local de partidas
+Nova área Análise: importação PGN padrão (linha principal, até 400 meios-lances), FEN, revisão de linha do treino, profundidade selecionável, gráfico de avaliação, navegação, contagem por lado, símbolos e alternativas. O CAISSA usa uma aproximação logística de resultado esperado e faixas públicas de classificação; precisão, regras de lance brilhante/ótimo e oportunidade perdida são estimativas próprias. Livro usa apenas um pequeno repertório inicial explícito, não um banco completo. Não há equivalência garantida com Chess.com nem uso de seus ativos gráficos. Análise local sequencial, cancelável entre buscas. Correção da sincronização do teste de treino do motor e símbolo de mate no treino tático.

@@ -32,5 +32,25 @@ function estimate(history,theme=null){
  const uncertainty=1.96/Math.sqrt(information),wins=rows.filter(h=>h.ok).length;
  return {rating:Math.round(rating),lower:Math.max(0,Math.round(rating-uncertainty)),upper:Math.min(4000,Math.round(rating+uncertainty)),n:rows.length,wins,accuracy:rows.length?100*wins/rows.length:null,provisional:rows.length<30||uncertainty>150}
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate};if(typeof module!=='undefined')module.exports=root.Training;
+// Independent review model: approximate expected score, not Chess.com's proprietary calibration.
+const reviewClasses={brilliant:['!!','Brilhante','#26a69a'],great:['!','Ótimo','#5c8bb0'],best:['★','Melhor','#81b64c'],excellent:['✓','Excelente','#81b64c'],good:['✓','Bom','#95b776'],book:['▤','Livro','#a88865'],inaccuracy:['?!','Imprecisão','#e9b63f'],mistake:['?','Erro','#e69135'],miss:['✕','Oportunidade perdida','#e56b70'],blunder:['??','Erro grave','#ca3431']};
+function expectedScore(line){if(!line||!Number.isFinite(line.score))throw Error('Avaliação indisponível');if(line.type==='mate')return line.score>0?1:0;return 1/(1+Math.exp(-.00368208*line.score))}
+function reviewClassification(before,after,move,{great=false,brilliant=false,book=false,previousLoss=0}={}){
+ const p=expectedScore(before),q=1-expectedScore(after),loss=move===before.pv?.[0]?0:Math.max(0,p-q);
+ let kind=loss>=.20?'blunder':loss>=.10?'mistake':loss>=.05?'inaccuracy':loss>=.02?'good':loss>0?'excellent':'best';
+ if(book&&loss<.02)kind='book';else if(brilliant&&loss<.02&&q>=.5)kind='brilliant';else if(great&&loss<.02)kind='great';else if(previousLoss>=.10&&p>=.75&&q<.65&&loss>=.10)kind='miss';
+ return {kind,loss,accuracy:100*Math.exp(-4*loss),before:p,after:q};
+}
+function parseReviewPGN(text,C,startFen){
+ if(typeof text!=='string'||text.length>150000)throw Error('PGN muito grande');
+ const tags={};let body=text.replace(/^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\s*\]\s*$/gm,(_,k,v)=>{tags[k]=v.replace(/\\"/g,'"');return ''});
+ if(tags.Variant&&!/^(Standard|Chess)$/i.test(tags.Variant))throw Error('Somente xadrez padrão');
+ body=body.replace(/\{[^}]*\}/gs,' ').replace(/;[^\n]*/g,' ').replace(/\$\d+/g,' ');
+ let main='',depth=0;for(const ch of body){if(ch==='('){depth++;continue}if(ch===')'){if(!depth)throw Error('Variante PGN inválida');depth--;continue}if(!depth)main+=ch}if(depth)throw Error('Variante PGN incompleta');
+ const first=C.parse(tags.FEN||startFen);if(C.checked(first,-first.t)||first.b.some((p,i)=>p.toLowerCase()==='p'&&((i>>4)===0||(i>>4)===7)))throw Error('Posição inicial ilegal');
+ const positions=[first],moves=[];const normalize=x=>x.replace(/0/g,'O').replace(/[+#?!]+$/g,'');
+ for(let token of main.replace(/\d+\.(?:\.\.)?/g,' ').trim().split(/\s+/)){if(!token||token==='...'||/^(1-0|0-1|1\/2-1\/2|\*)$/.test(token))continue;if(moves.length>=400)throw Error('Limite de 400 meios-lances');const s=positions.at(-1),legal=C.legal(s),m=legal.find(m=>C.key(m)===token||normalize(C.san(s,m))===normalize(token));if(!m)throw Error('Lance inválido '+token+' (meio-lance '+(moves.length+1)+')');moves.push({uci:C.key(m),san:C.san(s,m),side:s.t,number:s.full});positions.push(C.apply(s,m))}
+ return {positions,moves,tags};
+}
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);

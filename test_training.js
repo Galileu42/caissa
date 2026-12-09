@@ -8,3 +8,16 @@ const old=T.setup({history:[{puzzle:p,ok:false,time:new Date(now).toISOString()}
 const n=T.setup({history:[],rating:1200});const a=T.ratedAttempt(n,p,true,{seconds:10,correctMoves:2});assert(a.rated);assert(n.rating>1200);const r=n.rating;const b=T.ratedAttempt(n,p,false,{seconds:20,wrongMoves:1});assert(!b.rated);assert.equal(n.rating,r);assert.equal(n.skills.fork.n,1);const c=T.ratedAttempt(n,{...p,id:'b'},true,{rated:false,seconds:30});assert(!c.rated);assert.equal(n.rating,r);const summary=T.summary(n);assert.equal(summary.ratedN,1);assert.equal(summary.meanSeconds,20);assert.equal(summary.wins,2);assert.equal(summary.wrongMoves,1);assert.equal(summary.correctMoves,2);assert(summary.provisional);assert.equal(summary.points.length,1);console.log('Rating sem inflação por repetição, métricas e revisão OK');
 
 const sample=Array.from({length:80},(_,i)=>({puzzle:{id:'e'+i,rating:1400,themes:'mateIn1'},ok:i<40,rated:true}));const est=T.estimate(sample,'mateIn1');assert(est.rating>1350&&est.rating<1450);assert.equal(est.n,80);assert.equal(est.accuracy,50);assert(est.lower<est.rating&&est.upper>est.rating);assert.equal(T.estimate([...sample,sample[0],{...sample[0],puzzle:{...sample[0].puzzle,id:'new'},rated:false}]).n,80);assert(T.estimate([]).provisional);assert.equal(T.estimate(sample,'fork').n,0);console.log('Estimativa por dificuldade, faixa de incerteza e exclusão de repetições OK');
+
+{
+ const R=require('./training.js'),C=require('./chess.js'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const game=R.parseReviewPGN('[White "A"]\n[Black "B"]\n1.e4 e5 (1...c5) 2.Nf3 {comment} Nc6 $1 *',C,start);
+ require('node:assert/strict').equal(game.moves.length,4);
+ require('node:assert/strict').equal(game.tags.White,'A');
+ require('node:assert/strict').equal(game.moves[2].uci,'g1f3');
+ require('node:assert/strict').throws(()=>R.parseReviewPGN('1.e5',C,start));
+ const a={type:'cp',score:100,pv:['e2e4']},b={type:'cp',score:500,pv:[]};
+ require('node:assert/strict').equal(R.reviewClassification(a,b,'d2d4').kind,'blunder');
+ require('node:assert/strict').equal(R.reviewClassification(a,b,'e2e4').kind,'best');
+ require('node:assert/strict').equal(R.reviewClassification(a,{type:'cp',score:-100,pv:[]},'d2d4').kind,'best');
+}
