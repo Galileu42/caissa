@@ -34,7 +34,7 @@ def use_permanent_library(root=ROOT, localappdata=None):
     if not localappdata: return
     target=Path(localappdata)/'CAISSA'/'library'
     target.mkdir(parents=True,exist_ok=True)
-    for name in ('puzzles.sqlite','profile.sqlite','lichess_db_puzzle.csv.zst'):
+    for name in ('puzzles.sqlite','profile.sqlite','games.sqlite','review-cache.sqlite','lichess_db_puzzle.csv.zst'):
         src,dst=legacy/name,target/name
         if src.is_file() and not dst.exists():
             temp=dst.with_name(dst.name+'.migration')
@@ -1633,7 +1633,12 @@ def catalogue_analysis_read(gid):
     if not row:return {'scores':None}
     return {'scores':json.loads(row['payload']),'saved':row['saved'],'compatible':row['identity']==catalogue_analysis_identity()}
 
+CAT_BACKUP_LOCK=threading.Lock()
+
 def catalogue_backup(full=False):
+    with CAT_BACKUP_LOCK:return _catalogue_backup(full)
+
+def _catalogue_backup(full=False):
     import tempfile
     folder=DATA/'database-backups';folder.mkdir(exist_ok=True)
     dest=folder/('games-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.sqlite' if full else 'studies-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.json')
@@ -1654,6 +1659,8 @@ def catalogue_backup(full=False):
             catalogue_analysis_schema(c)
             analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
         temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
+    if not full:
+        for old in sorted(folder.glob('studies-*.json'),reverse=True)[14:]:old.unlink(missing_ok=True)
     return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
 
 def catalogue_backup_loop():
