@@ -440,7 +440,10 @@ def study_online(base,fen,token=None):
             raw=r.read(2*1024*1024+1)
         if len(raw)>2*1024*1024:raise ValueError('Resposta externa excede o limite')
         d=json.loads(raw)
-    except urllib.error.HTTPError as e:raise ValueError('Serviço externo indisponível (HTTP '+str(e.code)+')') from None
+    except urllib.error.HTTPError as e:
+        if e.code in (401,403):raise ValueError('Acesso ao serviço negado. Verifique a autenticação e permissões do Lichess.') from None
+        if e.code==429:raise ValueError('Limite de consultas do serviço atingido. Tente mais tarde.') from None
+        raise ValueError('Serviço externo indisponível (HTTP '+str(e.code)+')') from None
     except urllib.error.URLError as e:raise ValueError('Serviço externo indisponível; verifique a conexão') from None
     if not isinstance(d,dict):raise ValueError('Resposta externa inválida')
     return d
@@ -524,7 +527,7 @@ def library_insert(body):
 
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
-    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,int(q.get('offset',['0'])[0]))
+    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
     if folder:where.append('folder=?');args.append(folder)
     if search:
@@ -592,11 +595,11 @@ def diagnostics():
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
-        data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
+        data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
     def valid_host(self):
         return self.headers.get('Host','') in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
     def do_GET(self):
-        if not self.valid_host(): return self.send_error(403)
+        if not self.valid_host() or self.headers.get('Sec-Fetch-Site')=='cross-site' or self.headers.get('Origin') not in (None,f'http://{self.headers.get("Host")}'): return self.send_error(403)
         u=urlparse(self.path)
         try:
             if u.path=='/api/status': return self.reply(status())
@@ -624,10 +627,12 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e: self.reply({'error':str(e)},400)
     def do_POST(self):
         # Reject cross-origin mutations. Limit request size before reading.
-        if not self.valid_host() or self.headers.get('Origin') not in (None,f'http://{self.headers.get("Host")}'): return self.send_error(403)
+        if not self.valid_host() or self.headers.get('Sec-Fetch-Site')=='cross-site' or self.headers.get('Origin') not in (None,f'http://{self.headers.get("Host")}'): return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
             if not 0<=size<=updates.MAX: return self.send_error(413)
+            if self.headers.get('Transfer-Encoding'):return self.send_error(400)
+            if self.path in ('/api/study/masters','/api/study/tablebase','/api/analyze','/api/analyze/batch','/api/analyze/cancel','/api/update/config') and self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(415)
             if self.path=='/api/profile/restore-backup':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(repair_profile(json.loads(self.rfile.read(size))))
@@ -638,7 +643,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send_error(415)
                 data=profile_write(json.loads(self.rfile.read(size)))
                 return self.reply(data,409 if data.get('conflict') else 200)
-            if self.path=='/api/update/local': return self.reply(updates.stage(self.rfile.read(size)))
+            if self.path=='/api/update/local':
+                if self.headers.get('Content-Type','').split(';')[0]!='application/zip':return self.send_error(415)
+                return self.reply(updates.stage(self.rfile.read(size)))
             if self.path=='/api/update/download': return self.reply(updates.download())
             if self.path=='/api/update/restart': return self.reply(request_restart())
             if self.path=='/api/engine/install': return self.reply(engine.start_install())
