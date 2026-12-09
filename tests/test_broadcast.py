@@ -73,6 +73,31 @@ class BroadcastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.live_round('../bad')
 
+    def test_historic_zip_filters_and_attribution(self):
+        import zipfile
+        path=Path(self.temp.name)/'history.zip'
+        old=PGN.replace('2026.12.01','1910.12.01')
+        with zipfile.ZipFile(path,'w') as z:
+            z.writestr('all.pgn',old+'\n\n'+PGN)
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(1,1))
+        rows=server.library_query({'folder':[server.HIST_FOLDER]})['rows']
+        self.assertEqual(len(rows),1)
+        imported=server.library_game(rows[0]['id'])['pgn']
+        self.assertIn('CC BY 4.0',imported)
+        self.assertIn('4276523.v1',imported)
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(0,1))
+        self.assertTrue(server.official_study_write({'id':rows[0]['id'],'pgn':imported})['saved'])
+
+    def test_historic_metadata(self):
+        import json
+        fixture={'license':{'name':'CC BY 4.0'},'files':[{'name':'all.pgn.zip','id':123,'size':1024,'computed_md5':'a'*32}]}
+        with patch.object(server,'historic_open',return_value=io.BytesIO(json.dumps(fixture).encode())):
+            self.assertEqual(server.historic_metadata()['md5'],'a'*32)
+        fixture['license']={'name':'Unknown'}
+        with patch.object(server,'historic_open',return_value=io.BytesIO(json.dumps(fixture).encode())):
+            with self.assertRaises(ValueError):
+                server.historic_metadata()
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
