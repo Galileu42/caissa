@@ -79,10 +79,18 @@ jobs:
           echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android
       - run: python native/build_assets.py android
+      - name: Verify native data service on host
+        run: cargo test --manifest-path native/mobile-test/Cargo.toml
+      - name: Install and test offline engine
+        working-directory: native
+        run: |
+          npm install --no-save --no-package-lock stockfish@19.0.1 playwright@1.51.1
+          python install_mobile_engine.py
+          npx playwright install --with-deps chromium
+          node test_mobile.cjs
       - name: Build Android preview
         working-directory: native
         run: |
-          npm install
           npx tauri icon icon.png
           npx tauri android init --ci
           npx tauri icon icon.png
@@ -129,7 +137,9 @@ jobs:
             "$tools/apksigner" verify --verbose native-release/Caissa_Android_ARM64.apk
           else
             "$tools/apksigner" verify "$apk"
-            cp "$apk" native-release/Caissa_Android_ARM64_preview.apk
+            version=$(python -c 'import json;print(json.load(open("native/version.json"))["version"])')
+            cp "$apk" "native-release/Caissa_Android_ARM64_${version}_preview.apk"
+            du -h "native-release/Caissa_Android_ARM64_${version}_preview.apk"
           fi
       - uses: actions/upload-artifact@v4
         with:
