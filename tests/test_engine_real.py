@@ -33,3 +33,19 @@ assert all('wdl' in x and sum(x['wdl'])==1000 for x in batch[0]['lines'])
 try: engine.analyze_batch([fen],8,3,threads=0)
 except ValueError: pass
 else: raise AssertionError('Invalid threads')
+
+# Same UCI subprocess survives successful searches; cancelled IDs cannot run.
+first=engine.analyze_batch([fen],8,3)
+second=engine.analyze_batch([fen],8,3)
+assert second[0]['reused_process']
+pid=engine._SESSION.p.pid
+assert engine.analyze_batch([fen],8,3)[0]['reused_process']
+assert engine._SESSION.p.pid==pid
+engine.cancel_search('test-pre-cancel')
+try:engine.analyze_batch([fen],8,3,request_id='test-pre-cancel')
+except InterruptedError:pass
+else:raise AssertionError('Cancelled search was executed')
+assert engine.analyze_batch([fen],8,3,request_id='test-fresh')[0]['bestmove']
+engine.close_session()
+assert engine._SESSION is None
+print('Persistent UCI and targeted cancellation OK')
