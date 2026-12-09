@@ -7,6 +7,7 @@ mode=sys.argv[1] if len(sys.argv)>1 else "desktop"
 if mode=="android":
     subprocess.run([sys.executable,str(root/"scripts/build_tablet.py")],check=True,cwd=root)
     h=(root/"tablet-dist/index.html").read_text(encoding="utf-8").replace("1.9.0 · prévia","2.0.0-alpha.1 · Android").replace("PRÉVIA TABLET","PRÉVIA ANDROID")
+    h=h.replace("</body>","<script>"+(native/"android.js").read_text(encoding="utf-8")+"</script></body>")
     (out/"index.html").write_text(h,encoding="utf-8")
 else:
     for name in ("chess.js","training.js","app.js","style.css"):shutil.copy2(root/name,out/name)
