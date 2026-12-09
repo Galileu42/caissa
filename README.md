@@ -815,3 +815,6 @@ Na revisão, mova uma peça por clique ou arraste para iniciar uma linha indepen
 - Navegação da Academia e das ferramentas com títulos e descrições em português, orientações antes de cada atividade e textos mais diretos em treino, análise, progresso e configurações.
 - Dados e backups, endereço de atualizações, instalação manual e detalhes da metodologia de precisão agrupados em seções expansíveis. Recursos existentes e dados preservados.
 - Ajustes responsivos para telas menores, alvos de toque maiores, melhor hierarquia de texto e espaçamento; testes de navegação e largura em 390, 800 e 1200 pixels. Não transforma o Caissa em aplicativo Android: o servidor local continua necessário.
+
+### 1.10.0 — encaixe de tela
+Navegação e conteúdo em regiões distintas do aplicativo, rolagem restrita à área principal (sem conteúdo passando por trás do menu), reinício da rolagem ao trocar de página, painel inicial compacto, áreas de toque consistentes e treino adaptado à orientação. Android reserva espaço para as barras do sistema, incluindo a barra de tarefas do tablet. Testes de regressão verificam os limites de cada região durante a rolagem e em diferentes dimensões. 
