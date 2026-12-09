@@ -288,7 +288,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  tabs('labTabs','lab',{courses:['Aulas','Aprenda conceitos'],coach:['Lances candidatos','Compare suas ideias'],master:['Partidas clássicas','Aprenda com exemplos'],coordinates:['Coordenadas','Reconheça as casas'],blind:['Xadrez às cegas','Treine a visualização'],library:['Biblioteca','Organize partidas PGN'],repertoire:['Importar repertório','Estude linhas de abertura'],search:['Pesquisar estudos','Encontre seu conteúdo']});
  heading('academyOverview','Seu plano de estudo');
  guide('academyMinutes','Escolha quanto tempo você tem por dia. O plano abaixo divide esse tempo entre as habilidades mais importantes.');
- const minutes=by('academyMinutes');if(minutes){for(const o of minutes.options)o.textContent=o.value+' minutos';}
+ const minutes=by('academyMinutes');if(minutes){for(const o of minutes.options){const value=o.value;o.value=value;o.textContent=value+' minutos';}}
  label('academyAdaptive','Treinar minha maior dificuldade');
  guide('academySkills','Com mais exercícios resolvidos, o Caissa consegue identificar melhor suas dificuldades. Os resultados abaixo são do seu treino, não de partidas oficiais.');
  const backup=by('academyBackups'),report=by('academyReport'),fs=by('academyFullscreen');
