@@ -1,0 +1,48 @@
+name: Syzygy offline integration
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/syzygy-smoke.yml'
+      - 'engine.py'
+      - 'server.py'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update -qq && sudo apt-get install -y stockfish
+      - name: Verify official manifest and install minimum set
+        run: |
+          python - <<'PY'
+          import server, engine, tempfile
+          from pathlib import Path
+          from unittest.mock import patch
+          with server.tb_request(server.TB_BASE+'sha256') as r:
+              raw=r.read(8*1024*1024).decode('ascii')
+          print('Manifest sample',raw.splitlines()[:3])
+          for n in (3,4,5):
+              print(n,len(server.tb_manifest(raw,n)))
+          fen='7k/8/5K2/8/8/8/8/3Q4 w - - 0 1'
+          with tempfile.TemporaryDirectory() as temp:
+              with patch.object(server,'DATA',Path(temp)):
+                  result=server.tb_install(3)
+                  assert result['complete_pieces']==3 and result['reader_ready'],result
+                  print('Installed',result)
+                  # The offline query must not open any network connection.
+                  with patch.object(server,'study_online',side_effect=AssertionError('network called')):
+                      d=server.study_tablebase(fen,False)
+                      assert d['category']=='win' and d['moves'],d
+                  r=engine.analyze_batch([fen],10,1,threads=1,hash_mb=128)[0]
+                  print('Stockfish tablebase hits',r['tbhits'])
+                  assert r['tbhits']>0,r
+                  engine.close_session()
+                  engine.configure_tablebases(None)
+                  print('Offline Syzygy and actual Stockfish probes passed')
+          PY
