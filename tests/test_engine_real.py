@@ -64,3 +64,22 @@ assert engine.analyze_batch([fen],8,3,request_id='test-after-cancel')[0]['bestmo
 engine.close_session()
 assert engine._SESSION is None
 print('Persistent UCI and targeted cancellation OK')
+
+
+# Stress repeated calls and verify no accumulation of worker threads.
+import tracemalloc
+tracemalloc.start()
+engine.analyze_batch([fen],8,1,threads=1,hash_mb=128)
+pid=engine._SESSION.p.pid
+base,_=tracemalloc.get_traced_memory()
+for i in range(40):
+    result=engine.analyze_batch([fen],8,1,threads=1,hash_mb=128)
+    assert result[0]['bestmove'] and engine._SESSION.p.pid==pid
+    assert engine.session_diagnostics()['reader_threads']==1
+    assert engine.session_diagnostics()['queued_lines']<100
+after,peak=tracemalloc.get_traced_memory()
+assert after-base<2*1024*1024,(base,after,peak)
+engine.close_session()
+assert engine.session_diagnostics()['reader_threads']==0
+tracemalloc.stop()
+print('40 real searches: reused PID, one reader, bounded Python allocations, cleanup OK')
