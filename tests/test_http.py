@@ -12,7 +12,21 @@ with tempfile.TemporaryDirectory() as d:
     try:
         for path in ('/','/app.js','/chess.js','/training.js','/style.css'):
             with urllib.request.urlopen(url+path) as r: assert r.status==200 and r.read()
-        with urllib.request.urlopen(url+'/api/status') as r: assert json.load(r)['count']==6
+        with urllib.request.urlopen(url+'/api/status') as r:
+            status=json.load(r); assert status['count']==6
+        installed=server.updates.version()
+        assert status['version']==installed
+        def assert_version(expected):
+            with urllib.request.urlopen(url+'/') as r: html=r.read().decode('utf-8')
+            assert f'CAISSA / {expected}</small>' in html
+            assert f'<p id="version">Versão {expected}</p>' in html
+            assert '__CAISSA_VERSION__' not in html
+            with urllib.request.urlopen(url+'/api/status') as r: assert json.load(r)['version']==expected
+        assert_version(installed)
+        # Simulate a future installed version without changing the HTML template.
+        from unittest.mock import patch
+        with patch.object(server.updates,'version',return_value='99.42.7'):
+            assert_version('99.42.7')
         with urllib.request.urlopen(url+'/api/puzzles?theme=mateIn2') as r: assert len(json.load(r))==2
         for path,headers,data,code in [('/api/status',{'Host':'evil.test'},None,403),('/api/import',{'Origin':'https://evil.test'},b'',403),('/missing',{},None,404)]:
             try: urllib.request.urlopen(urllib.request.Request(url+path,headers=headers,data=data));raise AssertionError('unexpected success')

@@ -273,7 +273,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/puzzles': return self.reply(query(parse_qs(u.query)))
             files={'/':('index.html','text/html'),'/chess.js':('chess.js','text/javascript'),'/app.js':('app.js','text/javascript'),'/training.js':('training.js','text/javascript'),'/style.css':('style.css','text/css')}
             if u.path not in files: return self.send_error(404)
-            name,ct=files[u.path]; data=(ROOT/name).read_bytes(); self.send_response(200); self.send_header('Content-Type',ct+'; charset=utf-8');self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cache-Control','no-cache'); self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers();self.wfile.write(data)
+            name,ct=files[u.path]; data=(ROOT/name).read_bytes()
+            if name=='index.html':
+                installed=updates.version(); updates.ver(installed)
+                data=data.replace(b'__CAISSA_VERSION__',installed.encode('ascii'))
+            self.send_response(200); self.send_header('Content-Type',ct+'; charset=utf-8');self.send_header('Content-Length',str(len(data))); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cache-Control','no-cache'); self.send_header('Content-Security-Policy',"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"); self.end_headers();self.wfile.write(data)
         except Exception as e: self.reply({'error':str(e)},400)
     def do_POST(self):
         # Reject cross-origin mutations. Limit request size before reading.
