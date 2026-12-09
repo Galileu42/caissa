@@ -67,3 +67,17 @@ with tempfile.TemporaryDirectory() as tmp:
     with patch.object(server,'study_online',return_value={'category':'win','dtz':3,'moves':[{'uci':'d1d8','category':'loss','dtz':-2}]}):
         assert server.study_tablebase(END,True)['category']=='win'
 print('Academia: backup, cache persistente e adaptadores externos OK')
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    data=Path(tmp)
+    with patch.object(server,'DATA',data),patch.object(server,'PROFILE',data/'profile.sqlite'),patch.object(server,'DB',data/'puzzles.sqlite'):
+        rows=[{'pgn':f'[White "Player {i}"]\\n1.e4 e5 *','white':f'Player {i}','black':'Opponent','event':'Training','result':'*'} for i in range(2000)]
+        for i in range(0,len(rows),100):server.library_insert({'folder':'Training','games':rows[i:i+100]})
+        assert server.library_query({})['total']==2000
+        assert server.library_insert({'folder':'Training','games':rows[:100]})['added']==0
+        r=server.library_query({'q':['Player 1234'],'limit':['5']});assert r['total']==1
+        assert server.library_game(r['rows'][0]['id'])['white']=='Player 1234'
+        assert len(server.library_query({'limit':['30'],'offset':['30']})['rows'])==30
+        assert server.diagnostics()['databases']['biblioteca']['state']=='ok'
+print('Indexed library: 2000 records, duplicate suppression, query, pagination and integrity OK')
