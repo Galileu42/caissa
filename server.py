@@ -387,7 +387,7 @@ def cached_review_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,reques
     path=engine.binary()
     if not path:return engine.analyze_batch(fens,depth,multipv,threads,hash_mb,**({'request_id':request_id} if request_id else {}))
     stat=Path(path).stat()
-    identity=[str(Path(path).resolve()),stat.st_size,stat.st_mtime_ns,updates.version(),depth,multipv,threads,hash_mb]
+    identity=[str(Path(path).resolve()),stat.st_size,stat.st_mtime_ns,updates.version(),depth,multipv,threads,hash_mb,engine.TABLEBASE_PATH,engine.TABLEBASE_GENERATION,[(p.name,p.stat().st_size,p.stat().st_mtime_ns) for p in sorted((DATA/'syzygy').glob('*.rtb?'))]]
     keys=[json.dumps(identity+[fen],separators=(',',':')) for fen in fens]
     db=DATA/'review-cache.sqlite'
     hits={}
@@ -458,6 +458,144 @@ def study_masters(fen,token=None):
     opening=d.get('opening') or {}
     return {'source':'Lichess Masters','opening':str(opening.get('name',''))[:150] if isinstance(opening,dict) else '', 'moves':rows}
 
+
+# Syzygy manager: official mirror, SHA-256, atomic completed files and resume by file.
+TB_BASE='https://tablebase.lichess.ovh/tables/standard/'
+TB_LOCK=threading.Lock()
+TB_STOP=threading.Event()
+TB_STATE={'phase':'idle','message':'Tabelas locais opcionais','files':0,'total':0,'bytes':0}
+CHESS_ARCHIVE='https://files.pythonhosted.org/packages/93/09/7d04d7581ae3bb8b598017941781bceb7959dd1b13e3ebf7b6a2cd843bc9/chess-1.11.2.tar.gz'
+CHESS_SHA='a8b43e5678fdb3000695bdaa573117ad683761e5ca38e591c4826eba6d25bb39'
+def tb_update(**kw):
+    with TB_LOCK:TB_STATE.update(kw)
+
+def tb_status():
+    with TB_LOCK:result=dict(TB_STATE)
+    directory=DATA/'syzygy'
+    files=[p for p in directory.glob('*.rtb?') if p.is_file() and p.suffix in ('.rtbw','.rtbz')]
+    result.update(directory=str(directory),installed_files=len(files),installed_bytes=sum(p.stat().st_size for p in files),free=shutil.disk_usage(DATA).free)
+    try:
+        marker=json.loads((directory/'verified.json').read_text(encoding='utf-8'))
+        entries=marker.get('files',[])
+        result['complete_pieces']=marker.get('pieces',0) if entries and all((directory/x).is_file() for x in entries) else 0
+    except (OSError,ValueError,TypeError):result['complete_pieces']=0
+    result['reader_ready']=(DATA/'syzygy-reader'/'chess'/'__init__.py').is_file()
+    return result
+
+def tb_request(url):
+    if not (url.startswith(TB_BASE) or url==CHESS_ARCHIVE):raise ValueError('Origem Syzygy não autorizada')
+    opener=urllib.request.build_opener(StudyRedirect())
+    return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=35)
+
+def tb_manifest(raw,pieces):
+    if pieces not in (3,4,5):raise ValueError('Escolha 3, 4 ou 5 peças')
+    entries={}
+    for line in raw.splitlines():
+        m=re.fullmatch(r'([a-fA-F0-9]{64})\s+\*?(?:\./)?(?:3-4-5-(?:wdl|dtz)/)?(K[QRBNP]{0,3}vK[QRBNP]{0,3}\.rtb[ wz])',line.strip())
+        if not m:continue
+        digest,name=m.groups()
+        if len(name.split('.')[0].replace('v',''))>pieces:continue
+        entries[name]=digest.lower()
+    expected={3:10,4:70,5:290}[pieces]
+    if len(entries)!=expected:raise ValueError('Manifesto incompleto: '+str(len(entries))+'/'+str(expected))
+    return entries
+
+def tb_hash(path):
+    import hashlib
+    h=hashlib.sha256()
+    with path.open('rb') as f:
+        for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+    return h.hexdigest()
+
+def tb_download(url,dest,digest,limit):
+    import hashlib
+    if dest.is_file() and tb_hash(dest)==digest:return False
+    temp=dest.with_name(dest.name+'.part')
+    h=hashlib.sha256();size=0
+    try:
+        with tb_request(url) as r,temp.open('wb') as out:
+            for b in iter(lambda:r.read(256*1024),b''):
+                if TB_STOP.is_set():raise InterruptedError('Instalação pausada')
+                size+=len(b)
+                if size>limit:raise ValueError('Arquivo excede limite')
+                h.update(b);out.write(b)
+                if size//(1024*1024)!=(size-len(b))//(1024*1024):
+                    with TB_LOCK:TB_STATE['message']='Baixando '+dest.name+' · '+str(size//1048576)+' MiB'
+            out.flush();os.fsync(out.fileno())
+        if h.hexdigest()!=digest:raise ValueError('SHA-256 incorreto: '+dest.name)
+        os.replace(temp,dest);return True
+    finally:temp.unlink(missing_ok=True)
+
+def tb_reader_install():
+    # Pure Python reader from the pinned official sdist; no setup scripts or pip execution.
+    import tarfile,tempfile
+    folder=DATA/'syzygy-reader';package=folder/'chess'
+    if (package/'__init__.py').is_file() and (package/'syzygy.py').is_file():return
+    folder.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='reader-',dir=folder) as tmp:
+        tmp=Path(tmp);archive=tmp/'chess.tar.gz'
+        tb_download(CHESS_ARCHIVE,archive,CHESS_SHA,8*1024*1024)
+        out=tmp/'chess';out.mkdir()
+        with tarfile.open(archive,'r:gz') as tar:
+            for m in tar:
+                name=m.name
+                if m.isfile() and re.fullmatch(r'chess-1\.11\.2/chess/[A-Za-z_][A-Za-z0-9_]*\.py',name) and m.size<=2*1024*1024:
+                    (out/Path(name).name).write_bytes(tar.extractfile(m).read())
+                elif m.isfile() and name in ('chess-1.11.2/LICENSE.txt','chess-1.11.2/COPYING','chess-1.11.2/LICENSE'):
+                    (folder/Path(name).name).write_bytes(tar.extractfile(m).read())
+        if not (out/'__init__.py').is_file() or not (out/'syzygy.py').is_file():raise ValueError('Leitor Syzygy incompleto')
+        # Keep source archive for attribution and GPL license, do not change system Python.
+        shutil.copy2(archive,folder/'chess-1.11.2.tar.gz')
+        if package.exists():shutil.rmtree(package)
+        os.replace(out,package)
+
+def tb_install(pieces):
+    directory=DATA/'syzygy';directory.mkdir(parents=True,exist_ok=True)
+    # Full set is ~939 MiB; leave headroom for the database and atomic downloads.
+    if shutil.disk_usage(DATA).free<(1200 if pieces==5 else 100 if pieces==4 else 20)*1024*1024:
+        raise ValueError('Espaço livre insuficiente para instalar o conjunto selecionado')
+    tb_update(phase='manifest',message='Consultando SHA-256 do espelho Lichess',files=0,total=0,bytes=0)
+    with tb_request(TB_BASE+'sha256') as r:
+        raw=r.read(8*1024*1024+1)
+    if len(raw)>8*1024*1024:raise ValueError('Manifesto excede limite')
+    entries=tb_manifest(raw.decode('ascii'),pieces)
+    tb_update(phase='download',total=len(entries),files=0)
+    for i,(name,digest) in enumerate(sorted(entries.items(),key=lambda x:(len(x[0]),x[0]))):
+        if TB_STOP.is_set():raise InterruptedError('Instalação pausada')
+        folder='3-4-5-wdl/' if name.endswith('.rtbw') else '3-4-5-dtz/'
+        dest=directory/name
+        tb_update(message='Verificando '+name+' · '+str(i+1)+'/'+str(len(entries)))
+        tb_download(TB_BASE+folder+name,dest,digest,1024*1024*1024)
+        with TB_LOCK:TB_STATE['files']=i+1;TB_STATE['bytes']+=dest.stat().st_size
+    tb_update(phase='reader',message='Instalando leitor offline verificado')
+    tb_reader_install()
+    # A larger already verified set must not be downgraded by a smaller installation.
+    old=tb_status()['complete_pieces']
+    if pieces>=old:
+        temp=directory/'verified.tmp'
+        temp.write_text(json.dumps({'pieces':pieces,'files':list(entries)}),encoding='utf-8')
+        os.replace(temp,directory/'verified.json')
+    engine.configure_tablebases(directory)
+    tb_update(phase='done',message='Syzygy local verificado; Stockfish usará as tabelas na próxima busca.')
+    return tb_status()
+
+def tb_start(pieces):
+    if type(pieces) is not int or pieces not in (3,4,5):raise ValueError('Conjunto inválido')
+    with TB_LOCK:
+        if TB_STATE['phase'] in ('manifest','download','reader','starting'):return dict(TB_STATE)
+        TB_STOP.clear();TB_STATE.update(phase='starting',message='Preparando instalação',files=0,total=0,bytes=0)
+        def run():
+            try:tb_install(pieces)
+            except InterruptedError:tb_update(phase='paused',message='Pausado. Arquivos concluídos serão reaproveitados.')
+            except Exception as exc:tb_update(phase='error',message=str(exc))
+        threading.Thread(target=run,name='CAISSA-Syzygy-installer',daemon=True).start()
+        return dict(TB_STATE)
+
+def tb_cancel():
+    TB_STOP.set()
+    return {'accepted':True}
+
+
 def study_tablebase(fen,online=False):
     engine.validate_fen(fen)
     parts=fen.split()
@@ -469,9 +607,11 @@ def study_tablebase(fen,online=False):
     directory=DATA/'syzygy'
     if not directory.is_dir():raise ValueError('Para consulta offline, coloque as tabelas Syzygy em '+str(directory))
     try:
+        reader=DATA/'syzygy-reader'
+        if reader.is_dir() and str(reader) not in sys.path:sys.path.insert(0,str(reader))
         import chess
         import chess.syzygy
-    except ImportError:raise ValueError('Consulta local requer o pacote python-chess (pip install python-chess)') from None
+    except ImportError:raise ValueError('Instale o conjunto Syzygy pelo gerenciador ou instale python-chess manualmente') from None
     board=chess.Board(fen)
     if not board.is_valid():raise ValueError('Posição ilegal')
     categories={-2:'loss',-1:'blessed-loss',0:'draw',1:'cursed-win',2:'win'}
@@ -603,6 +743,8 @@ class Handler(BaseHTTPRequestHandler):
         u=urlparse(self.path)
         try:
             if u.path=='/api/status': return self.reply(status())
+            if u.path=='/api/syzygy/status':return self.reply(tb_status())
+            if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
@@ -653,6 +795,9 @@ class Handler(BaseHTTPRequestHandler):
                 if size>2048: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
                 return self.reply(study_masters(d['fen'],d.get('token')) if self.path.endswith('/masters') else study_tablebase(d['fen'],d.get('online') is True))
+            if self.path in ('/api/syzygy/install','/api/syzygy/cancel'):
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(tb_start(d.get('pieces',5)) if self.path.endswith('/install') else tb_cancel())
             if self.path=='/api/analyze/cancel':
                 if size>2048:return self.send_error(413)
                 d=json.loads(self.rfile.read(size));return self.reply(engine.cancel_search(d['request_id']))
@@ -664,7 +809,7 @@ class Handler(BaseHTTPRequestHandler):
                 if size>8192: return self.send_error(413)
                 d=json.loads(self.rfile.read(size))
                 if self.path=='/api/update/config': updates.save_config(d.get('url',''));return self.reply({'ok':True})
-                return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3),d.get('skill',20)))
+                return self.reply(engine.analyze(d['fen'],d.get('depth',16),d.get('multipv',3),d.get('skill',20),d.get('request_id'),d.get('live') is True,d.get('continuous') is True,d.get('threads'),d.get('hash_mb')))
             if self.path!='/api/import': return self.send_error(404)
         except Exception as e: return self.reply({'error':str(e)},400)
         if not start_import(): return self.reply({'error':'Importação em andamento'},409)
@@ -674,6 +819,7 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
     AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
     if opts.port==8765: use_permanent_library()
+    if (DATA/'syzygy').is_dir():engine.configure_tablebases(DATA/'syzygy')
     if not DB.exists(): build(ROOT/'demo.csv',DB)
     if opts.import_file:
         import_job(opts.import_file); print(job); sys.exit(0 if job['phase']=='done' else 1)
