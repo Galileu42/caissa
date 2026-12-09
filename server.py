@@ -971,6 +971,28 @@ def live_request(path,accept,limit,ttl):
         LIVE_CACHE[path]=(time.monotonic(),raw)
         return raw
 
+
+def live_events():
+    raw=live_request('/api/broadcast?nb=30&live=true','application/x-ndjson',4*1024*1024,60)
+    events=[]
+    for line in raw.decode('utf-8').splitlines():
+        if not line.strip():continue
+        obj=json.loads(line)
+        if not isinstance(obj,dict):continue
+        tour=obj.get('tour') or {}
+        if not isinstance(tour,dict):continue
+        rounds=obj.get('rounds') or []
+        if not isinstance(rounds,list):continue
+        current=[x for x in rounds if isinstance(x,dict) and x.get('ongoing') is True and not x.get('finished')]
+        if not current:
+            default=obj.get('defaultRoundId')
+            current=[x for x in rounds if isinstance(x,dict) and x.get('id')==default and not x.get('finished')]
+        for rnd in current:
+            rid=rnd.get('id')
+            if isinstance(rid,str) and re.fullmatch(r'[A-Za-z0-9]{8}',rid):
+                events.append({'id':rid,'event':str(tour.get('name',''))[:200],'round':str(rnd.get('name',''))[:200]})
+    return {'rows':events[:100]}
+
 def live_round(id):
     if not isinstance(id,str) or not re.fullmatch(r'[A-Za-z0-9]{8}',id):raise ValueError('ID de rodada inválido')
     raw=live_request('/api/broadcast/round/'+id+'.pgn','application/x-chess-pgn',8*1024*1024,20)
@@ -999,6 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
+            if u.path=='/api/broadcast/events':return self.reply(live_events())
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
