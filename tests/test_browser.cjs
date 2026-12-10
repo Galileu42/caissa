@@ -6,9 +6,11 @@ const demo={id:'00sHx',fen:'q3k1nr/1pp1nQpp/3p4/1P2p3/4P3/B1PP1b2/B5PP/5K2 b k -
 try{for(let i=0;i<100;i++){try{if((await fetch('http://127.0.0.1:18765/api/status')).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
 browser=await chromium.launch({headless:true});const page=await browser.newPage();
 async function goNav(name){
- const control=page.locator('nav [data-nav='+name+']');
- if(!await control.isVisible())await page.locator('#moreNavButton').click();
- await control.click();
+ if(page.viewportSize().width<=850&&['academy','progress','settings'].includes(name)){
+  const more=page.locator('#moreNavButton');
+  if(await more.getAttribute('aria-expanded')!=='true')await more.click();
+ }
+ await page.locator('nav [data-nav='+name+']').click();
 }
 
 // Poll via Playwright's direct protocol evaluation rather than its string-eval
