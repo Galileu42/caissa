@@ -400,6 +400,39 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_round('[Round "4.2"]\n\n1. e4'),'4.2')
         self.assertEqual(server.library_round('1. e4'),'?')
 
+    def test_shared_moves_preserve_source_pgn_and_studies(self):
+        import chess
+        from contextlib import closing
+        game=chess.pgn.Game()
+        game.headers.update({'Event':'Fixture','Site':'Test','Date':'2026.12.01','Round':'1','White':'Alice','Black':'Bob','Result':'1/2-1/2'})
+        node=game
+        for _ in range(25):
+            for move in ('g1f3','g8f6','f3g1','f6g8'):
+                node=node.add_variation(chess.Move.from_uci(move))
+        pgn=game.accept(chess.pgn.StringExporter(headers=True,variations=False,comments=False))
+        other=pgn.replace('[Site "Test"]','[Site "Other"]')
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn),(1,0))
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(other),None,None,chess.pgn,server.LUMBRA_FOLDER,attribution=(server.LUMBRA_SOURCE,server.LUMBRA_LICENSE)),(1,0))
+        server.catalogue_batch(chess.pgn,False)
+        originals={row['id']:server.library_game(row['id'])['pgn'] for row in server.library_query({})['rows']}
+        gid=max(originals)
+        server.official_study_write({'id':gid,'pgn':originals[gid]})
+        self.assertEqual(server.catalogue_share_moves_batch(),2)
+        self.assertEqual(server.catalogue_share_moves_batch(),0)
+        with closing(server.game_library_conn()) as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_moves').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_pgn').fetchone()[0],2)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM games WHERE pgn=''").fetchone()[0],2)
+        self.assertEqual({i:server.library_game(i)['pgn'] for i in originals},originals)
+        self.assertEqual(server.official_study_read(gid)['pgn'],originals[gid])
+        grouped=server.library_query({'distinct':['1']})
+        self.assertEqual(grouped['total'],1)
+        self.assertEqual(grouped['rows'][0]['id'],gid)
+        self.assertEqual(grouped['rows'][0]['duplicate_count'],2)
+        out=io.BytesIO()
+        self.assertEqual(server.library_query({'folder':[server.LUMBRA_FOLDER]},export=out)['count'],1)
+        self.assertIn(b'CC BY-NC',out.getvalue())
+
     def test_display_duplicates(self):
         with patch.object(server,'broadcast_parser',return_value=chess.pgn):
             self.assertEqual(server.history_import({'pgn':PGN})['added'],1)

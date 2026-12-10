@@ -669,6 +669,15 @@ def game_library_conn():
     c.execute('PRAGMA synchronous=NORMAL')
     c.execute('CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, folder TEXT NOT NULL, white TEXT NOT NULL, black TEXT NOT NULL, event TEXT NOT NULL, date TEXT NOT NULL, result TEXT NOT NULL, pgn TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id)')
+    c.execute('CREATE TABLE IF NOT EXISTS game_shared_moves(key TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID')
+    c.execute('CREATE TABLE IF NOT EXISTS game_shared_pgn(game_id INTEGER PRIMARY KEY, key TEXT NOT NULL, header TEXT NOT NULL)')
+    c.execute('CREATE TABLE IF NOT EXISTS game_shared_cursor(id INTEGER PRIMARY KEY CHECK(id=1), through_id INTEGER NOT NULL)')
+    def full_pgn(gid,raw):
+        if raw:return raw
+        row=c.execute('SELECT r.header,b.body FROM game_shared_pgn r JOIN game_shared_moves b ON b.key=r.key WHERE r.game_id=?',(gid,)).fetchone()
+        if row is None:raise ValueError('PGN compartilhado ausente; verifique a integridade da biblioteca')
+        return row[0]+row[1]
+    c.create_function('full_pgn',2,full_pgn)
     return c
 
 def library_insert(body):
@@ -747,8 +756,8 @@ def library_fide_id(value):
 def library_fide_batch(parser,limit=200):
     with closing(game_library_conn()) as c:
         library_fide_schema(c)
-        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_fide),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
-        if not rows:rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_fide),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     batch=[]
     for row in rows:
         h=parser.read_headers(io.StringIO(row['pgn'])) or {}
@@ -875,8 +884,8 @@ def library_pace(headers):
 def library_pace_batch(parser,limit=200):
     with closing(game_library_conn()) as c:
         library_pace_schema(c)
-        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_pace),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
-        if not rows:rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE NOT EXISTS(SELECT 1 FROM catalogue_pace p WHERE p.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_pace),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE NOT EXISTS(SELECT 1 FROM catalogue_pace p WHERE p.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     batch=[(r['id'],library_pace(parser.read_headers(io.StringIO(r['pgn'])) or {})) for r in rows]
     if batch:
         with closing(game_library_conn()) as c:
@@ -892,7 +901,7 @@ def library_round(pgn):
 def library_add_rounds(c,rows):
     if rows:
         ids=[r['id'] for r in rows]
-        values={r['id']:library_round(r['pgn']) for r in c.execute('SELECT id,pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
+        values={r['id']:library_round(r['pgn']) for r in c.execute('SELECT id,full_pgn(id,pgn) pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
         for r in rows:r['round']=values.get(r['id'],'?')
     return rows
 
@@ -928,7 +937,7 @@ def library_event_filters(q,where,args):
         prefix=month.replace('-','.')
         where.append('g.date>=? AND g.date<?');args.extend([prefix+'.',prefix+'.~'])
     round_name=q.get('round',[''])[0].strip()[:100]
-    if round_name:where.append('pgn_round(g.pgn)=?');args.append(round_name)
+    if round_name:where.append('pgn_round(full_pgn(g.id,g.pgn))=?');args.append(round_name)
 
 
 LIBRARY_COMPLETE_DATE="g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'"
@@ -1009,7 +1018,19 @@ def library_query(q,export=None):
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
         distinct=q.get('distinct',['0'])[0]=='1'
         fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
-        if distinct:
+        if distinct and not where:
+            # Use the signature index to find a representative, without sorting
+            # the entire library into window-function partitions.
+            canonical=(" WHERE CASE WHEN m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+
+                " THEN g.id=(SELECT x.id FROM catalogue_meta z JOIN games x ON x.id=z.game_id "
+                "LEFT JOIN official_studies xs ON xs.game_id=x.id LEFT JOIN catalogue_analyses xa ON xa.game_id=x.id "
+                "WHERE z.signature=m.signature AND x.date=g.date ORDER BY (xs.game_id IS NOT NULL) DESC,"
+                "(xa.game_id IS NOT NULL) DESC,x.id LIMIT 1) ELSE 1 END")
+            if export is not None:
+                return library_export_write(c,'SELECT g.id'+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
+            total=c.execute('SELECT COUNT(*)'+base+canonical,args).fetchone()[0]
+            rows=[dict(x) for x in c.execute('SELECT '+fields+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        elif distinct:
             grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
             matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL) DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
             sort={'recent':'date DESC,id DESC','oldest':'date ASC,id ASC','rating':'MIN(wr,br) DESC,date DESC,id DESC','imported':'id DESC'}[q.get('sort',['imported'])[0]]
@@ -1024,6 +1045,12 @@ def library_query(q,export=None):
             total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         library_add_rounds(c,rows)
+        if distinct:
+            for item in rows:
+                match=c.execute("SELECT signature FROM catalogue_meta WHERE game_id=? AND plies>0 AND length(signature)=64",(item['id'],)).fetchone()
+                if match and re.fullmatch(r'\d{4}\.\d{2}\.\d{2}',item['date']):
+                    count=c.execute('SELECT COUNT(*) FROM catalogue_meta z JOIN games x ON x.id=z.game_id WHERE z.signature=? AND x.date=?',(match[0],item['date'])).fetchone()[0]
+                    if count>1:item.update(duplicate_signature=match[0],duplicate_count=count)
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
 
@@ -1038,7 +1065,7 @@ def library_export_write(c,selected,args,q,out):
     while True:
         ids=[r[0] for r in cursor.fetchmany(100)]
         if not ids:break
-        rows={r['id']:r['pgn'] for r in c.execute('SELECT id,pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
+        rows={r['id']:r['pgn'] for r in c.execute('SELECT id,full_pgn(id,pgn) pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
         block=b''.join((rows[i].rstrip()+'\n\n').encode('utf-8') for i in ids)
         if count%1000==0:library_require_space(len(block))
         out.write(block);count+=len(ids);written+=len(block)
@@ -1049,6 +1076,7 @@ def library_game(id):
         row=c.execute('SELECT * FROM games WHERE id=?',(int(id),)).fetchone()
         if row is None:raise ValueError('Partida não encontrada')
         result=dict(row)
+        result['pgn']=c.execute('SELECT full_pgn(id,pgn) FROM games WHERE id=?',(int(id),)).fetchone()[0]
         result['round']=library_round(result['pgn'])
         return result
 
@@ -1918,7 +1946,7 @@ def library_positions(body):
                 [catalogue_key(board)]+args).fetchall()
         else:
             rows=c.execute(
-                'SELECT '+fields+',0 AS has_index,NULL ply,g.pgn FROM games g'+scope+' ORDER BY g.id LIMIT 201',
+                'SELECT '+fields+',0 AS has_index,NULL ply,full_pgn(g.id,g.pgn) pgn FROM games g'+scope+' ORDER BY g.id LIMIT 201',
                 args).fetchall()
         indexed_matches=library_add_rounds(c,[
             {key:row[key] for key in row.keys() if key not in ('has_index','pgn')}
@@ -2228,8 +2256,8 @@ def catalogue_batch(parser,positions=False,limit=100):
     target='catalogue_indexed' if positions else 'catalogue_meta'
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
-        if not rows:rows=c.execute('SELECT g.id,g.white,g.black,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,g.white,g.black,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,g.white,g.black,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     if not rows:return 0
     meta=[];keys=[];done=[]
     for row in rows:
@@ -2246,6 +2274,42 @@ def catalogue_batch(parser,positions=False,limit=100):
                 c.executemany('INSERT OR IGNORE INTO catalogue_positions VALUES(?,?,?,?)',keys)
                 c.executemany('INSERT OR IGNORE INTO catalogue_indexed VALUES(?)',done)
     return len(rows)
+
+def catalogue_share_moves_batch(limit=100):
+    """Lossless physical deduplication of large identical mainlines.
+    Retain every source's headers, licence, game ID, studies and analysis.
+    Scan incrementally and commit atomically; legacy plain PGNs remain readable.
+    """
+    import hashlib
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        with c:
+            c.execute('INSERT OR IGNORE INTO game_shared_cursor VALUES(1,0)')
+            through=c.execute('SELECT through_id FROM game_shared_cursor WHERE id=1').fetchone()[0]
+            seeds=c.execute("SELECT g.id,g.date,m.signature FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.game_id>? ORDER BY m.game_id LIMIT ?",(through,limit)).fetchall()
+            groups={(r['signature'],r['date']) for r in seeds if len(r['signature'])==64 and re.fullmatch(r'\d{4}\.\d{2}\.\d{2}',r['date'])}
+            for signature,date in groups:
+                # Bound memory even for heavily duplicated records.
+                copies=c.execute('SELECT g.id,g.pgn FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.signature=? AND g.date=? ORDER BY g.id LIMIT 201',(signature,date)).fetchall()
+                if not 2<=len(copies)<=200:continue
+                bodies={}
+                for row in copies:
+                    if row['pgn']:
+                        header,sep,body=row['pgn'].partition('\n\n')
+                        if sep and len(body.encode('utf-8'))>=300:
+                            bodies.setdefault(body,[]).append((row['id'],header+sep))
+                for body,entries in bodies.items():
+                    key=hashlib.sha256(body.encode('utf-8')).hexdigest()
+                    prior=c.execute('SELECT body FROM game_shared_moves WHERE key=?',(key,)).fetchone()
+                    if prior is not None and prior[0]!=body:raise ValueError('Identidade de lances conflitante')
+                    if len(entries)<2 and prior is None:continue
+                    c.execute('INSERT OR IGNORE INTO game_shared_moves VALUES(?,?)',(key,body))
+                    for gid,header in entries:
+                        c.execute('INSERT INTO game_shared_pgn VALUES(?,?,?)',(gid,key,header))
+                        c.execute("UPDATE games SET pgn='' WHERE id=?",(gid,))
+            if seeds:c.execute('UPDATE game_shared_cursor SET through_id=? WHERE id=1',(seeds[-1]['id'],))
+        return len(seeds)
+
 
 def library_search_indexes(c):
     # Build once in the catalogue worker, not in the UI request path.
@@ -2280,6 +2344,7 @@ def catalogue_loop():
                 n+=library_fide_batch(parser) if identities else 0
                 n+=library_pace_batch(parser) if pace_pending else 0
             else:n=p=0
+            n+=catalogue_share_moves_batch()
             with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
             CAT_WAKE.wait(.5 if n or p else 30)
         except Exception as exc:
@@ -2508,7 +2573,7 @@ def catalogue_exercises():
     parser=broadcast_parser()
     with closing(game_library_conn()) as c:
         catalogue_analysis_schema(c)
-        rows=c.execute('SELECT g.pgn,g.white,g.black,a.payload FROM catalogue_analyses a JOIN games g ON g.id=a.game_id ORDER BY a.saved DESC LIMIT 50').fetchall()
+        rows=c.execute('SELECT full_pgn(g.id,g.pgn) pgn,g.white,g.black,a.payload FROM catalogue_analyses a JOIN games g ON g.id=a.game_id ORDER BY a.saved DESC LIMIT 50').fetchall()
     result={}
     for row in rows:
         game=parser.read_game(io.StringIO(row['pgn']))
@@ -2544,11 +2609,11 @@ def _catalogue_backup(full=False):
         with closing(game_library_conn()) as c:
             catalogue_schema(c)
             c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
-            studies=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn original,s.pgn study FROM official_studies s JOIN games g ON g.id=s.game_id')]
-            collections=[dict(r) for r in c.execute('SELECT c.name,g.digest,g.folder,g.pgn FROM catalogue_collections c JOIN games g ON g.id=c.game_id')]
+            studies=[dict(r) for r in c.execute('SELECT g.digest,g.folder,full_pgn(g.id,g.pgn) original,s.pgn study FROM official_studies s JOIN games g ON g.id=s.game_id')]
+            collections=[dict(r) for r in c.execute('SELECT c.name,g.digest,g.folder,full_pgn(g.id,g.pgn) pgn FROM catalogue_collections c JOIN games g ON g.id=c.game_id')]
             watches=[dict(r) for r in c.execute('SELECT fen,label,created FROM catalogue_watch')]
             catalogue_analysis_schema(c)
-            analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,g.pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
+            analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,full_pgn(g.id,g.pgn) pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
         temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
     if not full:
         for old in sorted(folder.glob('studies-*.json'),reverse=True)[14:]:old.unlink(missing_ok=True)
@@ -2782,7 +2847,7 @@ def catalogue_restore(body):
             ids={}
             for digest,row in prepared.items():
                 before=c.total_changes;c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(digest,*row));restored['games']+=c.total_changes-before
-                g=c.execute('SELECT id,folder,pgn FROM games WHERE digest=?',(digest,)).fetchone()
+                g=c.execute('SELECT id,folder,full_pgn(id,pgn) pgn FROM games WHERE digest=?',(digest,)).fetchone()
                 if g and g['folder']==row[0] and g['pgn']==row[-1]:ids[digest]=g['id']
             for x in d.get('studies',[]):
                 gid=ids.get(x['digest']);pgn=x.get('study')
