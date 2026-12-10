@@ -104,3 +104,8 @@ console.log('Nested PGN import/export and strategic features OK');}
  const h=Array.from({length:6},(_,i)=>({ok:i<2,puzzle:{themes:'fork fork pin'}}));a.equal(T.skillReport(h)[0].n,6);a.equal(T.skillReport(h)[0].accuracy,33);
  console.log('Repertoire PGN roundtrip and skill diagnostics OK');
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict');
+ a.equal(T.positionPhase(C,C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')),'Abertura');
+ a.equal(T.positionPhase(C,C.parse('7k/8/5K2/8/8/8/8/3Q4 w - - 0 1')),'Final');
+}

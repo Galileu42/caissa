@@ -241,6 +241,9 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({'fide':['123456']})['total'],2)
         self.assertEqual(server.library_query({'fide':['654321']})['total'],1)
         self.assertEqual(server.library_fide_players({'q':['123456']})['rows'][0]['games'],2)
+        profile=server.catalogue_player({'fide':['123456']})
+        self.assertEqual(profile['results']['white']['wins'],2)
+        self.assertEqual(set(profile['aliases']),{'Same Name','Alias, Player'})
         with patch.object(server,'broadcast_parser',return_value=chess.pgn):
             board=chess.Board()
             board.push_san('e4')

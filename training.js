@@ -836,3 +836,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  function report(){panel.replaceChildren(el('h3','Prioridades de treinamento'),el('p','Últimas 500 tentativas avaliadas · mínimo de 5 por tema.','muted'));const rows=Training.skillReport(stats.history).filter(r=>labels[r.tag]&&!['master','masterVsMaster','superGM'].includes(r.tag)).slice(0,5);if(!rows.length){panel.append(el('p','Resolva mais exercícios para receber sugestões.'));return}for(const r of rows){const line=el('div','','skill-priority-row'),info=el('div');info.append(el('strong',themeName(r.tag)),el('small',r.accuracy+'% · '+r.ok+'/'+r.n+' sem ajuda','muted'));const b=el('button','Treinar');b.type='button';b.onclick=()=>{selected.clear();selected.add(r.tag);selectedChips();showPage('train');selectTrainingTab('filters');$('configMsg').textContent='Tema recomendado: '+themeName(r.tag)+'. Escolha a quantidade e inicie.'};line.append(info,b);panel.append(line)}}
  const oldRender=academyRender;academyRender=function(){oldRender();report()};report();
 });
+
+// Heuristic phase indicator, not a claim about the optimal strategy.
+(function(root){root.Training.positionPhase=function(C,p){
+ const material=p.b.reduce((n,x)=>n+({q:4,r:2,b:1,n:1}[x.toLowerCase()]||0),0);
+ return material<=8?'Final':p.full<=12&&material>=20?'Abertura':'Meio-jogo';
+}})(typeof window!=='undefined'?window:globalThis);

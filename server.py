@@ -684,6 +684,7 @@ def library_fide_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS catalogue_fide(game_id INTEGER PRIMARY KEY, white_id TEXT NOT NULL, black_id TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS fide_white ON catalogue_fide(white_id,game_id)')
     c.execute('CREATE INDEX IF NOT EXISTS fide_black ON catalogue_fide(black_id,game_id)')
+    c.execute('CREATE TRIGGER IF NOT EXISTS fide_game_delete AFTER DELETE ON games BEGIN DELETE FROM catalogue_fide WHERE game_id=OLD.id; END')
 
 def library_fide_id(value):
     return value if isinstance(value,str) and re.fullmatch(r'[1-9][0-9]{2,11}',value) else ''
@@ -691,7 +692,8 @@ def library_fide_id(value):
 def library_fide_batch(parser,limit=200):
     with closing(game_library_conn()) as c:
         library_fide_schema(c)
-        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_fide),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     batch=[]
     for row in rows:
         h=parser.read_headers(io.StringIO(row['pgn'])) or {}
@@ -1665,21 +1667,33 @@ def catalogue_collections():
 
 def catalogue_player(q):
     name=catalogue_name(q.get('name',[''])[0][:200])
-    if not name:raise ValueError('Informe o nome exato conforme o PGN')
+    exact=q.get('exact',[''])[0][:200];fide=q.get('fide',[''])[0]
+    if fide and not library_fide_id(fide):raise ValueError('ID FIDE inválido')
+    if not (name or exact or fide):raise ValueError('Selecione um jogador')
     color=q.get('color',['all'])[0]
     if color not in ('all','white','black'):raise ValueError('Cor inválida')
-    expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color];args=[name]*(2 if color=='all' else 1)
-    with closing(game_library_conn()) as c:
-        catalogue_schema(c)
-        rows=c.execute('SELECT CASE WHEN m.wn=? THEN 1 ELSE 0 END AS white,g.result,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE '+expr+' GROUP BY 1,g.result',[name]+args).fetchall()
-        openings=[dict(x) for x in c.execute("SELECT m.eco,m.opening,COUNT(*) n FROM catalogue_meta m WHERE "+expr+" AND m.eco<>'' GROUP BY m.eco,m.opening ORDER BY n DESC LIMIT 20",args)]
-        years=[dict(x) for x in c.execute('SELECT m.year,ROUND(AVG(CASE WHEN m.wn=? THEN m.wr ELSE m.br END),1) rating,COUNT(CASE WHEN m.wn=? THEN m.wr ELSE m.br END) rated FROM catalogue_meta m WHERE '+expr+' AND m.year IS NOT NULL GROUP BY m.year ORDER BY m.year',[name,name]+args)]
+    own={'white':'f.white_id','black':'f.black_id'} if fide else {'white':'g.white','black':'g.black'} if exact else {'white':'m.wn','black':'m.bn'}
+    value=fide or exact or name
+    source=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id WHERE '+('g.folder IN '+CAT_SQL)+' AND '
     result={'white':{'wins':0,'draws':0,'losses':0,'unknown':0},'black':{'wins':0,'draws':0,'losses':0,'unknown':0}}
-    for x in rows:
-        key='white' if x['white'] else 'black';r=x['result']
-        outcome='draws' if r=='1/2-1/2' else 'wins' if r==('1-0' if x['white'] else '0-1') else 'losses' if r in ('1-0','0-1') else 'unknown'
-        result[key][outcome]+=x['n']
-    return {'name':name,'results':result,'openings':openings,'years':years,'scope':'Partidas indexadas no acervo local; não é histórico oficial de ratings FIDE.'}
+    opening_counts={};year_counts={};aliases=set()
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c);library_fide_schema(c)
+        for side in ('white','black'):
+            if color not in ('all',side):continue
+            where=source+own[side]+'=?'
+            for r in c.execute('SELECT g.result,COUNT(*) n'+where+' GROUP BY g.result',(value,)):
+                outcome='draws' if r['result']=='1/2-1/2' else 'wins' if r['result']==('1-0' if side=='white' else '0-1') else 'losses' if r['result'] in ('1-0','0-1') else 'unknown'
+                result[side][outcome]+=r['n']
+            aliases.update(r[0] for r in c.execute('SELECT DISTINCT g.'+side+where+' LIMIT 100',(value,)))
+            for r in c.execute("SELECT m.eco,m.opening,COUNT(*) n"+where+" AND m.eco<>'' GROUP BY m.eco,m.opening",(value,)):
+                k=(r['eco'],r['opening']);opening_counts[k]=opening_counts.get(k,0)+r['n']
+            col='m.wr' if side=='white' else 'm.br'
+            for r in c.execute('SELECT m.year,SUM('+col+') total,COUNT('+col+') rated'+where+' AND m.year IS NOT NULL GROUP BY m.year',(value,)):
+                n,total=year_counts.get(r['year'],(0,0));year_counts[r['year']]=(n+r['rated'],total+(r['total'] or 0))
+    openings=[{'eco':k[0],'opening':k[1],'n':n} for k,n in sorted(opening_counts.items(),key=lambda item:(-item[1],item[0]))[:20]]
+    years=[{'year':y,'rating':round(total/n,1) if n else None,'rated':n} for y,(n,total) in sorted(year_counts.items())]
+    return {'name':value,'aliases':sorted(aliases),'results':result,'openings':openings,'years':years,'scope':'Acervo local; aberturas e ratings dependem dos metadados indexados. IDs são declarações dos PGNs, não certificação FIDE.'}
 
 def catalogue_board(fen):
     if not isinstance(fen,str) or len(fen)>150:raise ValueError('FEN inválida')
@@ -1691,16 +1705,19 @@ def catalogue_board(fen):
 
 def catalogue_explorer(body):
     b=catalogue_board(body.get('fen'));key=catalogue_key(b)
-    name=catalogue_name(str(body.get('name',''))[:200]);color=body.get('color','all')
+    name=catalogue_name(str(body.get('name',''))[:200]);exact=str(body.get('exact',''))[:200];fide=body.get('fide','');color=body.get('color','all')
     if color not in ('all','white','black'):raise ValueError('Cor inválida')
+    if fide and not library_fide_id(fide):raise ValueError('ID FIDE inválido')
     where="p.k=? AND p.next_move<>''";args=[key]
-    if name:
-        expr={'white':'m.wn=?','black':'m.bn=?','all':'(m.wn=? OR m.bn=?)'}[color]
-        where+=' AND '+expr;args.extend([name]*(2 if color=='all' else 1))
+    value=fide or exact or name
+    if value:
+        w,b=('fi.white_id','fi.black_id') if fide else ('g.white','g.black') if exact else ('m.wn','m.bn')
+        expr={'white':w+'=?','black':b+'=?','all':'('+w+'=? OR '+b+'=?)'}[color]
+        where+=' AND '+expr;args.extend([value]*(2 if color=='all' else 1))
     with closing(game_library_conn()) as c:
-        catalogue_schema(c)
+        catalogue_schema(c);library_fide_schema(c)
         # Use first occurrence in each game so repetitions do not inflate counts.
-        rows=[dict(r) for r in c.execute("WITH first AS (SELECT game_id,MIN(ply) ply FROM catalogue_positions WHERE k=? GROUP BY game_id) SELECT p.next_move uci,COUNT(*) n,SUM(g.result='1-0') white,SUM(g.result='1/2-1/2') draws,SUM(g.result='0-1') black FROM first f JOIN catalogue_positions p ON p.game_id=f.game_id AND p.ply=f.ply JOIN games g ON g.id=p.game_id JOIN catalogue_meta m ON m.game_id=g.id WHERE "+where+" GROUP BY p.next_move ORDER BY n DESC LIMIT 30",[key]+args)]
+        rows=[dict(r) for r in c.execute("WITH first AS (SELECT game_id,MIN(ply) ply FROM catalogue_positions WHERE k=? GROUP BY game_id) SELECT p.next_move uci,COUNT(*) n,SUM(g.result='1-0') white,SUM(g.result='1/2-1/2') draws,SUM(g.result='0-1') black FROM first f JOIN catalogue_positions p ON p.game_id=f.game_id AND p.ply=f.ply JOIN games g ON g.id=p.game_id JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide fi ON fi.game_id=g.id WHERE "+where+" GROUP BY p.next_move ORDER BY n DESC LIMIT 30",[key]+args)]
     return {'moves':rows,'source':'Índice local (cobertura parcial até concluir a indexação)'}
 
 def catalogue_pattern(board,mode):
@@ -1760,6 +1777,12 @@ def catalogue_analysis_save(body):
     with closing(game_library_conn()) as c:
         with c:
             catalogue_analysis_schema(c)
+            if body.get('automatic') is True:
+                prior=c.execute('SELECT identity,payload FROM catalogue_analyses WHERE game_id=?',(gid,)).fetchone()
+                if prior and prior['identity']==identity:
+                    previous=json.loads(prior['payload'])
+                    if len(previous)==len(scores) and any(a['lines'][0]['depth']>b['lines'][0]['depth'] for a,b in zip(previous,scores)):
+                        return {'saved':False,'kept':True}
             c.execute('INSERT INTO catalogue_analyses VALUES(?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET identity=excluded.identity,payload=excluded.payload,saved=excluded.saved',(gid,identity,payload,int(time.time())))
     return {'saved':True}
 
