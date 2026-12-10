@@ -680,6 +680,45 @@ def library_search_name(name):
     import unicodedata
     return catalogue_name(''.join(ch for ch in unicodedata.normalize('NFKD',name) if not unicodedata.combining(ch)))
 
+def fide_registry_import(path,month):
+    """Import trusted local official FIDE XML; do not mix registry with PGN metadata."""
+    import xml.etree.ElementTree as ET
+    if not re.fullmatch(r'\d{4}-(0[1-9]|1[0-2])',month or ''):raise ValueError('Informe o mês da lista AAAA-MM')
+    if path.stat().st_size>2*1024**3:raise ValueError('XML excede 2 GiB')
+    def rating(h,*keys):
+        for k in keys:
+            v=catalogue_rating(h.get(k))
+            if v:return v
+        return None
+    with closing(sqlite3.connect(DATA/'fide-registry.sqlite',timeout=30)) as c:
+        with c:
+            c.execute('CREATE TABLE IF NOT EXISTS fide_registry(id TEXT NOT NULL,month TEXT NOT NULL,name TEXT NOT NULL,federation TEXT,title TEXT,standard INTEGER,rapid INTEGER,blitz INTEGER,PRIMARY KEY(id,month)) WITHOUT ROWID')
+            c.execute('DELETE FROM fide_registry WHERE month=?',(month,))
+            count=0
+            iterator=ET.iterparse(path,events=('start','end'))
+            _,root=next(iterator)
+            for event,node in iterator:
+                if event!='end' or node.tag!='player':continue
+                h={x.tag:(x.text or '').strip() for x in node}
+                pid=library_fide_id(h.get('fideid'));name=h.get('name','')[:200]
+                if pid and name:
+                    c.execute('INSERT OR REPLACE INTO fide_registry VALUES(?,?,?,?,?,?,?,?)',(pid,month,name,(h.get('country') or h.get('federation') or '')[:8],(h.get('title') or h.get('w_title') or '')[:16],rating(h,'rating','standard_rating'),rating(h,'rapid_rating'),rating(h,'blitz_rating')))
+                    count+=1
+                    if count>3000000:raise ValueError('Lista excede três milhões de registros')
+                node.clear()
+                root.clear()
+            if not count:raise ValueError('Nenhum jogador FIDE reconhecido; confira o XML oficial')
+    return count
+
+def fide_registry_profile(pid):
+    if not library_fide_id(pid):raise ValueError('ID FIDE inválido')
+    path=DATA/'fide-registry.sqlite'
+    if not path.exists():return {'rows':[],'source':'Lista FIDE local não importada'}
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=5)) as c:
+        c.row_factory=sqlite3.Row
+        rows=[dict(r) for r in c.execute('SELECT * FROM fide_registry WHERE id=? ORDER BY month DESC LIMIT 120',(pid,))]
+    return {'rows':rows,'source':'Listas mensais FIDE importadas localmente'}
+
 def library_fide_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS catalogue_fide(game_id INTEGER PRIMARY KEY, white_id TEXT NOT NULL, black_id TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS fide_white ON catalogue_fide(white_id,game_id)')
@@ -2048,6 +2087,7 @@ class Handler(BaseHTTPRequestHandler):
                 from launcher import startup_shortcut
                 return self.reply(startup_shortcut())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
+            if u.path=='/api/library/fide-profile':return self.reply(fide_registry_profile(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/library/fide':return self.reply(library_fide_players(parse_qs(u.query)))
             if u.path=='/api/library/players':return self.reply(library_players(parse_qs(u.query)))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
@@ -2169,9 +2209,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({'ok':True})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--import-fide-xml',type=Path); parser.add_argument('--fide-month'); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
     AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
     if opts.port==8765: use_permanent_library()
+    if opts.import_fide_xml:
+        print(fide_registry_import(opts.import_fide_xml,opts.fide_month),'registros FIDE importados');sys.exit(0)
     if opts.import_historic:
         added,rejected=historic_local_import(opts.import_historic,opts.lumbra_noncommercial)
         print(f'{added} adicionadas, {rejected} ignoradas');sys.exit(0)

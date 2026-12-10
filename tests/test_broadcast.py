@@ -41,6 +41,19 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({'pace':['rapid']})['total'],1)
         self.assertEqual(server.library_query({'pace':['blitz']})['total'],0)
 
+    def test_fide_registry_import(self):
+        path=Path(self.temp.name)/'list.xml'
+        path.write_text('<playerslist><player><fideid>123456</fideid><name>Alice</name><country>BRA</country><title>FM</title><rating>2300</rating><rapid_rating>2200</rapid_rating><blitz_rating>2100</blitz_rating></player><player><fideid>999999</fideid><name>Bob</name></player></playerslist>')
+        self.assertEqual(server.fide_registry_import(path,'2026-11'),2)
+        self.assertEqual(server.fide_registry_import(path,'2026-12'),2)
+        rows=server.fide_registry_profile('123456')['rows']
+        self.assertEqual([x['month'] for x in rows],['2026-12','2026-11'])
+        self.assertEqual(rows[0]['federation'],'BRA')
+        self.assertEqual(rows[0]['standard'],2300)
+        path.write_text('<playerslist/>')
+        with self.assertRaises(ValueError):server.fide_registry_import(path,'2026-12')
+        self.assertEqual(len(server.fide_registry_profile('123456')['rows']),2)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

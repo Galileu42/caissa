@@ -899,3 +899,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Finais: teste de um lance com WDL local Syzygy, considerando perspectiva do adversário e atualizando FSRS. Não comprova domínio de partida inteira nem otimalidade DTZ.
 - Explicação adicional sobre variação da mobilidade legal estimada.
 - Novo código isolado em src/study_tools.js, integrado ao training.js pelo script scripts/bundle_study_tools.py; código legado ainda precisa de modularização.
+
+
+### CAISSA 1.28 — cadastro FIDE e benchmark do acervo
+- Baixe a lista combinada XML oficial em https://ratings.fide.com/download_lists.phtml , extraia o XML e execute, com o Caissa fechado, `python server.py --import-fide-xml lista.xml --fide-month AAAA-MM`. Informe o mês real da publicação. As listas mensais ficam em banco separado com nome, título, federação e ratings quando disponíveis. O perfil é consultado pelo ID declarado no PGN; não há correspondência automática por nome, importação automática ou verificação de autenticidade do arquivo. Histórico depende das listas efetivamente importadas. A fonte não é redistribuída.
+- No checkout do código, `python scripts/benchmark_real_library.py "caminho/games.sqlite" --player "Carlsen, Magnus"` mede consultas reais em modo somente leitura. Não grava no banco, não exporta nomes, e não mede análise do motor nem importação de PGN. O acervo do usuário não está disponível ao CI.
