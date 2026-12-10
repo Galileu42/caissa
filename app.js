@@ -1538,6 +1538,35 @@ CaissaLab();
  },2500);
 })();
 
+// Unified downloads: lightweight polling only while visible or active.
+(function(){
+ const panel=el('section','','storage-location download-center');panel.id='downloadCenter';
+ const list=el('div','','download-center-list'),summary=el('p','','muted');
+ panel.append(el('h3','Central de downloads'),summary,list);
+ $('settingsLibrary').prepend(panel);
+ const shortcut=el('button','Downloads','nav-downloads');shortcut.type='button';shortcut.onclick=()=>{showPage('settings');selectSectionTab('settings','settingsLibrary');panel.scrollIntoView({block:'start'});void refresh()};
+ const home=$('homeSetup');if(home)home.before(shortcut);
+ const sources=[['monthly','Lichess Broadcast','download_bytes','download_total'],['historic','Histórico Figshare','bytes','total_bytes'],['lumbra','Lumbra · arquivo local','bytes','total_bytes'],['tables','Syzygy · arquivo atual','file_bytes','file_total'],['puzzles','Base tática','bytes','total'],['engine','Stockfish','bytes','total'],['update','Atualização do Caissa','bytes','total']];
+ const samples=new Map();let busy=false,active=false;
+ function state(key,d){return key==='monthly'?d.phase==='running': ['starting','metadata','manifest','download','upload','import','indexing','verify','reader'].includes(d.phase)}
+ async function refresh(){if(busy)return;busy=true;
+  try{const snapshot=await api('/api/downloads/status'),now=Date.now();let n=0;const rows=[];
+   for(const [key,name,b,t] of sources){
+    const d=snapshot[key]||{},running=state(key,d);if(running)n++;
+    const transferring=(key==='monthly'?d.stage==='download':d.phase==='download'||d.phase==='upload'),bytes=Number(d[b])||0,total=Number(d[t])||0,prior=samples.get(key);
+    let rate=0;if(transferring&&prior&&prior.total===total&&bytes>=prior.bytes&&now>prior.now)rate=(bytes-prior.bytes)*1000/(now-prior.now);
+    if(transferring)samples.set(key,{bytes,total,now});else samples.delete(key);
+    const row=el('div','','download-center-row'),head=el('div','','download-center-head');head.append(el('strong',name),el('span',transferring&&downloadPercent(bytes,total)||({done:'Concluído',paused:'Pausado',error:'Falha',idle:'Inativo',import:'Importando',verify:'Verificando'}[d.phase]|| (running?'Em andamento':'Inativo'))));row.append(head);
+    if(transferring&&total){const meter=el('progress');meter.max=total;meter.value=Math.min(total,bytes);meter.setAttribute('aria-label',name+' · progresso');row.append(meter)}
+    if(transferring&&key!=='engine'){let line=downloadAmount(bytes,total);if(rate>0){line+=' · '+(rate/1048576).toFixed(1)+' MiB/s';if(total>bytes){const seconds=Math.ceil((total-bytes)/rate);line+=' · ~'+(seconds>=60?Math.ceil(seconds/60)+' min':seconds+' s')+' restantes neste arquivo'}}row.append(el('small',line,'muted'))}
+    row.append(el('small',d.message||'Sem transferência ativa.','muted'));rows.push(row);
+   }
+   active=n>0;shortcut.textContent=active?'Downloads ('+n+')':'Downloads';summary.textContent=n?n+' operação(ões) em andamento. Tempo restante aproximado por arquivo.':'Nenhuma transferência ativa.';list.replaceChildren(...rows);
+  }catch(e){summary.textContent='Não foi possível consultar os downloads: '+e.message}finally{busy=false}
+ }
+ setInterval(()=>{if(active||!panel.closest('.page')?.hidden||!home?.closest('.page')?.hidden)void refresh()},3000);void refresh();
+})();
+
 // Keep frequent destinations in view and put the remaining navigation in one disclosure.
 const mainNav=document.querySelector('.sidebar nav'),compactNav=matchMedia('(max-width:850px)');
 const moreNav=el('div','','nav-more'),moreNavPanel=el('div','','nav-more-panel'),moreNavButton=el('button','','nav-more-button');

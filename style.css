@@ -881,3 +881,5 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .training-launch button{min-height:44px}
 .training-launch #configMsg{margin:0}
 .training-launch #configMsg:empty{display:none}
+
+.download-center-list{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}.download-center-row{border:1px solid var(--border,#7775);border-radius:.6rem;padding:.75rem;min-width:0;display:grid;gap:.4rem}.download-center-head{display:flex;justify-content:space-between;align-items:center;gap:.75rem}.download-center-row progress{width:100%}.download-center-row small{overflow-wrap:anywhere}.nav-downloads{margin:.5rem 0}.review-coach select{max-width:100%}

@@ -162,3 +162,13 @@ console.log('Nested PGN import/export and strategic features OK');}
  assert.match(T.positionalIdeas(C,q)[0],/xeque/);
 }
 function TrainingForPositionTest(){return require('./training.js')}
+
+{
+ const p=C.parse('4k3/8/8/3N4/2P5/8/8/4K3 w - - 0 20');
+ const z=T.positionalProfile(C,p);assert(z.outposts.includes('d5'));assert(!z.exposed.length);
+ const q=C.parse('4k3/2p5/8/3N4/2P5/8/8/4K3 w - - 0 20');assert(!T.positionalProfile(C,q).outposts.includes('d5'));
+ const r=C.parse('4k3/8/4r3/8/4Q3/8/8/4K3 w - - 0 20');assert(T.positionalProfile(C,r).exposed.some(x=>x.square==='e4'));
+ const now=Date.parse('2026-12-10T00:00:00Z'),history=Array.from({length:6},(_,i)=>({time:new Date(now-i*1000).toISOString(),ok:i===0,puzzle:{id:String(i),themes:'defensiveMove'}}));
+ const plan=T.adaptiveCoachPlan([...history,history[0]],60,now);assert.equal(plan.distinct,6);assert.equal(plan.skills.find(x=>x.name==='Defesa').accuracy,17);assert.equal(plan.plan[0].name,'Defesa');assert.equal(plan.plan.reduce((n,x)=>n+x.minutes,0),60);assert.equal(T.adaptiveCoachPlan([],15,now).plan.reduce((n,x)=>n+x.minutes,0),15);
+ console.log('Positional profile: pawn-supported outposts, challenges, exposed pieces; adaptive plan distinct samples and budget OK');
+}

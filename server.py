@@ -1199,6 +1199,15 @@ def broadcast_enabled(c):
     return bool(row and row[0])
 
 
+def downloads_snapshot():
+    """Lightweight status: no count(*) or access to the game database."""
+    with BROADCAST_LOCK:monthly=dict(BROADCAST_STATE)
+    with HIST_LOCK:historic=dict(HIST_STATE)
+    with LUMBRA_LOCK:lumbra=dict(LUMBRA_STATE)
+    with TB_LOCK:tables=dict(TB_STATE)
+    with LOCK:puzzles=dict(job)
+    return {'monthly':monthly,'historic':historic,'lumbra':lumbra,'tables':tables,'puzzles':puzzles,'engine':dict(engine.INSTALL_STATE),'update':updates.download_status()}
+
 def broadcast_status():
     with BROADCAST_LOCK:
         result=dict(BROADCAST_STATE)
@@ -2964,6 +2973,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/startup':
                 from launcher import startup_shortcut
                 return self.reply(startup_shortcut())
+            if u.path=='/api/downloads/status':return self.reply(downloads_snapshot())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
             if u.path=='/api/library/fide-profile':return self.reply(fide_registry_profile(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/library/fide':return self.reply(library_fide_players(parse_qs(u.query)))

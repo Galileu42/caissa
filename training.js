@@ -411,6 +411,35 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   }return {steps,position:current,san:steps.map(x=>x.san).join(' ')};
  }
  function captureText(step){return step&&step.victim!=='.'&&step.victim?names[step.victim.toLowerCase()]+' em '+step.to:null}
+ const validSquare=i=>i>=0&&i<128&&!(i&0x88);
+ const geometry={n:[-33,-31,-18,-14,14,18,31,33],b:[-17,-15,15,17],r:[-16,-1,1,16],q:[-17,-16,-15,-1,1,15,16,17],k:[-17,-16,-15,-1,1,15,16,17]};
+ function attackSquares(C,p,i){
+  const piece=p.b[i].toLowerCase(),side=C.side(p.b[i]),out=[];
+  if(piece==='p')return [-16*side-1,-16*side+1].map(d=>i+d).filter(validSquare);
+  for(const d of geometry[piece]||[])for(let q=i+d;validSquare(q);q+=d){out.push(q);if(p.b[q]!=='.'||piece==='n'||piece==='k')break}
+  return out;
+ }
+ function positionalProfile(C,p,side=p.t){
+  const own=[],enemy=[],maps={1:new Map(),'-1':new Map()};
+  for(let i=0;i<128;i++)if(validSquare(i)&&C.side(p.b[i])){
+   const color=C.side(p.b[i]),item={i,piece:p.b[i].toLowerCase(),square:C.sq(i),attacks:attackSquares(C,p,i)};
+   (color===side?own:enemy).push(item);
+   for(const q of item.attacks){const a=maps[color].get(q)||[];a.push(item);maps[color].set(q,a)}
+  }
+  const pawns=own.filter(x=>x.piece==='p'),op=enemy.filter(x=>x.piece==='p'),rank=i=>8-(i>>4),advance=i=>side===1?rank(i):9-rank(i);
+  const enemyPawnCanChallenge=i=>op.some(x=>Math.abs((i&7)-(x.i&7))===1&&((i>>4)-(x.i>>4))*side<=0);
+  const ownPawnDefends=i=>(maps[side].get(i)||[]).some(x=>x.piece==='p');
+  const outposts=own.filter(x=>['n','b'].includes(x.piece)&&advance(x.i)>=4&&advance(x.i)<=6&&ownPawnDefends(x.i)&&!enemyPawnCanChallenge(x.i));
+  const weakSquares=[];
+  for(let i=0;i<128;i++)if(validSquare(i)&&advance(i)>=4&&advance(i)<=6&&(i&7)>=2&&(i&7)<=5&&p.b[i]==='.'&&ownPawnDefends(i)&&!enemyPawnCanChallenge(i))weakSquares.push(C.sq(i));
+  // Legal mobility only for the actual side to move; do not manufacture a null move in check.
+  const moves=side===p.t?C.legal(p):[],minor=own.filter(x=>['n','b','r'].includes(x.piece));
+  const activity=minor.map(x=>({square:x.square,piece:x.piece,mobility:moves.filter(m=>m[0]===x.i).length,geometric:x.attacks.filter(q=>C.side(p.b[q])!==side).length})).sort((a,b)=>a.mobility-b.mobility||a.geometric-b.geometric||a.square.localeCompare(b.square));
+  const exposed=own.filter(x=>x.piece!=='k'&&(maps[-side].get(x.i)||[]).length&&!(maps[side].get(x.i)||[]).length).map(x=>({square:x.square,piece:x.piece}));
+  const breaks=moves.filter(m=>p.b[m[0]].toLowerCase()==='p'&&p.b[m[1]]==='.'&&m[3]!=='ep'&&op.some(x=>Math.abs((m[1]&7)-(x.i&7))===1&&x.i>>4===(m[1]>>4)-side)).map(m=>C.san(p,m));
+  const king=p.b.indexOf(side===1?'K':'k'),ring=geometry.k.map(d=>king+d).filter(validSquare).filter(i=>(maps[-side].get(i)||[]).length).length;
+  return {outposts:outposts.map(x=>x.square),weakSquares,exposed,activity:side===p.t?activity:[],breaks,kingPressure:ring};
+ }
  function positionalIdeas(C,pos){
   const own=T.strategicFeatures(C,pos,pos.t),opp=T.strategicFeatures(C,pos,-pos.t),ideas=[];
   if(own.passed)ideas.push('Você tem '+own.passed+' peão(ões) passado(s). Avalie avanço seguro e apoio das peças.');
@@ -419,7 +448,14 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(own.openRooks)ideas.push('Você tem '+own.openRooks+' torre(s) em coluna aberta. Investigue casas de entrada, sem presumir que a invasão seja segura.');
   if(own.developed<2&&pos.full<=12&&T.positionPhase(C,pos)==='Abertura')ideas.push('Na abertura, verifique desenvolvimento das peças menores e segurança do rei.');
   if(C.checked(pos))return ['Responda ao xeque antes de considerar planos estratégicos.'];
-  return ideas.slice(0,3);
+  const profile=positionalProfile(C,pos);
+  if(profile.exposed.length)ideas.unshift('Peças atacadas sem defesa geométrica: '+profile.exposed.map(x=>names[x.piece]+' em '+x.square).join(', ')+'. Confira capturas legais e respostas.');
+  if(profile.outposts.length)ideas.push('Postos avançados potenciais já ocupados: '+profile.outposts.join(', ')+'. Peões próprios sustentam essas casas; ainda verifique trocas de peças.');
+  if(profile.weakSquares.length)ideas.push('Casas candidatas a postos avançados: '+profile.weakSquares.join(', ')+'. Não há peão inimigo adjacente capaz de contestá-las diretamente.');
+  if(profile.breaks.length)ideas.push('Rupturas de peões candidatas: '+profile.breaks.slice(0,4).join(', ')+'. Compare as variantes antes de abrir linhas.');
+  if(profile.activity.length>1&&profile.activity[0].mobility+2<=profile.activity.at(-1).mobility)ideas.push('Peça com pouca mobilidade legal: '+names[profile.activity[0].piece]+' em '+profile.activity[0].square+'. Investigue uma melhoria, não necessariamente o melhor lance.');
+  if(profile.kingPressure>=3)ideas.unshift('O adversário ataca '+profile.kingPressure+' casas vizinhas ao seu rei. Priorize verificar ameaças concretas.');
+  return ideas.slice(0,7);
  }
  function continuationFacts(C,start,played,reference){
   const notes=[],n=Math.min(played.steps.length,reference.steps.length,6);
@@ -479,12 +515,21 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(relative>=2&&equal>=2)facts.push('Comparação de material nas duas linhas: '+netBest+' contra '+netActual+' pontos, na perspectiva das '+side+'.');
   for(const x of T.reviewMotifs(C,pos,m))facts.push(x);
   for(const x of T.strategicChanges(C,pos,next))facts.push(x);
-  if(!C.checked(next)){const sameSide={...next,t:pos.t,ep:-1};if(!C.checked(sameSide))for(const x of positionalIdeas(C,sameSide))facts.push('Plano a investigar: '+x);}
+  // A bad move's concrete refutation is more useful than a hypothetical plan
+  // based on a position that the opponent is about to change.
+  if(!bad&&reply.steps.length>=2){
+   const future=reply.steps[1].next;
+   if(future.t===next.t&&!C.checked(future)){const last=reply.steps[0].next;if(last.t===pos.t&&!C.checked(last))for(const x of positionalIdeas(C,last).slice(0,3))facts.push('Após '+reply.steps[0].san+', investigue: '+x);}
+  }
+  if(good&&equal>=2&&netActual<=material(C,pos,pos.t)-2&&1-T.expectedScore(after)>=.45)facts.push('A variante aceita déficit material, mas a avaliação estimada não é decisivamente desfavorável. Investigue compensação por atividade ou ameaças; não é prova de sacrifício correto.');
+  if(bad&&response&&C.checked(response.next))facts.push('A resposta calculada '+response.san+' dá xeque. Examine primeiro as defesas legais.');
+  if(response&&cap&&recapture)facts.push('Há recaptura legal imediata; isso por si só não garante que seja boa.');
+  if(good&&best.steps[0]?.uci===uci&&before.depth)facts.push('Preferência do motor na profundidade '+before.depth+'; alternativas próximas podem ser igualmente jogáveis.');
   if(Number.isFinite(row.loss)&&row.loss>=.005)facts.push('Perda estimada de resultado: '+(row.loss*100).toFixed(1)+' pontos percentuais.');
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
- T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;
+ T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -515,6 +560,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const title=make('div','','review-coach-title');title.append(make('small',v?'TREINADOR · VARIANTE':'TREINADOR CAISSA'),make('strong',d.headline));
   header.append(avatar,title);const evaluation=make('span',$('reviewEval').textContent,'review-coach-eval');header.append(evaluation);
   card.append(header,make('p',d.message,'review-coach-message'));
+  const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
+  for(const [value,label] of [['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
+  level.value=stats.preferences?.coachDetail==='deep'?'deep':'simple';
+  level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
+  card.append(level);
+  if(level.value==='simple'&&d.facts?.length){const keyFact=d.facts.find(x=>/sem defesa|xeque|Capturas na continuação|peças menores|peão.*passado|posto avançado/i.test(x));if(keyFact)card.append(make('p',keyFact,'muted'))}
   const actions=make('div','','review-coach-actions');
   function action(label,fn){const b=make('button',label);b.type='button';b.disabled=reviewBusy;b.onclick=fn;actions.append(b)}
   if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Ver melhor lance',()=>explore(prev,prior));
@@ -524,7 +575,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(actions.children.length)card.append(actions);
   if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
    details.append(make('summary','Entender a posição'));
-   for(const fact of (d.facts||[]).slice(0,10))details.append(make('p',fact));
+   for(const fact of (d.facts||[]).slice(0,level.value==='deep'?18:6))details.append(make('p',fact));
    if(d.best)details.append(make('p','Melhor linha: '+d.best));
    if(d.reply)details.append(make('p','Continuação após o lance: '+d.reply));
    details.append(make('small','Explicações baseadas nas regras e nas variantes do Stockfish; não são uma prova completa de estratégia.'));
@@ -946,6 +997,19 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const recent=window(7,0),previous=window(14,7);
   return {recent:summarize(recent),previous:summarize(previous),themes:T.skillReport(valid.slice(-500))};
  };
+ T.adaptiveCoachPlan=function(history,minutes=60,now=Date.now()){
+  const groups=[['Tática',['fork','pin','skewer','discoveredAttack','doubleCheck','mate','mateIn1','mateIn2','mateIn3','mateIn4','mateIn5','sacrifice','hangingPiece']],['Defesa',['defensiveMove','quietMove','interference','deflection']],['Cálculo',['long','veryLong','intermezzo','attraction']],['Aberturas',['opening']],['Estratégia',['middlegame','advantage','crushing','equality','advancedPawn']],['Finais',['endgame','rookEndgame','pawnEndgame','bishopEndgame','knightEndgame','queenEndgame','zugzwang']]];
+  const seen=new Set(),records=[];
+  for(const h of (Array.isArray(history)?history:[]).slice().reverse()){
+   const id=h?.puzzle?.id,t=Date.parse(h?.time);if(!id||seen.has(id)||h.rated===false||!Number.isFinite(t)||t>now||t<now-90*86400000)continue;
+   seen.add(id);records.push(h);if(records.length>=1000)break;
+  }
+  const skills=groups.map(([name,tags])=>{const matched=records.filter(h=>String(h.puzzle.themes||'').split(/\s+/).some(t=>tags.includes(t))),ok=matched.filter(h=>h.ok).length,n=matched.length;return {name,n,ok,accuracy:n>=5?Math.round(100*ok/n):null,priority:n>=5?(n-ok+2)/(n+4):null,tags}});
+  const ranked=skills.filter(x=>x.priority!==null).sort((a,b)=>b.priority-a.priority||b.n-a.n);
+  const budget=Math.max(15,Math.min(180,Math.round((Number(minutes)||60)/5)*5)),first=ranked[0],second=ranked[1],a=Math.max(5,Math.floor(budget*.5/5)*5),b=Math.max(5,Math.floor(budget*.3/5)*5);
+  const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[]},{name:second?.name||'Revisão de erros',minutes:b,tags:second?.tags||[]},{name:'Revisão de partidas / finais',minutes:budget-a-b,tags:[]}].filter(x=>x.minutes>0);
+  return {skills,plan,distinct:records.length,budget};
+ };
  T.repertoireHealth=function(entries,now=Date.now()){
   return [1,-1].map(side=>{const lines=(Array.isArray(entries)?entries:[]).filter(e=>e&&e.side===side);return {side,total:lines.length,due:lines.filter(e=>!Number.isFinite(e.due)||e.due<=now).length,newLines:lines.filter(e=>!(e.streak>0)).length}});
  };
@@ -979,6 +1043,11 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const detail=el('div');detail.append(el('strong',best?'Prioridade: '+themeName(best.tag):'Construa sua base de diagnóstico'),el('p',best?best.ok+'/'+best.n+' acertos sem ajuda nas últimas tentativas avaliadas deste tema. A recomendação é estimada.':'Resolva exercícios variados para identificar padrões de erro.','muted'));
   const btn=el('button',best?'Treinar este tema':'Treino misto','primary');btn.type='button';btn.onclick=()=>{if(!best){host.querySelector('[data-quick="mixed"]').click();return}showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();selected.add(best.tag);renderThemes();$('adaptive').click();$('configMsg').textContent='Tema recomendado: '+themeName(best.tag)+'. Confira os filtros e inicie.';};
   recommend.replaceChildren(detail,btn);
+  const plan=Training.adaptiveCoachPlan(stats.history,academyData().minutes),section=el('details','','coach-structure');
+  section.append(el('summary','Diagnóstico por habilidade e plano de '+plan.budget+' min'),el('p',plan.distinct+' exercícios distintos nos últimos 90 dias. Precisão por tema, não rating nem prova de domínio; temas podem se sobrepor.','muted'));
+  for(const x of plan.skills){const line=el('p',x.name+' · '+(x.accuracy===null?'amostra insuficiente':x.accuracy+'%')+' · '+x.n+' exercícios');section.append(line)}
+  for(const task of plan.plan){const row=el('div','','tools');row.append(el('strong',task.minutes+' min · '+task.name));const b=el('button',task.tags.length?'Treinar':'Abrir Academia');b.type='button';b.onclick=()=>{if(!task.tags.length){showPage('academy');academyTab('academyOverview');return}showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();for(const t of task.tags)if(labels[t])selected.add(t);renderThemes();$('adaptive').click();};row.append(b);section.append(row)}
+  recommend.append(section);
  }
  const oldStats=updateStats;updateStats=function(){oldStats();renderCoach()};
  const oldShow=showPage;showPage=function(name){oldShow(name);if(name==='home')renderCoach()};renderCoach();
