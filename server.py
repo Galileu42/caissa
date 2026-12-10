@@ -798,9 +798,12 @@ def discovery_schema(c):
     c.execute("""CREATE TABLE IF NOT EXISTS discovery_events(
         generation INTEGER NOT NULL,folder TEXT NOT NULL,event TEXT NOT NULL,year TEXT NOT NULL,games INTEGER NOT NULL,
         PRIMARY KEY(generation,folder,event,year)) WITHOUT ROWID""")
-    # A future edit/removal invalidates derived counts, never original games.
-    for action in ('UPDATE','DELETE'):
-        c.execute(f"""CREATE TRIGGER IF NOT EXISTS discovery_dirty_{action.lower()} AFTER {action} ON games
+    # Changing only PGN storage must not reset the player/event discovery index.
+    legacy=c.execute("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='discovery_dirty_update'").fetchone()
+    if legacy and 'UPDATE OF' not in legacy[0].upper():
+        c.execute('DROP TRIGGER discovery_dirty_update')
+    for action,clause in (('update','UPDATE OF id,folder,white,black,event,date'),('delete','DELETE')):
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS discovery_dirty_{action} AFTER {clause} ON games
             WHEN OLD.id<=(SELECT through_id FROM discovery_state WHERE id=1)
             BEGIN UPDATE discovery_state SET generation=generation+1,through_id=0 WHERE id=1; END""")
     c.execute("""CREATE TRIGGER IF NOT EXISTS discovery_dirty_insert AFTER INSERT ON games
@@ -2672,6 +2675,9 @@ def library_audit_run():
             result['page_bytes']=c.execute('PRAGMA page_count').fetchone()[0]*page_size
             result['reusable_bytes']=c.execute('PRAGMA freelist_count').fetchone()[0]*page_size
             checks=[r[0] for r in c.execute('PRAGMA quick_check(20)')]
+            if checks==['ok'] and c.execute("SELECT 1 FROM sqlite_master WHERE name='game_shared_pgn'").fetchone():
+                missing=c.execute("SELECT g.id FROM games g LEFT JOIN game_shared_pgn r ON r.game_id=g.id LEFT JOIN game_shared_moves b ON b.key=r.key WHERE g.pgn='' AND (r.game_id IS NULL OR b.key IS NULL) LIMIT 1").fetchone()
+                if missing:checks=['PGN compartilhado ausente na partida '+str(missing[0])]
             result.update(phase='done' if checks==['ok'] else 'error',
                 message='Verificação rápida SQLite aprovada.' if checks==['ok'] else 'Inconsistências detectadas; preserve a biblioteca e verifique um backup.',
                 issues=[] if checks==['ok'] else checks)

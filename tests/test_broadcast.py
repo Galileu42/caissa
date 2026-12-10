@@ -417,8 +417,15 @@ class BroadcastTests(unittest.TestCase):
         originals={row['id']:server.library_game(row['id'])['pgn'] for row in server.library_query({})['rows']}
         gid=max(originals)
         server.official_study_write({'id':gid,'pgn':originals[gid]})
+        server.discovery_batch()
+        with closing(server.game_library_conn()) as c:
+            before=server.discovery_status(c)
         self.assertEqual(server.catalogue_share_moves_batch(),2)
         self.assertEqual(server.catalogue_share_moves_batch(),0)
+        with closing(server.game_library_conn()) as c:
+            self.assertEqual(server.discovery_status(c),before)
+        server.library_audit_run()
+        self.assertEqual(server.library_audit_status()['phase'],'done')
         with closing(server.game_library_conn()) as c:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_moves').fetchone()[0],1)
             self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_pgn').fetchone()[0],2)
