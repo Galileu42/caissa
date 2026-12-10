@@ -981,3 +981,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.42 — Lumbra sem duplicar o arquivo compactado
 - Em Acervo e backups → Lumbra, informe o caminho absoluto de um PGN/ZIP/7z obtido legalmente e confirme CC BY-NC 4.0. A importação lê diretamente do disco escolhido, sem criar uma segunda cópia no SSD; o original nunca é modificado. Se a importação parar, selecione o mesmo arquivo: o processamento reinicia a leitura e os digests existentes evitam reinserção. Não é retomada por posição do arquivo nem download automatizado da fonte.
+
+### CAISSA 1.43 — catálogo rápido de jogadores e torneios
+- Um catálogo incremental de nomes e eventos, separado dos PGNs, agrega contagens por fonte e período em lotes. A pesquisa usa o catálogo e informa se a cobertura ainda é parcial. Nomes preservam grafia original e busca normalizada; IDs FIDE ficam em consulta adicional para não atrasar o autocomplete. Alterações em registros anteriores invalidam o catálogo derivado. Nenhuma partida original é modificada. O benchmark de 13 milhões passa a medir também a construção desse catálogo e a consulta subsequente.

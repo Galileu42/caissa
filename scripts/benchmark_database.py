@@ -27,10 +27,15 @@ def main():
             start=time.perf_counter()
             with closing(server.game_library_conn()) as c:server.library_search_indexes(c)
             print(f'Search indexes built in {time.perf_counter()-start:.3f}s',flush=True)
+            start=time.perf_counter()
+            while server.discovery_batch(100000):pass
+            print(f'Discovery catalogue built in {time.perf_counter()-start:.3f}s',flush=True)
             for label,query in [('event discovery',lambda:server.library_events({'q':['Tournament 42']})),('event/year',lambda:server.library_query({'event':['Tournament 42'],'year':['2020'],'sort':['recent']})),('name discovery',lambda:server.library_players({'q':['Player 42']})),('exact player',lambda:server.library_query({'player_exact':['Player 42'],'sort':['recent']})),('unfiltered page',lambda:server.library_query({'sort':['recent']}))]:
                 start=time.perf_counter()
                 result=query()
                 elapsed=time.perf_counter()-start
+                if label=='name discovery':assert result['complete'] and any(x['name']=='Player 42' and x['games']==sum(1 for i in range(42,args.rows,1000)) for x in result['rows'])
+                if label=='event discovery':assert result['complete'] and result['rows']
                 if label=='exact player':assert result['total']==sum(1 for i in range(args.rows) if i%1000==42)
                 if label=='unfiltered page':assert result['total']==args.rows
                 print(f'{label}: {elapsed:.3f}s; {len(result["rows"])} returned',flush=True)

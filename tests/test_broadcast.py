@@ -149,6 +149,19 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),original)
             self.assertEqual(server.library_query({'folder':[server.LUMBRA_FOLDER]})['total'],1)
 
+    def test_discovery_incremental_counts_and_folder(self):
+        from contextlib import closing
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        self.assertEqual(server.discovery_batch(),1)
+        self.assertEqual(server.discovery_batch(),0)
+        self.assertEqual(server.library_players({'q':['Alice']})['rows'][0]['games'],1)
+        server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Candidates')),None,None,chess.pgn,server.HIST_FOLDER)
+        self.assertEqual(server.library_players({'q':['Alice']})['rows'][0]['games'],2)
+        self.assertEqual(server.library_players({'q':['Alice'],'folder':[server.HIST_FOLDER]})['rows'][0]['games'],1)
+        self.assertEqual(server.library_events({'year':['2026']})['complete'],True)
+        self.assertEqual(server.library_events({'q':['Candidates']})['rows'][0]['games'],1)
+        self.assertEqual(server.discovery_batch(),0)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

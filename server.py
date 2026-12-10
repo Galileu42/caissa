@@ -780,29 +780,80 @@ def library_fide_players(q):
         rows=[dict(r) for r in c.execute(sql,args+args+([term] if library_fide_id(term) else terms))]
     return {'rows':rows,'scope':'IDs declarados nos PGNs locais; não validados no cadastro FIDE.'}
 
+def discovery_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS discovery_state(id INTEGER PRIMARY KEY CHECK(id=1),generation INTEGER NOT NULL,through_id INTEGER NOT NULL)')
+    c.execute('INSERT OR IGNORE INTO discovery_state VALUES(1,1,0)')
+    c.execute("""CREATE TABLE IF NOT EXISTS discovery_names(
+        generation INTEGER NOT NULL,folder TEXT NOT NULL,name TEXT NOT NULL,normalized TEXT NOT NULL,
+        games INTEGER NOT NULL,first TEXT NOT NULL,last TEXT NOT NULL,PRIMARY KEY(generation,folder,name)) WITHOUT ROWID""")
+    c.execute("""CREATE TABLE IF NOT EXISTS discovery_events(
+        generation INTEGER NOT NULL,folder TEXT NOT NULL,event TEXT NOT NULL,year TEXT NOT NULL,games INTEGER NOT NULL,
+        PRIMARY KEY(generation,folder,event,year)) WITHOUT ROWID""")
+    # A future edit/removal invalidates derived counts, never original games.
+    for action in ('UPDATE','DELETE'):
+        c.execute(f"""CREATE TRIGGER IF NOT EXISTS discovery_dirty_{action.lower()} AFTER {action} ON games
+            WHEN OLD.id<=(SELECT through_id FROM discovery_state WHERE id=1)
+            BEGIN UPDATE discovery_state SET generation=generation+1,through_id=0 WHERE id=1; END""")
+    c.execute("""CREATE TRIGGER IF NOT EXISTS discovery_dirty_insert AFTER INSERT ON games
+        WHEN NEW.id<=(SELECT through_id FROM discovery_state WHERE id=1)
+        BEGIN UPDATE discovery_state SET generation=generation+1,through_id=0 WHERE id=1; END""")
+
+def discovery_status(c):
+    row=c.execute('SELECT generation,through_id FROM discovery_state WHERE id=1').fetchone()
+    highest=c.execute('SELECT COALESCE(MAX(id),0) FROM games').fetchone()[0]
+    return {'generation':row[0],'through_id':row[1],'highest_id':highest,'complete':row[1]>=highest}
+
+def discovery_batch(limit=50000):
+    with closing(game_library_conn()) as c:
+        discovery_schema(c);c.commit()
+        c.execute('BEGIN IMMEDIATE')
+        with c:
+            s=discovery_status(c);cursor=s['through_id'];generation=s['generation']
+            end=c.execute('SELECT MAX(id) FROM (SELECT id FROM games WHERE id>? ORDER BY id LIMIT ?)',(cursor,limit)).fetchone()[0]
+            if end is None:return 0
+            for column in ('white','black'):
+                rows=c.execute(f"""SELECT folder,{column} name,COUNT(*) n,MIN(date) first,MAX(date) last
+                    FROM games WHERE id>? AND id<=? AND {column} NOT IN ('','?','-') GROUP BY folder,{column}""",(cursor,end))
+                c.executemany("""INSERT INTO discovery_names VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(generation,folder,name) DO UPDATE SET games=games+excluded.games,
+                    first=MIN(first,excluded.first),last=MAX(last,excluded.last)""",
+                    ((generation,r['folder'],r['name'],library_search_name(r['name']),r['n'],r['first'],r['last']) for r in rows))
+            c.execute("""INSERT INTO discovery_events
+                SELECT ?,folder,event,substr(date,1,4),COUNT(*) FROM games WHERE id>? AND id<=? AND event NOT IN ('','?')
+                GROUP BY folder,event,substr(date,1,4)
+                ON CONFLICT(generation,folder,event,year) DO UPDATE SET games=games+excluded.games""",(generation,cursor,end))
+            c.execute('UPDATE discovery_state SET through_id=? WHERE id=1',(end,))
+            return end-cursor
+
+def discovery_ready():
+    with closing(game_library_conn()) as c:
+        discovery_schema(c);c.commit();s=discovery_status(c)
+    # Small fresh imports stay immediately searchable without a full database scan.
+    if not s['complete'] and s['highest_id']-s['through_id']<=5000:discovery_batch(5000)
+    return s
+
+def discovery_loop():
+    while True:
+        try:
+            library_require_space(minimum=1024**3)
+            n=discovery_batch()
+            time.sleep(.05 if n else 5)
+        except Exception:
+            time.sleep(30)
+
 def library_players(q):
-    """Discover distinct recorded player names before selecting their games."""
     terms=library_search_name(q.get('q',[''])[0][:200]).split()[:8]
     folder=q.get('folder',[''])[0][:80]
-    if not terms:return {'rows':[],'more':False}
+    if not terms:return {'rows':[],'more':False,'complete':True}
+    discovery_ready()
     with closing(game_library_conn()) as c:
-        # Group raw names before matching; this avoids scanning PGN text and
-        # works immediately after import, even before metadata indexing.
-        c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
-        c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
-        c.create_function('player_name',1,library_search_name,deterministic=True)
-        source=' WHERE folder=?' if folder else ''
-        args=[folder] if folder else []
-        match=' AND '.join('instr(player_name(name),?)>0' for _ in terms)
-        sql="""WITH names AS (
-            SELECT white name,COUNT(*) n,MIN(date) first,MAX(date) last FROM games"""+source+""" GROUP BY white
-            UNION ALL
-            SELECT black name,COUNT(*) n,MIN(date) first,MAX(date) last FROM games"""+source+""" GROUP BY black
-        ) SELECT name,SUM(n) games,MIN(first) first,MAX(last) last FROM names
-        WHERE name NOT IN ('','?','-') AND """+match+"""
-        GROUP BY name ORDER BY games DESC,name LIMIT 41"""
-        rows=[dict(r) for r in c.execute(sql,args+args+terms)]
-    return {'rows':rows[:40],'more':len(rows)>40}
+        s=discovery_status(c)
+        where=['generation=?'];args=[s['generation']]
+        if folder:where.append('folder=?');args.append(folder)
+        for term in terms:where.append('instr(normalized,?)>0');args.append(term)
+        rows=[dict(r) for r in c.execute("""SELECT name,SUM(games) games,MIN(first) first,MAX(last) last FROM discovery_names WHERE """
+            +' AND '.join(where)+' GROUP BY name ORDER BY games DESC,name LIMIT 41',args)]
+    return {'rows':rows[:40],'more':len(rows)>40,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
 
 def library_pace_schema(c):
     c.execute("CREATE TABLE IF NOT EXISTS catalogue_pace(game_id INTEGER PRIMARY KEY,pace TEXT NOT NULL)")
@@ -850,16 +901,16 @@ def library_events(q):
     year=q.get('year',[''])[0]
     folder=q.get('folder',[''])[0][:80]
     if year and (not re.fullmatch(r'\d{4}',year) or year=='0000'):raise ValueError('Ano inválido')
-    if len(term)<2 and not year:return {'rows':[]}
-    where=["event NOT IN ('','?')"];args=[]
-    if term:
+    if len(term)<2 and not year:return {'rows':[],'complete':True}
+    discovery_ready()
+    with closing(game_library_conn()) as c:
+        s=discovery_status(c);where=['generation=?'];args=[s['generation']]
         for word in term.split()[:12]:
             where.append('instr(lower(event),lower(?))>0');args.append(word)
-    if year:where.append('date>=? AND date<?');args.extend([year+'.',year+'.~'])
-    if folder:where.append('folder=?');args.append(folder)
-    with closing(game_library_conn()) as c:
-        rows=[dict(r) for r in c.execute("SELECT event,substr(date,1,4) year,COUNT(*) games FROM games WHERE "+' AND '.join(where)+" GROUP BY event,substr(date,1,4) ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
-    return {'rows':rows}
+        if year:where.append('year=?');args.append(year)
+        if folder:where.append('folder=?');args.append(folder)
+        rows=[dict(r) for r in c.execute("SELECT event,year,SUM(games) games FROM discovery_events WHERE "+' AND '.join(where)+" GROUP BY event,year ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
+    return {'rows':rows,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
 
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
@@ -2029,6 +2080,8 @@ def library_search_indexes(c):
     c.execute('CREATE INDEX IF NOT EXISTS games_event_date ON games(event,date DESC,id DESC)')
     c.execute('CREATE INDEX IF NOT EXISTS games_date_id ON games(date DESC,id DESC)')
     c.execute('CREATE INDEX IF NOT EXISTS games_folder_date ON games(folder,date DESC,id DESC)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
 
 def catalogue_loop():
     indexed_path=None
@@ -2741,6 +2794,7 @@ if __name__=='__main__':
         start_import(automatic=True)
         threading.Thread(target=broadcast_loop,name='CAISSA-Broadcast-Sync',daemon=True).start()
         threading.Thread(target=recent_loop,name='CAISSA-Recent-Games',daemon=True).start()
+        threading.Thread(target=discovery_loop,name='CAISSA-Discovery',daemon=True).start()
         threading.Thread(target=catalogue_loop,name='CAISSA-Catalogue',daemon=True).start()
         threading.Thread(target=catalogue_backup_loop,name='CAISSA-Study-Backup',daemon=True).start()
     if opts.port==8765 or opts.managed or not opts.no_browser: engine.start_install()
