@@ -909,3 +909,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.29 — comparação experimental entre motores UCI
 - Coloque um executável UCI de origem confiável manualmente na pasta do motor (Windows: %LOCALAPPDATA%/CAISSA/engine/secondary-uci.exe; Linux: engine/secondary-uci com permissão de execução). Alguns motores precisam de arquivos de rede neural próprios. O Caissa não baixa nem certifica executáveis de terceiros.
 - Na revisão, abra Comparar dois motores UCI. Ambos pesquisam simultaneamente até 5 s ou a profundidade selecionada, com 1 thread e hash de até 128 MB quando suportado. O painel mostra profundidade atingida, linha e avaliação; escalas diferentes não são equivalentes. A busca principal não é modificada; o bloqueio impede outras pesquisas durante a comparação. Requer python-chess. Nenhum segundo motor foi instalado ou testado no computador do usuário.
+
+
+### CAISSA 1.30 — candidato de instalador Windows
+- O workflow Windows installer candidate empacota um CPython x64 privado, bibliotecas Tcl/Tk, python-chess, zstandard e pywebview em um instalador Inno Setup por usuário, sem alterar PATH ou exigir Python instalado. O instalador candidato é um artefato separado do ZIP oficial e só é carregado após teste de instalação e servidor local no runner. WebView2 pode continuar necessário para janela nativa. Não é assinado digitalmente. Não migra automaticamente instalações antigas em outras pastas; faça backup do perfil antes de migrar.
+- O teste de dois processos UCI usa o Stockfish real nos dois papéis para validar integração e continuidade da análise normal. Compatibilidade com outros motores exige teste específico.

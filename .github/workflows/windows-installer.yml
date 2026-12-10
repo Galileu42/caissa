@@ -1,0 +1,53 @@
+name: Windows installer candidate
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/windows-installer.yml'
+      - 'scripts/build_windows_installer.py'
+      - 'version.json'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install python-chess==1.999 zstandard pywebview==6.1
+      - name: Locate Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+      - run: python scripts/build_windows_installer.py
+      - name: Install and validate private runtime and HTTP server
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem dist\Caissa_Setup_*.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Installer missing' }
+          $dest = Join-Path $env:RUNNER_TEMP 'Caissa installer smoke'
+          $install = Start-Process $exe.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="'+$dest+'"')) -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer failed: $($install.ExitCode)" }
+          $python = Join-Path $dest 'runtime\python.exe'
+          & $python -c "import tkinter, chess, zstandard, webview; print('Installed private runtime OK')"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $server = Start-Process $python -ArgumentList @('server.py','--port','18765','--no-browser','--no-auto-import') -WorkingDirectory $dest -PassThru
+          try {
+            $ok = $false
+            for ($i=0; $i -lt 30; $i++) {
+              try { $r=Invoke-RestMethod 'http://127.0.0.1:18765/api/status' -TimeoutSec 2; if ($r.version) { $ok=$true; break } } catch {}
+              Start-Sleep -Seconds 1
+            }
+            if (-not $ok) { throw 'Installed server did not respond' }
+          } finally { if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force } }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: caissa-windows-installer-candidate
+          path: dist/Caissa_Setup_*.exe
+          if-no-files-found: error

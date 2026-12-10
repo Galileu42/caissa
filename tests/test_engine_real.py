@@ -107,3 +107,16 @@ assert engine.analyze_batch([fen],8,1)[0]['bestmove']
 assert engine._SESSION.p.pid==pid
 engine.close_session()
 print('Continuous analysis: real provisional scores, cancel, same PID, next position OK')
+
+
+# Two independent real UCI processes; same Stockfish binary stands in for a secondary.
+# This verifies plumbing, not compatibility with every third-party engine.
+from unittest.mock import patch
+with patch.object(engine,'secondary_binary',return_value=engine.binary()):
+    comparison=engine.compare_uci(fen,8)
+    assert len(comparison['engines'])==2,comparison
+    assert all('error' not in x and x['pv'] and x['depth']>=1 for x in comparison['engines']),comparison
+assert not engine.LOCK.locked()
+assert engine.analyze_batch([fen],8,1)[0]['bestmove']
+engine.close_session()
+print('Two real UCI processes and normal analysis after comparison OK')

@@ -1,5 +1,9 @@
 @echo off
 cd /d "%~dp0"
+if exist "%~dp0runtime\pythonw.exe" (
+  start "" "%~dp0runtime\pythonw.exe" "%~dp0launcher.py"
+  exit /b 0
+)
 where pyw >nul 2>&1
 if not errorlevel 1 (
   py -3 -c "import sys; assert sys.version_info >= (3,10)" >nul 2>&1
