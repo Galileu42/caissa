@@ -984,3 +984,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.43 — catálogo rápido de jogadores e torneios
 - Um catálogo incremental de nomes e eventos, separado dos PGNs, agrega contagens por fonte e período em lotes. A pesquisa usa o catálogo e informa se a cobertura ainda é parcial. Nomes preservam grafia original e busca normalizada; IDs FIDE ficam em consulta adicional para não atrasar o autocomplete. Alterações em registros anteriores invalidam o catálogo derivado. Nenhuma partida original é modificada. O benchmark de 13 milhões passa a medir também a construção desse catálogo e a consulta subsequente.
+
+### CAISSA 1.44 — manutenção não destrutiva
+- Em Acervo e backups → Armazenamento e HD externo → Manutenção segura, a auditoria executa quick_check em conexão somente leitura e calcula páginas livres reutilizáveis pelo SQLite. A exportação compactada usa VACUUM INTO em um novo arquivo, verifica o resultado e mantém o banco original. Não há substituição automática do banco ativo ou exclusão de registros. Não é uma recuperação automática de corrupção.

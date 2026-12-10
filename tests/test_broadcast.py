@@ -162,6 +162,25 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_events({'q':['Candidates']})['rows'][0]['games'],1)
         self.assertEqual(server.discovery_batch(),0)
 
+    def test_integrity_and_compacted_export(self):
+        from contextlib import closing
+        import sqlite3
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        gid=server.library_query({})['rows'][0]['id']
+        server.official_study_write({'id':gid,'pgn':PGN})
+        server.library_audit_run()
+        self.assertEqual(server.library_audit_status()['phase'],'done')
+        self.assertGreater(server.library_audit_status()['page_bytes'],0)
+        target=Path(self.temp.name)/'exports';target.mkdir()
+        server.external_backup_run(target,True)
+        state=server.external_backup_status()
+        self.assertEqual(state['phase'],'done',state)
+        with closing(sqlite3.connect(Path(state['path'])/'games.sqlite')) as c:
+            self.assertEqual(c.execute('SELECT pgn FROM official_studies WHERE game_id=?',(gid,)).fetchone()[0],PGN)
+            self.assertEqual(c.execute('PRAGMA quick_check').fetchone()[0],'ok')
+        self.assertEqual(server.library_query({})['total'],1)
+        self.assertEqual(server.official_study_read(gid)['pgn'],PGN)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

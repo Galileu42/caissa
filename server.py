@@ -2396,13 +2396,45 @@ def library_require_space(additional=0,minimum=512*1024**2):
     if min(shutil.disk_usage(DATA).free,shutil.disk_usage(game_library_path().parent).free)<max(minimum,reserve)+additional:
         raise ValueError('Reserva de espaço livre atingida; dados já gravados preservados. Ajuste em Acervo e backups.')
 
+LIBRARY_AUDIT_LOCK=threading.Lock()
+LIBRARY_AUDIT={'phase':'idle','message':'','reusable_bytes':0,'page_bytes':0,'issues':[]}
+
+def library_audit_status():
+    with LIBRARY_AUDIT_LOCK:return dict(LIBRARY_AUDIT)
+
+def library_audit_run():
+    result={'phase':'error','message':'Verificação não concluída','reusable_bytes':0,'page_bytes':0,'issues':[]}
+    try:
+        path=game_library_path()
+        if not path.is_file():raise ValueError('Banco indisponível')
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=30)) as c:
+            c.execute('PRAGMA query_only=ON');c.execute('BEGIN')
+            page_size=c.execute('PRAGMA page_size').fetchone()[0]
+            result['page_bytes']=c.execute('PRAGMA page_count').fetchone()[0]*page_size
+            result['reusable_bytes']=c.execute('PRAGMA freelist_count').fetchone()[0]*page_size
+            checks=[r[0] for r in c.execute('PRAGMA quick_check(20)')]
+            result.update(phase='done' if checks==['ok'] else 'error',
+                message='Verificação rápida SQLite aprovada.' if checks==['ok'] else 'Inconsistências detectadas; preserve a biblioteca e verifique um backup.',
+                issues=[] if checks==['ok'] else checks)
+    except Exception as exc:result.update(message=str(exc))
+    with LIBRARY_AUDIT_LOCK:LIBRARY_AUDIT.update(result)
+
+def library_audit_start():
+    with LIBRARY_AUDIT_LOCK:
+        if LIBRARY_AUDIT['phase']=='running':return {'accepted':True}
+        LIBRARY_AUDIT.update(phase='running',message='Verificando banco em modo somente leitura…',reusable_bytes=0,page_bytes=0,issues=[])
+        try:threading.Thread(target=library_audit_run,name='CAISSA-Library-Audit',daemon=True).start()
+        except Exception:
+            LIBRARY_AUDIT.update(phase='error',message='Não foi possível iniciar a verificação');raise
+    return {'accepted':True}
+
 def library_disk_status():
     path=game_library_path()
     def size(p):
         try:return p.stat().st_size
         except FileNotFoundError:return 0
     return {'path':str(path),'bytes':size(path),'wal_bytes':size(path.with_name(path.name+'-wal')),
-            'free':shutil.disk_usage(path.parent).free,'staging_free':shutil.disk_usage(DATA).free,'reserve_gib':library_reserve(),'backup':external_backup_status(),'move':library_move_status()}
+            'free':shutil.disk_usage(path.parent).free,'staging_free':shutil.disk_usage(DATA).free,'reserve_gib':library_reserve(),'backup':external_backup_status(),'move':library_move_status(),'audit':library_audit_status()}
 
 
 LIBRARY_MOVE_LOCK=threading.Lock()
@@ -2465,7 +2497,7 @@ def apply_library_move():
     with LIBRARY_MOVE_LOCK:library_write_json(config,state)
     return state
 
-def external_backup_run(parent):
+def external_backup_run(parent,compact=False):
     import tempfile
     staging=None
     def progress(**kwargs):
@@ -2478,19 +2510,23 @@ def external_backup_run(parent):
                 raise ValueError('Espaço livre insuficiente no destino')
             staging=Path(tempfile.mkdtemp(prefix='CAISSA-incompleto-',dir=parent))
             dest=staging/'games.sqlite'
+            if compact:
+                progress(message='Criando uma cópia compactada independente…')
+                source.execute('VACUUM INTO ?',(str(dest),))
             with closing(sqlite3.connect(dest)) as output:
-                def report(status,remaining,total):
-                    progress(message='Copiando biblioteca…',bytes=max(0,total-remaining)*page_size)
-                source.backup(output,pages=256,progress=report,sleep=.05)
+                if not compact:
+                    def report(status,remaining,total):
+                        progress(message='Copiando biblioteca…',bytes=max(0,total-remaining)*page_size)
+                    source.backup(output,pages=256,progress=report,sleep=.05)
                 output.execute('PRAGMA journal_mode=DELETE')
                 progress(message='Verificando integridade do SQLite…')
                 if output.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
                     raise ValueError('A cópia não passou na verificação SQLite')
             size=dest.stat().st_size
-            (staging/'manifest.json').write_text(json.dumps({'format':'caissa-library-sqlite-v1','created':datetime.now(timezone.utc).isoformat(),'bytes':size,'file':'games.sqlite'},ensure_ascii=False),encoding='utf-8')
+            (staging/'manifest.json').write_text(json.dumps({'format':'caissa-library-sqlite-v1','created':datetime.now(timezone.utc).isoformat(),'bytes':size,'file':'games.sqlite','compacted':compact},ensure_ascii=False),encoding='utf-8')
             target=parent/('CAISSA-biblioteca-'+datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+staging.name.rsplit('-',1)[-1])
             staging.rename(target);staging=None
-            progress(phase='done',message='Biblioteca copiada e verificada. Original preservado.',path=str(target),bytes=size)
+            progress(phase='done',message=('Cópia compactada' if compact else 'Biblioteca copiada')+' e verificada. Original preservado.',path=str(target),bytes=size)
     except Exception as exc:
         progress(phase='error',message=str(exc))
     finally:
@@ -2506,10 +2542,12 @@ def external_backup_start(body):
     if not path.is_absolute() or not path.is_dir():
         raise ValueError('Informe uma pasta absoluta existente')
     parent=path.resolve(strict=True)
+    compact=body.get('compact',False)
+    if type(compact) is not bool:raise ValueError('Modo de exportação inválido')
     with EXTERNAL_BACKUP_LOCK:
         if EXTERNAL_BACKUP_STATE['phase']=='running':raise ValueError('Uma exportação já está em andamento')
         EXTERNAL_BACKUP_STATE.update(phase='running',message='Preparando cópia…',path='',bytes=0)
-        try:threading.Thread(target=external_backup_run,args=(parent,),name='CAISSA-External-Backup',daemon=True).start()
+        try:threading.Thread(target=external_backup_run,args=(parent,compact),name='CAISSA-External-Backup',daemon=True).start()
         except Exception:
             EXTERNAL_BACKUP_STATE.update(phase='error',message='Não foi possível iniciar a exportação');raise
     return {'accepted':True}
@@ -2686,6 +2724,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/library/storage-config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(library_storage_config(json.loads(self.rfile.read(size))))
+            if self.path=='/api/library/audit':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                self.rfile.read(size);return self.reply(library_audit_start())
             if self.path=='/api/library/move':
                 if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(library_move_request(json.loads(self.rfile.read(size))))
