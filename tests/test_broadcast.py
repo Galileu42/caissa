@@ -71,6 +71,32 @@ class BroadcastTests(unittest.TestCase):
         server.broadcast_manual({'names':[other]})
         self.assertEqual(server.broadcast_queue_pending(),[other])
 
+    def test_monthly_download_range_resume_and_fallback(self):
+        import hashlib
+        payload=b'abcdef'*100
+        digest=hashlib.sha256(payload).hexdigest()
+        cache=Path(self.temp.name)/'monthly-cache';cache.mkdir()
+        path=cache/(NAME+'.'+digest+'.part')
+        class Response(io.BytesIO):
+            def __init__(self,data,status,headers):
+                super().__init__(data);self.status=status;self.headers=headers
+            def getcode(self):return self.status
+        path.write_bytes(payload[:100])
+        response=Response(payload[100:],206,{'Content-Range':f'bytes 100-{len(payload)-1}/{len(payload)}'})
+        with patch.object(server,'broadcast_request',return_value=response) as request:
+            self.assertEqual(server.broadcast_cached_download(NAME,digest).read_bytes(),payload)
+            request.assert_called_once_with(NAME,100)
+        with patch.object(server,'broadcast_request') as request:
+            self.assertEqual(server.broadcast_cached_download(NAME,digest),path)
+            request.assert_not_called()
+        path.write_bytes(payload[:100])
+        with patch.object(server,'broadcast_request',return_value=Response(payload,200,{'Content-Length':str(len(payload))})):
+            self.assertEqual(server.broadcast_cached_download(NAME,digest).read_bytes(),payload)
+        path.write_bytes(payload[:100])
+        with patch.object(server,'broadcast_request',return_value=Response(payload[100:],206,{'Content-Range':f'bytes 99-{len(payload)-1}/{len(payload)}'})):
+            with self.assertRaises(ValueError):server.broadcast_cached_download(NAME,digest)
+        self.assertEqual(path.read_bytes(),payload[:100])
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

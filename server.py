@@ -1092,10 +1092,14 @@ def broadcast_manifest(raw):
     if not entries:raise ValueError('Manifesto oficial vazio ou inválido')
     return entries
 
-def broadcast_request(name):
+def broadcast_request(name,offset=0):
     if name!='sha256sums.txt' and not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',name):raise ValueError('Arquivo não autorizado')
     url=BROADCAST_BASE+name
-    response=urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'CAISSA Database (Galileu42/caissa)'}),timeout=60)
+    headers={'User-Agent':'CAISSA Database (Galileu42/caissa)','Accept-Encoding':'identity'}
+    if offset:
+        if name=='sha256sums.txt' or type(offset) is not int or not 0<offset<256*1024**2:raise ValueError('Posição de download inválida')
+        headers['Range']=f'bytes={offset}-'
+    response=urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=60)
     if response.geturl()!=url:
         response.close();raise ValueError('Redirecionamento inesperado')
     return response
@@ -1169,21 +1173,65 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
                 c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
     return added,rejected
 
-def broadcast_import_file(name,digest,pgn_module):
-    import hashlib,tempfile,zstandard
+def broadcast_cached_download(name,digest):
+    import hashlib
+    if not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',name) or not re.fullmatch('[a-f0-9]{64}',digest):
+        raise ValueError('Identidade de arquivo inválida')
+    limit=256*1024**2
+    folder=DATA/'monthly-cache';folder.mkdir(exist_ok=True)
+    path=folder/(name+'.'+digest+'.part')
+    def checksum():
+        h=hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda:stream.read(1024*1024),b''):h.update(block)
+        return h.hexdigest()
+    offset=path.stat().st_size if path.exists() else 0
+    if offset and offset<=limit and checksum()==digest:return path
+    if offset>=limit:
+        path.unlink();offset=0
     library_require_space()
-    with tempfile.TemporaryFile(dir=DATA) as temp:
-        h=hashlib.sha256();size=0
-        with broadcast_request(name) as response:
+    broadcast_progress(download_bytes=offset,download_total=0)
+    try:
+        response=broadcast_request(name,offset) if offset else broadcast_request(name)
+    except urllib.error.HTTPError as exc:
+        if not offset or exc.code!=416:raise
+        path.unlink(missing_ok=True);offset=0;response=broadcast_request(name)
+    with response:
+        status=response.getcode()
+        total=0
+        if status==206:
+            m=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',response.headers.get('Content-Range',''))
+            if not m or int(m[1])!=offset or int(m[2])+1!=int(m[3]) or not offset<int(m[3])<=limit:
+                raise ValueError('Faixa de download incompatível; arquivo parcial preservado')
+            total=int(m[3])
+        elif status==200:
+            offset=0
+            length=response.headers.get('Content-Length')
+            if length and length.isdigit():
+                total=int(length)
+                if total>limit:raise ValueError('Arquivo mensal excede o limite')
+        else:raise ValueError('Resposta inesperada do servidor')
+        size=offset
+        with path.open('ab' if offset else 'wb') as out:
             for block in iter(lambda:response.read(256*1024),b''):
                 size+=len(block)
-                if size>256*1024*1024:raise ValueError('Arquivo mensal excede o limite')
-                library_require_space(len(block));h.update(block);temp.write(block)
-        if h.hexdigest()!=digest:raise ValueError('SHA-256 incorreto: '+name)
-        temp.seek(0)
+                if size>limit or (total and size>total):raise ValueError('Arquivo mensal excede o tamanho esperado')
+                library_require_space(len(block));out.write(block)
+                broadcast_progress(download_bytes=size,download_total=total)
+    if total and size!=total:raise ValueError('Download incompleto; progresso preservado')
+    if checksum()!=digest:
+        path.unlink(missing_ok=True);raise ValueError('SHA-256 incorreto: '+name)
+    return path
+
+def broadcast_import_file(name,digest,pgn_module):
+    import zstandard
+    path=broadcast_cached_download(name,digest)
+    with path.open('rb') as temp:
         with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
             with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
-                return broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE)
+                result=broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE)
+    path.unlink(missing_ok=True)
+    return result
 
 def broadcast_progress(**changes):
     with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
@@ -1209,7 +1257,7 @@ def broadcast_sync(selected=None):
                 broadcast_progress(phase='idle',message='Sincronização pausada.');return
             if selected is not None and name not in broadcast_queue_pending():
                 broadcast_progress(phase='idle',message='Fila manual pausada ou cancelada.');return
-            broadcast_progress(message='Importando '+name,archives=i)
+            broadcast_progress(message='Importando '+name,archives=i,download_bytes=0,download_total=0)
             try:
                 a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
                 broadcast_queue_complete([name])
