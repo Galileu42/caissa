@@ -673,9 +673,11 @@ def game_library_conn():
     c.execute('CREATE TABLE IF NOT EXISTS game_shared_pgn(game_id INTEGER PRIMARY KEY, key TEXT NOT NULL, header TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS game_shared_cursor(id INTEGER PRIMARY KEY CHECK(id=1), through_id INTEGER NOT NULL)')
     def full_pgn(gid,raw):
-        if raw:return raw
+        if raw not in ('','CAISSA_SHARED_PGN_V1'):return raw
         row=c.execute('SELECT r.header,b.body FROM game_shared_pgn r JOIN game_shared_moves b ON b.key=r.key WHERE r.game_id=?',(gid,)).fetchone()
-        if row is None:raise ValueError('PGN compartilhado ausente; verifique a integridade da biblioteca')
+        if row is None:
+            if raw=='':return raw
+            raise ValueError('PGN compartilhado ausente; verifique a integridade da biblioteca')
         return row[0]+row[1]
     c.create_function('full_pgn',2,full_pgn)
     return c
@@ -689,7 +691,7 @@ def library_insert(body):
     for g in body['games']:
         if not isinstance(g,dict):raise ValueError('Partida inválida')
         pgn=g.get('pgn')
-        if not isinstance(pgn,str) or not 1<=len(pgn)<=150000:raise ValueError('PGN inválido')
+        if not isinstance(pgn,str) or pgn=='CAISSA_SHARED_PGN_V1' or not 1<=len(pgn)<=150000:raise ValueError('PGN inválido')
         meta=[g.get(k,'') for k in ('white','black','event','date','result')]
         if not all(isinstance(x,str) and len(x)<=200 for x in meta):raise ValueError('Metadados inválidos')
         digest=hashlib.sha256((folder+'\0'+pgn).encode()).hexdigest()
@@ -2297,7 +2299,7 @@ def catalogue_share_moves_batch(limit=100):
                 if not 2<=len(copies)<=200:continue
                 bodies={}
                 for row in copies:
-                    if row['pgn']:
+                    if row['pgn'] and row['pgn']!='CAISSA_SHARED_PGN_V1':
                         header,sep,body=row['pgn'].partition('\n\n')
                         if sep and len(body.encode('utf-8'))>=300:
                             bodies.setdefault(body,[]).append((row['id'],header+sep))
@@ -2309,7 +2311,7 @@ def catalogue_share_moves_batch(limit=100):
                     c.execute('INSERT OR IGNORE INTO game_shared_moves VALUES(?,?)',(key,body))
                     for gid,header in entries:
                         c.execute('INSERT INTO game_shared_pgn VALUES(?,?,?)',(gid,key,header))
-                        c.execute("UPDATE games SET pgn='' WHERE id=?",(gid,))
+                        c.execute("UPDATE games SET pgn='CAISSA_SHARED_PGN_V1' WHERE id=?",(gid,))
             if seeds:c.execute('UPDATE game_shared_cursor SET through_id=? WHERE id=1',(seeds[-1]['id'],))
         return len(seeds)
 
@@ -2676,7 +2678,7 @@ def library_audit_run():
             result['reusable_bytes']=c.execute('PRAGMA freelist_count').fetchone()[0]*page_size
             checks=[r[0] for r in c.execute('PRAGMA quick_check(20)')]
             if checks==['ok'] and c.execute("SELECT 1 FROM sqlite_master WHERE name='game_shared_pgn'").fetchone():
-                missing=c.execute("SELECT g.id FROM games g LEFT JOIN game_shared_pgn r ON r.game_id=g.id LEFT JOIN game_shared_moves b ON b.key=r.key WHERE g.pgn='' AND (r.game_id IS NULL OR b.key IS NULL) LIMIT 1").fetchone()
+                missing=c.execute("SELECT g.id FROM games g LEFT JOIN game_shared_pgn r ON r.game_id=g.id LEFT JOIN game_shared_moves b ON b.key=r.key WHERE g.pgn='CAISSA_SHARED_PGN_V1' AND (r.game_id IS NULL OR b.key IS NULL) LIMIT 1").fetchone()
                 if missing:checks=['PGN compartilhado ausente na partida '+str(missing[0])]
             result.update(phase='done' if checks==['ok'] else 'error',
                 message='Verificação rápida SQLite aprovada.' if checks==['ok'] else 'Inconsistências detectadas; preserve a biblioteca e verifique um backup.',

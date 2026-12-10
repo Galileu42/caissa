@@ -429,7 +429,7 @@ class BroadcastTests(unittest.TestCase):
         with closing(server.game_library_conn()) as c:
             self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_moves').fetchone()[0],1)
             self.assertEqual(c.execute('SELECT COUNT(*) FROM game_shared_pgn').fetchone()[0],2)
-            self.assertEqual(c.execute("SELECT COUNT(*) FROM games WHERE pgn=''").fetchone()[0],2)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM games WHERE pgn='CAISSA_SHARED_PGN_V1'").fetchone()[0],2)
         self.assertEqual({i:server.library_game(i)['pgn'] for i in originals},originals)
         self.assertEqual(server.official_study_read(gid)['pgn'],originals[gid])
         grouped=server.library_query({'distinct':['1']})
