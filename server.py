@@ -860,6 +860,10 @@ def discovery_loop():
         except Exception:
             time.sleep(30)
 
+def library_name_key(name):
+    # Suggest spelling/order variants, never infer identity from spelling alone.
+    return ' '.join(sorted(library_search_name(name).split()))
+
 def library_players(q):
     terms=library_search_name(q.get('q',[''])[0][:200]).split()[:8]
     folder=q.get('folder',[''])[0][:80]
@@ -872,6 +876,7 @@ def library_players(q):
         for term in terms:where.append('instr(normalized,?)>0');args.append(term)
         rows=[dict(r) for r in c.execute("""SELECT name,SUM(games) games,MIN(first) first,MAX(last) last FROM discovery_names WHERE """
             +' AND '.join(where)+' GROUP BY name ORDER BY games DESC,name LIMIT 41',args)]
+    for row in rows:row['name_key']=library_name_key(row['name'])
     return {'rows':rows[:40],'more':len(rows)>40,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
 
 def library_pace_schema(c):
@@ -976,14 +981,17 @@ def library_query(q,export=None):
         if value:where.append(column+'=?');args.append(value)
     player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
     exact=q.get('player_exact',[''])[0][:200];fide=q.get('fide',[''])[0]
+    aliases=list(dict.fromkeys([exact]+q.get('player_alias',[]))) if exact else []
+    if len(aliases)>20 or any(not isinstance(x,str) or not x or len(x)>200 or library_name_key(x)!=library_name_key(exact) for x in aliases):raise ValueError('Variantes de nome inválidas')
     if fide and not library_fide_id(fide):raise ValueError('ID FIDE inválido')
     if color not in ('all','white','black'):raise ValueError('Cor inválida')
     if fide:
         expr={'white':'f.white_id=?','black':'f.black_id=?','all':'(f.white_id=? OR f.black_id=?)'}[color]
         where.append(expr);args.extend([fide]*(2 if color=='all' else 1))
     elif exact:
-        expr={'white':'g.white=?','black':'g.black=?','all':'(g.white=? OR g.black=?)'}[color]
-        where.append(expr);args.extend([exact]*(2 if color=='all' else 1))
+        placeholders=','.join('?' for _ in aliases)
+        white='g.white IN ('+placeholders+')';black='g.black IN ('+placeholders+')'
+        where.append({'white':white,'black':black,'all':'('+white+' OR '+black+')'}[color]);args.extend(aliases*(2 if color=='all' else 1))
     elif player:
         name=catalogue_name(player)
         if color=='white':where.append('m.wn=?');args.append(name)
@@ -997,7 +1005,8 @@ def library_query(q,export=None):
         branches=[];branch_args=[]
         for own,other,win,loss in [('white','black','1-0','0-1'),('black','white','0-1','1-0')]:
             if color not in ('all',own):continue
-            parts=[('f.'+own+'_id' if fide else 'g.'+own)+'=?'];branch_args.append(fide or exact)
+            if fide:parts=['f.'+own+'_id=?'];branch_args.append(fide)
+            else:parts=['g.'+own+' IN ('+','.join('?' for _ in aliases)+')'];branch_args.extend(aliases)
             for term in library_search_name(opponent).split()[:8]:
                 parts.append('instr(player_name(g.'+other+'),?)>0');branch_args.append(term)
             if outcome:

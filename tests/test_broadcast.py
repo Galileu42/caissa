@@ -277,6 +277,12 @@ class BroadcastTests(unittest.TestCase):
         with self.assertRaises(ValueError):server.library_query({'export_count':['50001']},export=io.BytesIO())
         self.assertEqual(server.library_query({})['total'],2)
 
+    def test_player_alias_variants_explicit(self):
+        self.assertEqual(server.library_name_key('Carlsen, Magnus'),server.library_name_key('Magnus Carlsen'))
+        self.assertEqual(server.library_name_key('José Silva'),server.library_name_key('Silva, Jose'))
+        self.assertNotEqual(server.library_name_key('Magnus Carlsen'),server.library_name_key('Other Carlsen'))
+        with self.assertRaises(ValueError):server.library_query({'player_exact':['Alice'],'player_alias':['Bob']})
+
     def test_player_preparation_by_color_and_year(self):
         one=PGN.replace('[Event "Fixture"]','[Event "Fixture"]\n[ECO "C20"]\n[Opening "King Pawn"]')
         two=one.replace('2026.12.01','2025.12.01').replace('[Result "1-0"]','[Result "0-1"]').replace('1-0','0-1')
