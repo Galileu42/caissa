@@ -914,3 +914,9 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.30 — candidato de instalador Windows
 - O workflow Windows installer candidate empacota um CPython x64 privado, bibliotecas Tcl/Tk, python-chess, zstandard e pywebview em um instalador Inno Setup por usuário, sem alterar PATH ou exigir Python instalado. O instalador candidato é um artefato separado do ZIP oficial e só é carregado após teste de instalação e servidor local no runner. WebView2 pode continuar necessário para janela nativa. Não é assinado digitalmente. Não migra automaticamente instalações antigas em outras pastas; faça backup do perfil antes de migrar.
 - O teste de dois processos UCI usa o Stockfish real nos dois papéis para validar integração e continuidade da análise normal. Compatibilidade com outros motores exige teste específico.
+
+
+### CAISSA 1.31 — interface orientada por estado
+- A página inicial deixa de exibir preparação de exercícios após a instalação. Stockfish e Syzygy exibem disponibilidade e recolhem manutenção quando prontos; a atualização da base continua acessível em detalhes.
+- Biblioteca: fontes e manutenção ficam em seções recolhíveis com contadores e estados visíveis. Figshare concluído deixa de oferecer download; Lumbra continua importável para novas coleções sem inferir cobertura completa.
+- Nenhum banco ou configuração de sincronização é alterado. Testes de navegador simulam componentes instalados, download e falha.

@@ -703,3 +703,23 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 #coachStudyTimer,#repertoireGapAudit,#syzygyMoveDrill{margin:12px 0}
 #repertoireGapAudit input,#repertoireGapAudit select,#syzygyMoveDrill select{max-width:100%;width:100%;margin:5px 0}
 #syzygyMoveDrill .board{margin:8px auto;width:100%;aspect-ratio:1}
+
+/* v1.31 — installed components and compact maintenance */
+.resource-card{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:16px;margin:12px 0;min-width:0}
+.resource-card h3{margin:0 0 6px}.resource-state{font-weight:650;margin:4px 0 9px;color:var(--muted)}
+[data-resource-state=ready]>.resource-state,[data-resource-state=ready]>summary>.source-state{color:var(--accent)}
+[data-resource-state=error]>.resource-state,[data-resource-state=error]>summary>.source-state{color:#e19b80}
+.resource-maintenance{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
+.resource-maintenance summary,.db-cover-details summary{cursor:pointer;font-size:13px;font-weight:600;color:var(--muted)}
+.resource-maintenance[open] summary{margin-bottom:12px}
+.resource-maintenance p{overflow-wrap:anywhere}
+.resource-source{margin:0;background:var(--panel);padding:12px 16px}
+.resource-source>summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:space-between}
+.resource-source>summary:before{content:'›';font-size:18px;color:var(--muted)}
+.resource-source[open]>summary:before{transform:rotate(90deg)}
+.resource-source>summary strong{flex:1;min-width:140px;font-size:14px}
+.resource-source .source-state{font-size:12px;font-weight:500;color:var(--muted)}
+.resource-source>.storage-location{margin:8px 0 0;border:0;background:transparent;padding:6px 0;min-width:0}
+.db-cover-details small{display:block;margin-top:4px}
+#db-pane-storage>.resource-card{margin:0}
+@media(max-width:520px){.resource-card,.resource-source{padding:12px}.resource-source>summary{gap:4px 8px}.resource-source .source-state{flex-basis:100%;padding-left:17px}.resource-source>summary strong{min-width:0}}
