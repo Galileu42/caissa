@@ -18,6 +18,12 @@ def main():
             results['figshare_metadata']={'ok':True,'bytes':meta['size'],'md5':meta['md5']}
         except Exception as exc:
             results['figshare_metadata']={'ok':False,'error':str(exc)}
+            for endpoint in (server.HIST_ARTICLE,server.HIST_LEGACY_ARTICLE):
+                try:
+                    with server.historic_open(endpoint) as response:public=json.loads(response.read(512*1024))
+                    if isinstance(public.get('data'),dict):public=public['data']
+                    print('Figshare public metadata:',endpoint,json.dumps({k:public.get(k) for k in ('id','doi','version','license','files')},ensure_ascii=False)[:5000],flush=True)
+                except Exception as error:print('Figshare endpoint:',endpoint,str(error),flush=True)
         try:
             with server.broadcast_request('sha256sums.txt') as response:
                 manifest=server.broadcast_manifest(response.read(128*1024).decode('ascii'))
