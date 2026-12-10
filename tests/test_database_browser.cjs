@@ -123,7 +123,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#dbMonthAll').click();
   assert.match(await page.locator('#dbMonthImport').textContent(),/2/);
   await page.locator('#dbMonthImport').click();
-  await page.locator('#dbMonthlyTransfer').filter({hasText:'Baixando 1 MiB de 4 MiB'}).waitFor();
+  await page.locator('#dbMonthlyTransfer').filter({hasText:'Baixando 25% · 1 MiB / 4 MiB'}).waitFor();
   assert.equal(await page.locator('#officialProgress').evaluate(e=>e.value/e.max),0.25);
   await page.locator('#dbQueuePause').click();
   await page.locator('#dbQueueStatus').filter({hasText:'pausada'}).waitFor();

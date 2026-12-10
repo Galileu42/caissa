@@ -156,6 +156,7 @@ console.log('Nested PGN import/export and strategic features OK');}
  const T=TrainingForPositionTest(), C=require('./chess.js');
  const p=C.parse('4k3/8/4P3/8/8/8/8/4K3 w - - 0 1');
  assert(T.positionalIdeas(C,p).some(x=>x.includes('passado')));
+ assert(!T.positionalIdeas(C,p).some(x=>x.includes('Na abertura')));
  const q=C.parse('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1');
  assert.equal(T.positionalIdeas(C,q).length,1);
  assert.match(T.positionalIdeas(C,q)[0],/xeque/);

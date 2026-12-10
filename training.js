@@ -417,7 +417,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(opp.passed)ideas.push('O adversário tem '+opp.passed+' peão(ões) passado(s). Avalie bloqueio e controle das casas de avanço.');
   if(own.isolated)ideas.push('Há '+own.isolated+' peão(ões) isolado(s) do seu lado. Confira se precisam de defesa ou podem avançar com segurança.');
   if(own.openRooks)ideas.push('Você tem '+own.openRooks+' torre(s) em coluna aberta. Investigue casas de entrada, sem presumir que a invasão seja segura.');
-  if(own.developed<2&&pos.full<=12)ideas.push('Na abertura, verifique desenvolvimento das peças menores e segurança do rei.');
+  if(own.developed<2&&pos.full<=12&&T.positionPhase(C,pos)==='Abertura')ideas.push('Na abertura, verifique desenvolvimento das peças menores e segurança do rei.');
   if(C.checked(pos))return ['Responda ao xeque antes de considerar planos estratégicos.'];
   return ideas.slice(0,3);
  }
@@ -470,7 +470,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   else if(bad)result.message='O motor encontra uma alternativa melhor. Este lance reduz a expectativa estimada de resultado das '+side+'; não foi identificado um motivo tático conclusivo.';
   else if(row.forced)result.message='Era o único lance legal. A posição exigia esta resposta.';
   else if(good&&step?.victim&&step.victim!=='.'&&equal>=2&&netActual>material(C,pos,pos.t)&&!recapture)result.message='A captura de '+captureText(step)+' aumenta o saldo material na sequência calculada.';
-  else if(m[3]==='castle')result.message='O roque desloca o rei e ativa a torre. O motor indica que o lance mantém a posição competitiva.';
+  else if(m[3]==='castle'&&good)result.message='O roque desloca o rei e ativa a torre. O motor indica que o lance preserva aproximadamente a avaliação.';
   else if(good&&m[2])result.message='O peão é promovido a '+names[m[2]]+'. A avaliação confirma a qualidade da promoção.';
   else if(good)result.message=row.kind==='book'?'Segue uma linha do repertório local e preserva a avaliação.':row.kind==='best'?'É a primeira escolha do motor nesta profundidade.':'Preserva aproximadamente a avaliação do motor nesta profundidade.';
   facts.push(...continuationFacts(C,pos,actual,best));
@@ -479,7 +479,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(relative>=2&&equal>=2)facts.push('Comparação de material nas duas linhas: '+netBest+' contra '+netActual+' pontos, na perspectiva das '+side+'.');
   for(const x of T.reviewMotifs(C,pos,m))facts.push(x);
   for(const x of T.strategicChanges(C,pos,next))facts.push(x);
-  for(const x of positionalIdeas(C,{...next,t:pos.t,ep:-1}))if(!C.checked({...next,t:pos.t}))facts.push('Plano a investigar: '+x);
+  if(!C.checked(next)){const sameSide={...next,t:pos.t,ep:-1};if(!C.checked(sameSide))for(const x of positionalIdeas(C,sameSide))facts.push('Plano a investigar: '+x);}
   if(Number.isFinite(row.loss)&&row.loss>=.005)facts.push('Perda estimada de resultado: '+(row.loss*100).toFixed(1)+' pontos percentuais.');
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
