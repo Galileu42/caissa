@@ -760,6 +760,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .db-result-bar p{margin:0}
 #dbEventStatus:empty,#dbMonthStatus:empty{display:none}
 .db-month-picker{margin-top:10px}
+.db-month-picker>.tools{margin:8px 0}
 .db-month-list{display:grid;gap:4px;margin:8px 0}
 .db-month-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;min-height:38px;padding:0 8px;border:1px solid var(--line);border-radius:8px}
 .db-month-row input{width:18px;height:18px;margin:0}

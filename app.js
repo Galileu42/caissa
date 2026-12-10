@@ -755,7 +755,7 @@ CaissaLab();
 (()=>{
  let folder='';const page=el('section','','page');page.id='page-database';page.hidden=true;
  page.innerHTML='<div class="page-head"><p class="eyebrow">ACERVO OFICIAL</p><h1>Caissa Database</h1><p>Pesquise, estude e salve partidas de mestres.</p></div><div class="storage-location"><h3>Sincronização do acervo</h3><p class="muted">Lichess Broadcast · CC BY-SA 4.0. Importação mensal incremental; pode usar vários GB. Fonte: https://database.lichess.org/#broadcasts.</p><div class="tools"><button id="officialSync" class="primary">Ativar / atualizar agora</button><button id="officialPause">Pausar sincronização</button></div><progress id="officialProgress" hidden style="width:100%"></progress><p id="officialStatus" role="status">Consultando biblioteca…</p></div><div class="storage-location"><h3>Partidas oficiais</h3><label for="officialSearch">Jogador ou torneio</label><input id="officialSearch" type="search" placeholder="Ex.: Mundial, Carlsen, Candidatos"><div class="tools"><button id="officialFind">Pesquisar</button><button id="officialPrev">Anterior</button><button id="officialNext">Próxima</button></div><p id="officialCount" role="status"></p><div id="officialGames"></div></div>';
- $('page-review').parentElement.append(page);pageNames.database='Database';
+ document.querySelector('main > footer').before(page);pageNames.database='Database';
  const nav=el('button');nav.dataset.nav='database';nav.append(el('span','♜'),document.createTextNode('Database'));nav.onclick=()=>showPage('database');document.querySelector('nav').append(nav);
  let offset=0,serial=0,syncBusy=false,active=null,lastCount=-1,writeQueue=Promise.resolve(),selectedPlayer='',selectedFide='',playerTimer=null,searchMode='player',awaitingPlayer=false,openingGame=false;
  const note=el('div','','storage-location');note.hidden=true;note.append(el('h3','Estudo da partida oficial'),el('p','Os comentários e variantes da árvore PGN são guardados somente no seu acervo pessoal.','muted'));const noteStatus=el('p','','muted');noteStatus.setAttribute('role','status');note.append(noteStatus);$('reviewResults').after(note);
@@ -857,7 +857,7 @@ CaissaLab();
  monthYear.id='dbMonthYear';monthYearLabel.htmlFor=monthYear.id;
  const monthPicker=el('div','','db-month-picker');monthPicker.hidden=true;
  const monthTools=el('div','','tools');monthTools.append(allMonths,clearMonths,importMonths);
- monthPicker.append(monthYearLabel,monthYear,monthRows,monthTools);
+ monthPicker.append(monthYearLabel,monthYear,monthTools,monthRows);
  const selection=new Set();let availableMonths=[],monthLoading=false,monthSubmitting=false;
  const formatMonth=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
  const localNumber=n=>Number(n||0).toLocaleString('pt-BR');
@@ -923,6 +923,7 @@ CaissaLab();
  function renderQueueStatus(q){
   if(!q)return;
   lastQueue=q;
+  queueTools.hidden=!q.pending;
   queueStatus.textContent=q.pending?localNumber(q.pending)+' meses na fila'+(q.paused?' · pausada':''):'Fila vazia.';
   queuePause.disabled=manualAction||q.paused||!q.pending;
   queueResume.disabled=manualAction||!q.pending;
@@ -1139,7 +1140,6 @@ CaissaLab();
  function field(id){const x=$(id);return [x.previousElementSibling?.tagName==='LABEL'?x.previousElementSibling:null,x].filter(Boolean)}
  const collection=field('dbCollection'),historical=[...field('dbHistorical'),$('dbImportHistory'),$('dbHistoricalStatus')];
  const sourceRow=el('div','','db-source');sourceRow.append(...collection);
- $('officialSearch').before(sourceRow);
  const searchInput=$('officialSearch'),playerResults=el('div','','db-player-results'),selectionBar=el('div','','db-selected-player');
  playerResults.id='dbPlayerResults';playerResults.hidden=true;selectionBar.id='dbSelectedPlayer';selectionBar.hidden=true;
  const searchLabel=document.querySelector('label[for=officialSearch]');searchLabel.textContent='Nome do jogador';
@@ -1148,7 +1148,7 @@ CaissaLab();
  for(const [id,label] of [['player','Por jogador'],['event','Por torneio']]){
   const b=el('button',label);b.type='button';b.dataset.searchMode=id;b.setAttribute('aria-pressed',String(id===searchMode));b.onclick=()=>{if(searchMode===id)return;clearTimeout(playerTimer);clearPlayer();searchMode=id;searchType.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));searchLabel.textContent=id==='player'?'Nome do jogador':'Nome do torneio';searchInput.placeholder=id==='player'?'Ex.: Carlsen, Kasparov, Capablanca':'Ex.: Candidates, World Championship';$('officialFind').textContent=id==='player'?'Encontrar jogadores':'Pesquisar partidas';searchInput.value='';offset=0;search()};searchType.append(b)
  }
- searchLabel.before(searchType);
+ searchLabel.before(searchType,sourceRow);
  const searchLine=el('div','','db-search-line');searchInput.before(searchLine);
  searchLine.append(searchInput,$('officialFind'));searchLine.after(playerResults,selectionBar);
  $('officialFind').textContent='Encontrar jogadores';

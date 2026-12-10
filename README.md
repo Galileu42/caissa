@@ -1009,3 +1009,5 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Em Acervo e backups → Lichess mensal → Escolher meses para baixar, filtre por ano, mantenha a seleção ao trocar de ano e veja quais meses estão instalados ou na fila. Adicionar meses a uma fila pausada mantém a pausa.
 - A pausa mensal vale para o arquivo em andamento. Durante a transferência, os bytes parciais ficam no disco e o download retoma quando o provedor aceita HTTP Range. Durante a importação, o arquivo verificado é reutilizado e os lotes gravados são preservados. Ao retomar, o Caissa relê o PGN e ignora partidas já inseridas.
 - Os controles da fila manual e da atualização mensal automática são independentes. A tela mostra o mês em andamento e distingue download de importação.
+
+A 1.48.1 mantém o rótulo junto do campo de pesquisa e coloca os comandos da seleção mensal acima da lista, ao alcance em telas pequenas.
