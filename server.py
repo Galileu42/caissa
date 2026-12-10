@@ -973,6 +973,8 @@ def broadcast_status():
         result['enabled']=bool(row and row[0])
         result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
         result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
+        result['latest_month']=c.execute('SELECT MAX(name) FROM broadcast_archives').fetchone()[0]
+        result['latest_game']=c.execute("SELECT MAX(date) FROM games WHERE folder='Oficial · Lichess' AND date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'").fetchone()[0]
     return result
 
 def broadcast_config(enabled):

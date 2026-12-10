@@ -1,0 +1,42 @@
+"""Live, bounded library source verification; does not modify the user database."""
+import json
+import sys
+import tempfile
+from pathlib import Path
+from contextlib import closing
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import server
+import chess.pgn
+
+def main():
+    results={}
+    with tempfile.TemporaryDirectory(prefix='caissa-live-source-') as tmp:
+        server.DATA=Path(tmp)
+        try:
+            meta=server.historic_metadata()
+            results['figshare_metadata']={'ok':True,'bytes':meta['size'],'md5':meta['md5']}
+        except Exception as exc:
+            results['figshare_metadata']={'ok':False,'error':str(exc)}
+        try:
+            with server.broadcast_request('sha256sums.txt') as response:
+                manifest=server.broadcast_manifest(response.read(128*1024).decode('ascii'))
+            assert manifest, 'Manifesto vazio'
+            name='lichess_db_broadcast_2020-04.pgn.zst'
+            assert name in manifest
+            first=server.broadcast_import_file(name,manifest[name],chess.pgn)
+            second=server.broadcast_import_file(name,manifest[name],chess.pgn)
+            assert first[0]>0 and second[0]==0,(first,second)
+            results['monthly_download']={'ok':True,'latest_manifest':max(manifest),'sample':name,'imported':first[0],'repeat_added':second[0]}
+        except Exception as exc:
+            results['monthly_download']={'ok':False,'error':str(exc)}
+        try:
+            raw=server.live_request('/api/broadcast?nb=10','application/x-ndjson',8*1024*1024,60)
+            count=server.recent_discover(raw,1)
+            assert count>0,'Nenhuma rodada disponível'
+            results['recent_discovery']={'ok':True,'rounds':count}
+        except Exception as exc:
+            results['recent_discovery']={'ok':False,'error':str(exc)}
+    print(json.dumps(results,ensure_ascii=False,indent=2))
+    if not all(x['ok'] for x in results.values()):raise SystemExit(1)
+if __name__=='__main__':main()

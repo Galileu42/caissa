@@ -926,3 +926,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Figshare: tenta API v3 e v2 da versão 1, aceita formatos de licença CC BY 4.0 explícitos; quando ausente, consulta o registro oficial. Mantém validação de arquivo, tamanho e MD5. Download completo depende da fonte.
 - Pesquisa agrupa possíveis duplicatas por assinatura indexada e data completa, dentro dos filtros ativos, priorizando anotações e análise. Desative em filtros avançados para ver todos os registros. Nenhuma exclusão automática; não garante ausência de duplicatas.
 - Guia de acervo por etapas e link oficial. Categorias de exercícios filtram a lista sem selecionar todos os temas; cartões mostram descrições exclusivamente no Treinamento.
+
+
+### CAISSA 1.32.1 — verificação de fontes reais
+- A fonte mensal exibe o último arquivo importado e a data mais recente registrada localmente; isso não demonstra cobertura integral. O agrupamento de possíveis duplicatas é aplicado a pesquisas filtradas para evitar uma varredura global na abertura da biblioteca.
+- Workflow Library live sources verifica metadados históricos, manifesto mensal, download e importação repetida de uma pequena coleção real (abril de 2020), e descoberta de rodadas recentes. Não baixa o acervo histórico completo, não testa importação Lumbra real e não confirma todas as partidas até hoje.
