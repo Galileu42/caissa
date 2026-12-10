@@ -1011,6 +1011,40 @@ BROADCAST_STATE={'phase':'idle','message':'Ative a sincronização para baixar p
 BROADCAST_WAKE=threading.Event()
 BROADCAST_PERIOD=24*60*60
 
+def broadcast_queue_schema(c):
+    c.execute("CREATE TABLE IF NOT EXISTS broadcast_queue(name TEXT PRIMARY KEY,state TEXT NOT NULL)")
+    c.execute("CREATE TABLE IF NOT EXISTS broadcast_queue_settings(id INTEGER PRIMARY KEY CHECK(id=1),paused INTEGER NOT NULL)")
+
+def broadcast_queue_status(c):
+    broadcast_queue_schema(c)
+    row=c.execute('SELECT paused FROM broadcast_queue_settings WHERE id=1').fetchone()
+    return {'paused':bool(row and row[0]),'pending':c.execute("SELECT COUNT(*) FROM broadcast_queue WHERE state='pending'").fetchone()[0]}
+
+def broadcast_queue_pending():
+    with closing(game_library_conn()) as c:
+        status=broadcast_queue_status(c)
+        if status['paused']:return []
+        return [r[0] for r in c.execute("SELECT name FROM broadcast_queue WHERE state='pending' ORDER BY name DESC")]
+
+def broadcast_queue_complete(names):
+    if not names:return
+    with closing(game_library_conn()) as c:
+        with c:
+            broadcast_queue_schema(c)
+            c.executemany("UPDATE broadcast_queue SET state='done' WHERE name=? AND state='pending'",[(name,) for name in names])
+
+def broadcast_queue_config(body):
+    action=body.get('action') if isinstance(body,dict) else None
+    if action not in ('pause','resume','cancel'):raise ValueError('Ação de fila inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            broadcast_queue_schema(c)
+            c.execute('INSERT INTO broadcast_queue_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused',(int(action!='resume'),))
+            if action=='cancel':c.execute("UPDATE broadcast_queue SET state='cancelled' WHERE state='pending'")
+        result=broadcast_queue_status(c)
+    if action=='resume':BROADCAST_WAKE.set()
+    return result
+
 def broadcast_status():
     with BROADCAST_LOCK: result=dict(BROADCAST_STATE)
     with closing(game_library_conn()) as c:
@@ -1020,6 +1054,7 @@ def broadcast_status():
         result['enabled']=bool(row and row[0])
         result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
         result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
+        result['queue']=broadcast_queue_status(c)
         result['latest_month']=c.execute('SELECT MAX(name) FROM broadcast_archives').fetchone()[0]
         result['latest_game']=c.execute("SELECT MAX(date) FROM games WHERE folder='Oficial · Lichess' AND date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'").fetchone()[0]
     return result
@@ -1148,15 +1183,20 @@ def broadcast_sync(selected=None):
         with closing(game_library_conn()) as c:
             c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
             known=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
+        if selected is not None:broadcast_queue_complete([name for name in selected if name in entries and known.get(name)==entries[name]])
         pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name] and (selected is None or name in selected)]
         broadcast_progress(total=len(pending))
         added=rejected=0; failures=[]
+        if selected is not None:failures.extend(name+': não consta no manifesto atual' for name in sorted(selected-set(entries)))
         for i,(name,digest) in enumerate(pending):
             if selected is None and not broadcast_status()['enabled']:
                 broadcast_progress(phase='idle',message='Sincronização pausada.');return
+            if selected is not None and name not in broadcast_queue_pending():
+                broadcast_progress(phase='idle',message='Fila manual pausada ou cancelada.');return
             broadcast_progress(message='Importando '+name,archives=i)
             try:
                 a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+                broadcast_queue_complete([name])
             except urllib.error.HTTPError as exc:
                 # Respect rate limits; leave pending files for the next scheduled run.
                 if exc.code==429:raise
@@ -1182,11 +1222,12 @@ def broadcast_available():
 def broadcast_manual(body):
     selected=body.get('names')
     if not isinstance(selected,list) or not 1<=len(selected)<=500 or any(not isinstance(x,str) or not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',x) for x in selected):raise ValueError('Selecione arquivos mensais válidos')
-    if not BROADCAST_RUN_LOCK.acquire(False):raise ValueError('Uma sincronização já está em andamento')
-    def run():
-        try:broadcast_sync(set(selected))
-        finally:BROADCAST_RUN_LOCK.release()
-    threading.Thread(target=run,name='CAISSA-Manual-Months',daemon=True).start()
+    with closing(game_library_conn()) as c:
+        with c:
+            broadcast_queue_schema(c)
+            c.executemany("INSERT INTO broadcast_queue VALUES(?,'pending') ON CONFLICT(name) DO UPDATE SET state='pending'",[(name,) for name in set(selected)])
+            c.execute('INSERT INTO broadcast_queue_settings VALUES(1,0) ON CONFLICT(id) DO UPDATE SET paused=0')
+    BROADCAST_WAKE.set()
     return {'accepted':True}
 
 def broadcast_loop():
@@ -1194,8 +1235,9 @@ def broadcast_loop():
     while True:
         BROADCAST_WAKE.clear()
         try:
-            if broadcast_status()['enabled'] and BROADCAST_RUN_LOCK.acquire(False):
-                try:broadcast_sync()
+            selected=broadcast_queue_pending()
+            if (selected or broadcast_status()['enabled']) and BROADCAST_RUN_LOCK.acquire(False):
+                try:broadcast_sync(set(selected) if selected else None)
                 finally:BROADCAST_RUN_LOCK.release()
         except Exception as exc:broadcast_progress(phase='error',message=str(exc))
         BROADCAST_WAKE.wait(BROADCAST_PERIOD)
@@ -2439,6 +2481,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/save-game':
                 if size>256*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(save_remote_game(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/queue':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(broadcast_queue_config(json.loads(self.rfile.read(size))))
             if self.path=='/api/broadcast/manual':
                 if size>32768 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(broadcast_manual(json.loads(self.rfile.read(size))))

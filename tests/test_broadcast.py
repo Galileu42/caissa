@@ -54,6 +54,23 @@ class BroadcastTests(unittest.TestCase):
         with self.assertRaises(ValueError):server.fide_registry_import(path,'2026-12')
         self.assertEqual(len(server.fide_registry_profile('123456')['rows']),2)
 
+    def test_persistent_manual_month_queue(self):
+        other='lichess_db_broadcast_2026-10.pgn.zst'
+        server.broadcast_manual({'names':[NAME,other,NAME]})
+        self.assertEqual(set(server.broadcast_queue_pending()),{NAME,other})
+        self.assertFalse(server.broadcast_status()['enabled'])
+        self.assertEqual(server.broadcast_status()['queue']['pending'],2)
+        server.broadcast_queue_config({'action':'pause'})
+        self.assertEqual(server.broadcast_queue_pending(),[])
+        self.assertEqual(server.broadcast_status()['queue']['pending'],2)
+        server.broadcast_queue_config({'action':'resume'})
+        server.broadcast_queue_complete([NAME])
+        self.assertEqual(server.broadcast_queue_pending(),[other])
+        server.broadcast_queue_config({'action':'cancel'})
+        self.assertEqual(server.broadcast_status()['queue']['pending'],0)
+        server.broadcast_manual({'names':[other]})
+        self.assertEqual(server.broadcast_queue_pending(),[other])
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

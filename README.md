@@ -963,3 +963,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.36.2
 - Corrige a ordem de montagem dos novos filtros no DOM e acrescenta regressão de pesquisa por ano na interface.
+
+### CAISSA 1.37 — fila persistente de meses
+- Em Acervo e backups → acervo oficial mensal → Baixar somente os meses que eu escolher, os meses manuais ficam em SQLite e são retomados pelo serviço local após reiniciar. Pause, retome ou cancele os pendentes; o arquivo mensal em curso pode terminar. A coleta automática possui controle independente. O arquivo interrompido é baixado novamente, não há retomada byte a byte. Partidas já importadas permanecem e o hash oficial evita importar cópias exatas.
