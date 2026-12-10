@@ -1054,6 +1054,7 @@ CaissaLab();
 
  const eventPanel=el('div','','db-game-controls');eventPanel.innerHTML='<label for="dbEventText">Torneio / campeonato</label><input id="dbEventText" type="search" placeholder="Ex.: Candidates, World Championship"><label for="dbYear">Ano exato</label><input id="dbYear" type="number" min="1000" max="9999" placeholder="Ex.: 2026"><button id="dbFindEvents" type="button">Encontrar torneios</button><select id="dbEventExact" aria-label="Selecionar torneio encontrado"><option value="">Todos os torneios correspondentes</option></select><p id="dbEventStatus" role="status" class="muted"></p><button id="dbApplyEvent" type="button">Aplicar torneio e ano</button>';
 
+ results.append(eventPanel);
  let eventSerial=0;
  function clearEvent(){eventSerial++;$('dbEventExact').replaceChildren(new Option('Todos os torneios correspondentes',''));$('dbEventStatus').textContent=''}
  $('dbEventText').oninput=$('dbYear').oninput=clearEvent;

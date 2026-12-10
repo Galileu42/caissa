@@ -25,6 +25,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#dbOpponent').fill('Bob');await page.locator('#dbOpponentApply').click();await page.locator('#officialGames button').filter({hasText:'Bob'}).waitFor();
   await page.locator('#dbPlayerOutcome').selectOption('loss');await page.locator('#officialGames').filter({hasText:'Nenhuma partida'}).waitFor();
   await page.locator('#dbPlayerOutcome').selectOption('win');await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
+  await page.locator('#dbYear').fill('1900');await page.locator('#dbApplyEvent').click();await page.locator('#officialGames').filter({hasText:'Nenhuma partida'}).waitFor();await page.locator('#dbYear').fill('');await page.locator('#dbApplyEvent').click();await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#db-pane-games .db-fold summary').click();assert.equal(await page.locator('#catFrom').isVisible(),true);
   await page.locator('#db-pane-games .db-fold summary').click();
   for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){

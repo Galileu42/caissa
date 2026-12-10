@@ -960,3 +960,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.36.1 — reserva de espaço livre
 - Configure a reserva em Acervo e backups → Armazenamento e HD externo. A configuração persiste entre reinícios e limita o avanço das importações mensais, históricas, Lumbra e indexação conforme o espaço livre. Os lotes confirmados permanecem. Não é cota rígida: espaço usado por outros programas, SQLite WAL e operações simultâneas podem variar; não afeta downloads do motor, exercícios ou Syzygy. Ajuste a reserva e reinicie a operação interrompida.
+
+### CAISSA 1.36.2
+- Corrige a ordem de montagem dos novos filtros no DOM e acrescenta regressão de pesquisa por ano na interface.
