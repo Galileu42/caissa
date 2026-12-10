@@ -1,6 +1,7 @@
 const {chromium}=require('playwright');
 const {spawn}=require('node:child_process');
 const assert=require('node:assert/strict');
+const {readFile}=require('node:fs/promises');
 const base='http://127.0.0.1:18766';
 const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "2018.11.09"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0';
 (async()=>{
@@ -21,6 +22,12 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
   await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#officialGames input[type=checkbox]').first().check();assert.match(await page.locator('#dbExportPGN').textContent(),/1/);
+  const downloadResult=page.waitForEvent('download');
+  await page.getByRole('link',{name:'Baixar PGN de Alice × Bob'}).click();
+  const download=await downloadResult;
+  assert.match(download.suggestedFilename(),/^caissa-partida-\d+\.pgn$/);
+  const downloadedPgn=await readFile(await download.path(),'utf8');
+  assert.match(downloadedPgn,/\[White "Alice"\]/);assert.match(downloadedPgn,/1\. e4 e5/);
   await page.locator('#dbCoverage').filter({hasText:'partidas no acervo local'}).waitFor();
   await page.locator('#dbOpponent').fill('Bob');await page.locator('#dbOpponentApply').click();await page.locator('#officialGames button').filter({hasText:'Bob'}).waitFor();
   await page.locator('#dbPlayerOutcome').selectOption('loss');await page.locator('#officialGames').filter({hasText:'Nenhuma partida'}).waitFor();
@@ -52,6 +59,33 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#page-review').waitFor();
   assert.equal(await page.locator('#reviewWhite').textContent(),'Alice');assert.equal(await page.locator('#liveReviewEnabled').isChecked(),true);
   assert.equal(await page.locator('#reviewBoard .square').count(),64);
+  await page.getByRole('heading',{name:'Alice × Bob'}).waitFor();
+  assert.match(await page.locator('.db-review-heading').textContent(),/Rodada 1/);
+  assert.equal(await page.locator('.db-review-heading').getByRole('link',{name:'Baixar PGN'}).isVisible(),true);
+  assert.equal(await page.locator('#reviewPGN').isVisible(),false);
+  assert.equal(await page.locator('#reviewRun').textContent(),'Analisar partida');
+  assert.ok(await page.locator('#reviewRun').evaluate(e=>e.getBoundingClientRect().top<document.querySelector('#reviewBoard').getBoundingClientRect().top));
+  assert.equal(await page.locator('#reviewThreads').isVisible(),false);
+  await page.getByText('Configurações de análise',{exact:true}).click();
+  await page.locator('#reviewDepth').selectOption('10');
+  await page.locator('#reviewThreads').selectOption('2');
+  await page.locator('#reviewHash').selectOption('128');
+  await page.getByText('Configurações de análise',{exact:true}).click();
+  await page.locator('#liveReviewEnabled').uncheck();
+  await page.route('**/api/analyze/batch',r=>{
+   const req=r.request().postDataJSON();
+   assert.equal(req.depth,10);assert.equal(req.threads,2);assert.equal(req.hash_mb,128);assert.equal(req.multipv,3);
+   return r.fulfill({json:{results:req.fens.map(()=>({lines:[{type:'cp',score:10,depth:10,pv:[]}]}))}});
+  });
+  assert.equal(await page.locator('#reviewPly').textContent(),'1 / 4');
+  await page.locator('#reviewRun').click();
+  await page.locator('#reviewStatus').filter({hasText:'4 lances classificados'}).waitFor();
+  assert.equal(await page.locator('#reviewPly').textContent(),'1 / 4');
+  const reviewSummary=page.getByText('Resumo, precisão e gráfico',{exact:true});
+  await reviewSummary.waitFor();
+  assert.equal(await page.locator('#reviewGraph').isVisible(),false);
+  await reviewSummary.click();
+  assert.equal(await page.locator('#reviewGraph').isVisible(),true);
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),false);
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
@@ -79,11 +113,9 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
    paused=true;
    return r.fulfill({json:{pending,paused}});
   });
-  await page.locator('[data-db-tab=storage]').click();
-  const monthly=page.locator('#monthlyResource');
-  if(!await monthly.evaluate(e=>e.open))await monthly.locator(':scope > summary').click();
-  await page.locator('#dbManualMonths > summary').click();
-  await page.locator('#dbMonthRefresh').click();
+  await page.locator('[data-db-tab=games]').click();
+  await page.getByRole('button',{name:'Baixar partidas',exact:true}).click();
+  await page.getByRole('button',{name:/Escolher meses do Lichess/}).click();
   await page.locator('#dbMonthRows').getByText('Instalado').waitFor();
   assert.equal(await page.locator('#dbMonthRows input:disabled').count(),1);
   await page.locator('#dbMonthAll').click();
@@ -97,6 +129,12 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#dbQueueStatus').filter({hasText:'pausada'}).waitFor();
   await page.locator('#dbMonthlyTransfer').filter({hasText:'Interrompendo'}).waitFor();
   assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
+  await page.getByRole('button',{name:'Análise',exact:true}).click();
+  const imports=page.locator('.review-import-options');
+  if(!await imports.evaluate(e=>e.open))await imports.locator(':scope > summary').click();
+  await page.locator('#reviewFile').setInputFiles({name:'preview.pgn',mimeType:'application/x-chess-pgn',buffer:Buffer.from(pgn.replace('Alice','Carla'))});
+  await page.locator('#reviewWhite').filter({hasText:'Carla'}).waitFor();
+  assert.equal(await page.locator('#reviewPly').textContent(),'0 / 4');
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{if(browser)await browser.close();proc.kill()}

@@ -1048,7 +1048,9 @@ def library_game(id):
     with closing(game_library_conn()) as c:
         row=c.execute('SELECT * FROM games WHERE id=?',(int(id),)).fetchone()
         if row is None:raise ValueError('Partida não encontrada')
-        return dict(row)
+        result=dict(row)
+        result['round']=library_round(result['pgn'])
+        return result
 
 
 def repair_profile(body):
@@ -2801,22 +2803,30 @@ def catalogue_backup_loop():
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
+    def send_pgn(self,out,size,filename):
+        self.send_response(200)
+        self.send_header('Content-Type','application/x-chess-pgn; charset=utf-8')
+        self.send_header('Content-Disposition',f'attachment; filename="{filename}"')
+        self.send_header('Content-Length',str(size))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Cross-Origin-Resource-Policy','same-origin')
+        self.end_headers()
+        try:shutil.copyfileobj(out,self.wfile,1024*1024)
+        except (BrokenPipeError,ConnectionResetError):pass
+
     def export_pgn(self,q):
         import tempfile
         with tempfile.TemporaryFile(dir=DATA) as out:
             result=library_query(q,export=out)
             if not result['count']:return self.reply({'error':'Nenhuma partida neste intervalo'},400)
             out.seek(0)
-            self.send_response(200)
-            self.send_header('Content-Type','application/x-chess-pgn')
-            self.send_header('Content-Disposition','attachment; filename="caissa-partidas-filtradas.pgn"')
-            self.send_header('Content-Length',str(result['bytes']))
-            self.send_header('Cache-Control','no-store')
-            self.send_header('X-Content-Type-Options','nosniff')
-            self.send_header('Cross-Origin-Resource-Policy','same-origin')
-            self.end_headers()
-            try:shutil.copyfileobj(out,self.wfile,1024*1024)
-            except (BrokenPipeError,ConnectionResetError):pass
+            return self.send_pgn(out,result['bytes'],'caissa-partidas-filtradas.pgn')
+
+    def export_game_pgn(self,id):
+        game=library_game(id)
+        data=(game['pgn'].rstrip()+'\n').encode('utf-8')
+        return self.send_pgn(io.BytesIO(data),len(data),f"caissa-partida-{game['id']}.pgn")
 
     def valid_host(self):
         return self.headers.get('Host','') in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
@@ -2857,6 +2867,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/library/events':return self.reply(library_events(parse_qs(u.query)))
             if u.path=='/api/library/export':return self.export_pgn(parse_qs(u.query))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
+            if u.path=='/api/library/game.pgn':return self.export_game_pgn(parse_qs(u.query).get('id',['0'])[0])
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())
             if u.path=='/api/profile/backups': return self.reply(profile_backups())

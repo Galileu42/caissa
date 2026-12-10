@@ -1011,3 +1011,11 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Os controles da fila manual e da atualização mensal automática são independentes. A tela mostra o mês em andamento e distingue download de importação.
 
 A 1.48.1 mantém o rótulo junto do campo de pesquisa e coloca os comandos da seleção mensal acima da lista, ao alcance em telas pequenas.
+
+
+### CAISSA 1.49 — da biblioteca ao tabuleiro
+
+- Use **Baixar partidas** para abrir as fontes. O atalho mensal abre a seleção de meses; Figshare, Lumbra e PGN próprio têm caminhos diretos. A busca usa as partidas já disponíveis no acervo local.
+- Exporte o PGN original de uma partida pela lista de resultados ou pelo cabeçalho da análise. Atribuições e cabeçalhos da fonte são preservados.
+- Ao abrir uma partida, os controles de profundidade, análise completa e Stockfish ao vivo ficam acima do tabuleiro. As configurações de memória e threads, a importação de outra partida e o resumo com gráfico ficam recolhidos. Voltar à biblioteca mantém resultados, seleção e ponto de rolagem.
+- Um PGN aberto por arquivo carrega imediatamente no tabuleiro. Com o acervo vazio, a Biblioteca oferece uma partida curta de exemplo para explorar a análise sem importar uma coleção.
