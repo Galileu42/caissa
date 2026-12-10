@@ -40,6 +40,13 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   }
   await page.locator('[data-db-tab=positions]').click();
   await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();assert.match(await page.locator('#dbPosition').inputValue(),/4P3/);await page.locator('#dbEditUndo').click();assert.match(await page.locator('#dbPosition').inputValue(),/PPPPPPPP/);await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();
+  await page.locator('#db-pane-positions summary').filter({hasText:'Torneio, ano e rodada'}).click();
+  await page.locator('#dbPositionEvent').fill('world test');
+  await page.locator('#dbPositionYear').fill('2017');
+  await page.locator('#dbPositionStart').click();
+  await page.locator('#dbPositionStatus').filter({hasText:'0 encontradas'}).waitFor();
+  await page.locator('#dbPositionYear').fill('2018');
+  await page.locator('#dbPositionRound').fill('1');
   await page.locator('#dbPositionStart').click();await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).click();
   await page.locator('#page-review').waitFor();

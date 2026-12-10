@@ -993,3 +993,10 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.46 — preparação de adversários
 - O perfil selecionado exibe pontuação por cor (vitória + metade de empate), resultados, aberturas ECO por cor, adversários frequentes e evolução do Elo registrado. Respeita fonte, torneio exato e período; outros filtros não integram o perfil. Botões aplicam filtros à lista de partidas. Estatísticas são por registros disponíveis, podendo incluir equivalências entre fontes; não representam um rating oficial ou probabilidade futura.
+
+
+### CAISSA 1.47 — busca de posições e importação do acervo
+
+- Em **Posições e aberturas**, filtre por torneio, ano e rodada. A busca exata usa o índice para as partidas já processadas e lê os PGNs restantes em lotes. A opção de busca rápida restringe o resultado às partidas indexadas.
+- No Lumbra, ZIP e 7z com vários PGNs mostram totais acumulados de partidas examinadas, novas, duplicadas e inválidas. A leitura direta também aceita extensões em maiúsculas.
+- A auditoria de possíveis duplicatas exige a mesma data completa, além da assinatura de jogadores, posição inicial, lances e resultado. A revisão dos candidatos preserva os registros e seus estudos.

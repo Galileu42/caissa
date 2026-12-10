@@ -912,17 +912,7 @@ def library_events(q):
         rows=[dict(r) for r in c.execute("SELECT event,year,SUM(games) games FROM discovery_events WHERE "+' AND '.join(where)+" GROUP BY event,year ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
     return {'rows':rows,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
 
-def library_query(q,export=None):
-    search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
-    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(100000000,int(q.get('offset',['0'])[0])))
-    where=[];args=[]
-    if folder:where.append('g.folder=?');args.append(folder)
-    if search:
-        if q.get('search_mode',['all'])[0]=='event':
-            for term in search.split()[:12]:
-                where.append('instr(lower(g.event),lower(?))');args.append(term)
-        else:
-            where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+def library_event_filters(q,where,args):
     event=q.get('event',[''])[0].strip()[:200]
     if event:where.append('g.event=?');args.append(event)
     event_text=q.get('event_text',[''])[0].strip()[:200]
@@ -939,6 +929,22 @@ def library_query(q,export=None):
         where.append('g.date>=? AND g.date<?');args.extend([prefix+'.',prefix+'.~'])
     round_name=q.get('round',[''])[0].strip()[:100]
     if round_name:where.append('pgn_round(g.pgn)=?');args.append(round_name)
+
+
+LIBRARY_COMPLETE_DATE="g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'"
+
+def library_query(q,export=None):
+    search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
+    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(100000000,int(q.get('offset',['0'])[0])))
+    where=[];args=[]
+    if folder:where.append('g.folder=?');args.append(folder)
+    if search:
+        if q.get('search_mode',['all'])[0]=='event':
+            for term in search.split()[:12]:
+                where.append('instr(lower(g.event),lower(?))');args.append(term)
+        else:
+            where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+    library_event_filters(q,where,args)
     opening=q.get('opening',[''])[0].strip()[:200]
     if opening:where.append('instr(lower(m.opening),lower(?))>0');args.append(opening)
     for key,column in [('from','m.year'),('to','m.year'),('rating','MIN(m.wr,m.br)')]:
@@ -1004,7 +1010,7 @@ def library_query(q,export=None):
         distinct=q.get('distinct',['0'])[0]=='1'
         fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
         if distinct:
-            grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
+            grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
             matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL) DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
             sort={'recent':'date DESC,id DESC','oldest':'date ASC,id ASC','rating':'MIN(wr,br) DESC,date DESC,id DESC','imported':'id DESC'}[q.get('sort',['imported'])[0]]
             if export is not None:
@@ -1212,7 +1218,10 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
         batch.clear()
     # Parse outside write transactions, preserving interactive analysis during imports.
     while True:
-        if stop and stop.is_set():flush();raise InterruptedError('Importação pausada')
+        if stop and stop.is_set():
+            flush()
+            if progress:progress(seen,added,rejected)
+            raise InterruptedError('Importação pausada')
         game=pgn_module.read_game(stream)
         if game is None:break
         seen+=1
@@ -1539,18 +1548,27 @@ def historic_download(meta,dest):
     if not verified(temp):raise ValueError('MD5 não corresponde à fonte; próxima tentativa reinicia o arquivo')
     os.replace(temp,dest)
 
+def import_archive_member(stream,parser,totals,progress,**options):
+    # The PGN reader reports per stream; keep archive progress cumulative.
+    before=tuple(totals)
+    def report(seen,added,rejected):
+        totals[:]=[before[0]+seen,before[1]+added,before[2]+rejected]
+        if progress:progress(*totals)
+    broadcast_import_stream(stream,None,None,parser,progress=report,**options)
+
+
 def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None,before_year=2020):
     import zipfile
-    added=rejected=0
+    totals=[0,0,0]
     with zipfile.ZipFile(path) as archive:
         entries=[x for x in archive.infolist() if not x.is_dir() and x.filename.lower().endswith('.pgn')]
         if not entries or len(entries)>200 or sum(x.file_size for x in entries)>(80 if before_year is None else 16)*1024**3:raise ValueError('ZIP inválido ou acima do limite descomprimido permitido')
         for item in entries:
             # No extraction to filesystem; PGN is streamed from the archive.
             with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
-                a,b=broadcast_import_stream(stream,None,None,parser,folder,before_year=before_year,attribution=attribution,progress=progress,stop=stop)
-                added+=a;rejected+=b
-    return added,rejected
+                import_archive_member(stream,parser,totals,progress,folder=folder,
+                                      before_year=before_year,attribution=attribution,stop=stop)
+    return totals[1],totals[2]
 
 
 def historic_local_import(path,noncommercial=False):
@@ -1636,19 +1654,19 @@ def lumbra_import_7z(path,parser,progress=None):
             if name.startswith(('-','@')) or any(ord(ch)<32 for ch in name) or len(name)>512:raise ValueError('Nome PGN inválido')
             entries.append((name,int(fields.get('Size','0'))))
     if not entries or len(entries)>200 or any(n<=0 for _,n in entries) or sum(n for _,n in entries)>80*1024**3:raise ValueError('Acervo 7z vazio ou maior que 80 GiB descomprimidos')
-    added=rejected=0
+    totals=[0,0,0]
     for name,_ in entries:
         if LUMBRA_STOP.is_set():raise InterruptedError('Importação pausada')
         with tempfile.TemporaryFile() as errors:
             proc=subprocess.Popen([binary,'x','-so','-spd','-y','--',str(path),name],stdout=subprocess.PIPE,stderr=errors,stdin=subprocess.DEVNULL)
             try:
                 with io.TextIOWrapper(proc.stdout,encoding='utf-8-sig',errors='replace') as stream:
-                    a,b=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE),stop=LUMBRA_STOP,progress=progress)
+                    import_archive_member(stream,parser,totals,progress,folder=LUMBRA_FOLDER,
+                                          attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE),stop=LUMBRA_STOP)
                 if proc.wait(timeout=30)!=0:raise ValueError('Falha de integridade na descompressão 7z; lotes anteriores preservados')
-                added+=a;rejected+=b
             finally:
                 if proc.poll() is None:proc.kill();proc.wait()
-    return added,rejected
+    return totals[1],totals[2]
 
 def lumbra_run(path,keep_source=False):
     def report(seen,added,rejected):
@@ -1657,9 +1675,9 @@ def lumbra_run(path,keep_source=False):
     try:
         parser=broadcast_parser()
         attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE)
-        if path.suffix=='.zip':
+        if path.suffix.lower()=='.zip':
             added,rejected=historic_import_zip(path,parser,LUMBRA_FOLDER,attribution,stop=LUMBRA_STOP,progress=report,before_year=None)
-        elif path.suffix=='.7z':added,rejected=lumbra_import_7z(path,parser,report)
+        elif path.suffix.lower()=='.7z':added,rejected=lumbra_import_7z(path,parser,report)
         else:
             with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
                 added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,attribution=attribution,stop=LUMBRA_STOP,progress=report)
@@ -1684,8 +1702,7 @@ def lumbra_local_start(body):
     if not path.is_absolute() or not path.is_file():raise ValueError('Arquivo local não encontrado')
     path=path.resolve(strict=True)
     if path.suffix.lower() not in ('.pgn','.zip','.7z') or not 0<path.stat().st_size<=LUMBRA_MAX:raise ValueError('Selecione PGN, ZIP ou 7z de até 8 GiB')
-    if path.suffix!=path.suffix.lower():raise ValueError('Use uma extensão .pgn, .zip ou .7z em minúsculas')
-    if path.suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial')
+    if path.suffix.lower()=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial')
     with LUMBRA_LOCK:
         if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
         library_require_space()
@@ -1769,34 +1786,89 @@ def position_key(board):
 
 def library_positions(body):
     if not isinstance(body,dict):raise ValueError('Consulta inválida')
-    board=catalogue_board(body.get('fen'));mode=body.get('mode','exact')
+    board=catalogue_board(body.get('fen'))
+    mode=body.get('mode','exact')
     if mode not in ('exact','pawns','material','pieces'):raise ValueError('Modo inválido')
-    cursor=body.get('cursor',0);q=body.get('q','')
-    if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
-    folder=body.get('folder','');player=body.get('player','');fide=body.get('fide','')
-    if not isinstance(folder,str) or len(folder)>80 or not isinstance(player,str) or len(player)>200 or (fide and not library_fide_id(fide)):raise ValueError('Filtro inválido')
-    if fide:player=''
-    target=catalogue_pattern(board,mode);matches=[];scanned=0
+    cursor=body.get('cursor',0)
+    if type(cursor) is not int or not 0<=cursor<=2**63-1:raise ValueError('Cursor inválido')
+    filters={}
+    for key,limit in [('q',200),('folder',80),('player',200),('fide',20),('event',200),
+                      ('event_text',200),('year',4),('month',7),('round',100)]:
+        value=body.get(key,'')
+        if not isinstance(value,str) or len(value)>limit:raise ValueError('Filtro inválido')
+        filters[key]=[value]
+    q,folder,player,fide=(filters[k][0] for k in ('q','folder','player','fide'))
+    if fide and not library_fide_id(fide):raise ValueError('ID FIDE inválido')
+
+    where=['g.id>?','g.folder IN '+CAT_SQL]
+    args=[cursor]
+    if folder:
+        where.append('g.folder=?');args.append(folder)
+    if fide:
+        where.append('EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id AND (f.white_id=? OR f.black_id=?))')
+        args.extend([fide,fide])
+    elif player:
+        where.append('(g.white=? OR g.black=?)');args.extend([player,player])
+    if q:
+        where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))')
+        args.extend([q,q,q])
+    library_event_filters(filters,where,args)
+    scope=' WHERE '+' AND '.join(where)
+    fields='g.id,g.white,g.black,g.event,g.date,g.result,g.folder'
+    indexed_only=mode=='exact' and body.get('indexed') is True
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
         library_fide_schema(c)
-        if mode=='exact' and body.get('indexed') is True:
-            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR g.folder=?) AND (?='' OR g.white=? OR g.black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
+        c.create_function('pgn_round',1,library_round,deterministic=True)
+        if indexed_only:
+            rows=c.execute(
+                'SELECT '+fields+',MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id'
+                +scope+' AND p.k=? GROUP BY g.id ORDER BY g.id LIMIT 201',
+                args+[catalogue_key(board)]).fetchall()
             matches=library_add_rounds(c,[dict(r) for r in rows[:200]])
-            return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
-        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR folder=?) AND (?='' OR white=? OR black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=games.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
-    parser=broadcast_parser()
+            return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,
+                    'scanned':len(matches),'more':len(rows)>200,'indexed':True}
+
+        # Keep a stable cursor over candidate games. In exact mode only games
+        # outside the index need PGN parsing, even with a partially built index.
+        if mode=='exact':
+            rows=c.execute(
+                'SELECT '+fields+',i.game_id IS NOT NULL AS has_index,'
+                '(SELECT MIN(p.ply) FROM catalogue_positions p WHERE p.k=? AND p.game_id=g.id) ply,'
+                "CASE WHEN i.game_id IS NULL THEN g.pgn END pgn FROM games g "
+                'LEFT JOIN catalogue_indexed i ON i.game_id=g.id'+scope+' ORDER BY g.id LIMIT 201',
+                [catalogue_key(board)]+args).fetchall()
+        else:
+            rows=c.execute(
+                'SELECT '+fields+',0 AS has_index,NULL ply,g.pgn FROM games g'+scope+' ORDER BY g.id LIMIT 201',
+                args).fetchall()
+        indexed_matches=library_add_rounds(c,[
+            {key:row[key] for key in row.keys() if key not in ('has_index','pgn')}
+            for row in rows[:200] if row['has_index'] and row['ply'] is not None])
+
+    matches={row['id']:row for row in indexed_matches}
+    parser=broadcast_parser() if any(not row['has_index'] for row in rows[:200]) else None
+    target=catalogue_pattern(board,mode)
     for row in rows[:200]:
-        cursor=row['id'];scanned+=1
+        cursor=row['id']
+        if row['has_index']:continue
         game=parser.read_game(io.StringIO(row['pgn']))
         if game is None or game.errors:continue
-        p=game.board();iterator=iter(game.mainline_moves());ply=0
+        position=game.board()
+        moves=iter(game.mainline_moves());ply=0
         while True:
-            if catalogue_pattern(p,mode)==target:
-                item=dict(row);item['round']=library_round(item.pop('pgn'));item['ply']=ply;matches.append(item);break
-            try:p.push(next(iterator));ply+=1
-            except StopIteration:break
-    return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200,'indexed':False}
+            if catalogue_pattern(position,mode)==target:
+                item=dict(row)
+                item.pop('has_index')
+                item['round']=library_round(item.pop('pgn'))
+                item['ply']=ply
+                matches[row['id']]=item
+                break
+            move=next(moves,None)
+            if move is None:break
+            position.push(move);ply+=1
+    return {'rows':[matches[key] for key in sorted(matches)],'cursor':cursor,
+            'scanned':min(len(rows),200),'more':len(rows)>200,'indexed':False}
 
 LIVE_LOCK=threading.Lock()
 LIVE_CACHE={}
@@ -2252,17 +2324,19 @@ def catalogue_watch_news():
 def catalogue_duplicates():
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=[dict(r) for r in c.execute("SELECT m.signature,MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
-    return {'rows':rows,'scope':'Possíveis duplicatas entre fontes; nenhuma partida ou estudo é removido.'}
+        rows=[dict(r) for r in c.execute("SELECT m.signature,MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,g.date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND "+LIBRARY_COMPLETE_DATE+" GROUP BY m.signature,g.date HAVING COUNT(*)>1 ORDER BY n DESC,g.date DESC,MIN(g.id) LIMIT 100")]
+    return {'rows':rows,'scope':'Até 100 grupos de registros indexados com mesmos jogadores, lances, resultado e data completa.'}
 
 
 def catalogue_duplicate_group(q):
     signature=q.get('signature',[''])[0]
-    if not re.fullmatch('[0-9a-f]{64}',signature):raise ValueError('Grupo inválido')
+    date=q.get('date',[''])[0]
+    if not re.fullmatch('[0-9a-f]{64}',signature) or (date and not re.fullmatch(r'[0-9]{4}\.[0-9]{2}\.[0-9]{2}',date)):
+        raise ValueError('Grupo inválido')
     with closing(game_library_conn()) as c:
         catalogue_schema(c);catalogue_analysis_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
-        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? ORDER BY g.id LIMIT 201",(signature,))]
+        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? AND (?='' OR g.date=?) ORDER BY g.id LIMIT 201",(signature,date,date))]
     return {'rows':rows[:200],'more':len(rows)>200,'scope':'Possíveis equivalências; nenhuma partida será removida ou mesclada automaticamente.'}
 
 def catalogue_analysis_identity():

@@ -327,6 +327,26 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.library_query({})['total'],3)
             self.assertEqual(server.library_query({'distinct':['1']})['total'],2)
 
+    def test_lumbra_zip_progress_accumulates_across_members(self):
+        import zipfile
+        from threading import Event
+
+        path=Path(self.temp.name)/'archive.ZIP'
+        other=PGN.replace('[Round "1"]','[Round "2"]')
+        invalid=PGN.split('1. e4')[0]+'*\n'
+        with zipfile.ZipFile(path,'w') as archive:
+            archive.writestr('first.pgn',PGN)
+            archive.writestr('second.pgn',PGN+'\n\n'+other+'\n\n'+invalid)
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')), patch.object(server,'LUMBRA_STOP',Event()):
+            server.lumbra_run(path,keep_source=True)
+            status=server.lumbra_status()
+            self.assertEqual(status['phase'],'done')
+            self.assertEqual((status['seen'],status['added'],status['rejected'],status['games']),(4,2,1,2))
+            self.assertTrue(path.is_file())
+            server.lumbra_run(path,keep_source=True)
+            status=server.lumbra_status()
+            self.assertEqual((status['seen'],status['added'],status['rejected'],status['games']),(4,0,1,2))
+
     def test_lumbra_large_import_session_and_license(self):
         old=PGN.replace('2026.12.01','2017.12.01')
         data=old.encode('utf-8')
@@ -450,6 +470,27 @@ class BroadcastTests(unittest.TestCase):
         server.catalogue_collection({'id':gid,'name':'Favorites','add':False})
         self.assertEqual(server.library_query({'collection':['Favorites']})['total'],0)
 
+    def test_position_search_filters_and_partial_index(self):
+        event='World Championship Fixture'
+        first=PGN.replace('[Event "Fixture"]',f'[Event "{event}"]')
+        second=first.replace('[White "Alice"]','[White "Carol"]')
+        third=first.replace('2026.12.01','2025.12.01').replace('[Round "1"]','[Round "2"]')
+        server.broadcast_import_stream(io.StringIO('\n\n'.join([first,second,third])),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn,True,1)
+        board=chess.Board()
+        board.push_san('e4')
+        query={'fen':board.fen(),'event_text':'world fixture','year':'2026','round':'1'}
+        with patch.object(chess.pgn,'read_game',wraps=chess.pgn.read_game) as read:
+            matches=server.library_positions(query)
+            self.assertEqual(read.call_count,1)
+        self.assertEqual([(r['white'],r['ply'],r['round']) for r in matches['rows']],
+                         [('Alice',1,'1'),('Carol',1,'1')])
+        self.assertEqual(matches['scanned'],2)
+        fast=server.library_positions({**query,'indexed':True})
+        self.assertEqual([r['white'] for r in fast['rows']],['Alice'])
+        self.assertEqual(server.library_positions({**query,'cursor':matches['cursor']})['rows'],[])
+        self.assertEqual(server.library_positions({**query,'round':'2'})['rows'],[])
+
     def test_player_discovery_before_metadata_index(self):
         one=PGN.replace('[White "Alice"]','[White "Carlsen, Magnus"]')
         two=PGN.replace('[White "Alice"]','[White "Carlsen, Other"]')
@@ -537,12 +578,16 @@ class BroadcastTests(unittest.TestCase):
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
         server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Other source')),None,None,chess.pgn,server.HIST_FOLDER)
         server.catalogue_batch(chess.pgn,False)
-        group=server.catalogue_duplicates()['rows'][0]
+        server.broadcast_import_stream(io.StringIO(PGN.replace('2026.12.01','2026.12.02')),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn,False)
+        groups=server.catalogue_duplicates()['rows']
+        self.assertEqual(len(groups),1)
+        group=groups[0]
         self.assertEqual(group['n'],2)
-        detail=server.catalogue_duplicate_group({'signature':[group['signature']]})
+        detail=server.catalogue_duplicate_group({'signature':[group['signature']],'date':[group['date']]})
         self.assertEqual(len(detail['rows']),2)
         self.assertEqual(len({r['id'] for r in detail['rows']}),2)
-        self.assertEqual(server.library_query({})['total'],2)
+        self.assertEqual(server.library_query({})['total'],3)
 
     def test_catalogue_coverage_and_batch_exercises(self):
         pgn=PGN.replace('Fixture','World Chess Championship')
