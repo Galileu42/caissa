@@ -976,3 +976,77 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   presets.append(group,msg);settings.append(presets);
  }
 });
+
+
+// v1.26 — FSRS-4.5 memory equations with binary chess feedback.
+// https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-4dot5
+// Default parameters: https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm/bc401d9ed5093c66358738f4b8834f8d24ab211b
+(function(root){
+ const T=root.Training,day=86400000,w=[0.4,0.6,2.4,5.8,4.93,0.94,0.86,0.01,1.49,0.14,0.94,2.18,0.05,0.34,1.26,0.29,2.61],clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+ T.fsrsReview=function(card,grade,now=Date.now()){
+  if(![1,2,3,4].includes(grade)||!Number.isFinite(now))throw Error('Revisão inválida');
+  const old=card?.fsrs,valid=old?.model==='4.5'&&Number.isFinite(old.stability)&&old.stability>0&&Number.isFinite(old.difficulty)&&Number.isFinite(old.last);
+  let stability,difficulty;
+  if(!valid){stability=w[grade-1];difficulty=clamp(w[4]-(grade-3)*w[5],1,10)}
+  else{
+   const S=clamp(old.stability,.01,36500),D=clamp(old.difficulty,1,10),elapsed=Math.max(0,(now-old.last)/day),R=Math.pow(1+19*elapsed/(81*S),-.5);
+   difficulty=clamp(w[7]*w[4]+(1-w[7])*(D-w[6]*(grade-3)),1,10);
+   stability=grade===1?Math.min(S,w[11]*Math.pow(D,-w[12])*(Math.pow(S+1,w[13])-1)*Math.exp(w[14]*(1-R))):S*(1+Math.exp(w[8])*(11-D)*Math.pow(S,-w[9])*(Math.exp(w[10]*(1-R))-1)*(grade===2?w[15]:1)*(grade===4?w[16]:1));
+  }
+  stability=clamp(stability,.01,36500);
+  // 90% target; explicit ten-minute relearning step for Again.
+  const intervalDays=grade===1?10/1440:clamp(Math.round(stability),1,365);
+  return {fsrs:{model:'4.5',stability,difficulty,last:now},intervalDays,due:now+Math.round(intervalDays*day),streak:grade===1?0:Math.min(20,(Number(card?.streak)||0)+1)};
+ };
+ T.openingSchedule=(entry,ok,now)=>T.fsrsReview(entry,ok?3:1,now);
+ T.dailyProgress=function(items,done){
+  const checked=new Set(Array.isArray(done)?done:[]),total=items.reduce((n,x)=>n+Math.max(0,Number(x.minutes)||0),0),completed=items.reduce((n,x,i)=>n+(checked.has(i)?Math.max(0,Number(x.minutes)||0):0),0);
+  return {total,completed,percent:total?Math.round(100*completed/total):0};
+ };
+ T.attackFacts=function(C,p,attacks){
+  const out={};
+  for(const side of [1,-1]){
+   const attacked=[],undefended=[],king=p.b.indexOf(side===1?'K':'k');let kingRing=0,center=0;
+   for(let i=0;i<128;i++){
+    if(i&0x88)continue;
+    if(['d4','e4','d5','e5'].includes(C.sq(i))&&attacks(p,i,side))center++;
+    if(Math.max(Math.abs((i&7)-(king&7)),Math.abs((i>>4)-(king>>4)))===1&&attacks(p,i,-side))kingRing++;
+    if(C.side(p.b[i])===side&&p.b[i].toLowerCase()!=='k'&&attacks(p,i,-side)){attacked.push(C.sq(i));if(!attacks(p,i,side))undefended.push(C.sq(i))}
+   }
+   out[side]={attacked,undefended,kingRing,center};
+  }
+  return out;
+ };
+})(typeof window!=='undefined'?window:globalThis);
+
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const checklist=$('academyDailyChecklist');
+ if(checklist){
+  const card=el('section','','coach-day-progress');card.id='coachDayProgress';checklist.before(card);
+  function renderDay(){
+   const a=academyData(),items=[...$('academyPlan').children].map(x=>({minutes:Number(x.textContent.match(/(\d+) min/)?.[1]||0)})),r=Training.dailyProgress(items,a.dailyChecklist?.done);
+   const head=el('div','','coach-head'),goal=el('div'),value=el('div');goal.append(el('small','META DIÁRIA','eyebrow'),el('strong',r.total+' min'));value.append(el('small','CONCLUÍDO','eyebrow'),el('strong',r.percent+'%'));head.append(goal,value);
+   const bar=el('progress');bar.max=Math.max(1,r.total);bar.value=r.completed;bar.setAttribute('aria-label','Minutos concluídos do plano diário');
+   card.replaceChildren(head,bar,el('p',r.completed+' de '+r.total+' min planejados · confirmação manual das tarefas.','muted'));
+  }
+  const observer=new MutationObserver(renderDay);observer.observe(checklist,{childList:true});renderDay();
+ }
+ const feature=$('reviewPositionFeatures');if(feature){
+  const details=el('div','','coach-structure');feature.append(details);let last='';
+  function renderAttacks(){if(!feature.open||$('page-review').hidden||$('reviewResults').hidden)return;const p=reviewLivePos();if(!p)return;const fen=C.fen(p);if(last===fen)return;last=fen;const f=Training.attackFacts(C,p,academyAttacks);details.replaceChildren(el('strong','Ameaças e segurança do rei'));
+   for(const side of [1,-1]){const x=f[side];details.append(el('p',(side===1?'Brancas':'Pretas')+' · centro atacado: '+x.center+'/4 · casas vizinhas ao rei atacadas: '+x.kingRing+' · peças atacadas sem defesa geométrica: '+(x.undefended.join(', ')||'nenhuma')))}
+   details.append(el('small','Ataques geométricos incluem peças cravadas; não garantem captura legal nem vantagem. Confirme com as variantes do motor.','muted'));
+  }
+  const prior=renderGameReview;renderGameReview=function(){prior();renderAttacks()};feature.addEventListener('toggle',renderAttacks);
+ }
+ const course=$('academyEndingCourse');if(course){
+  const block=el('div','','storage-location');block.id='endingReviewQueue';course.after(block);
+  function renderQueue(){
+   const a=academyData();if(!a.endingReviews||typeof a.endingReviews!=='object'||Array.isArray(a.endingReviews))a.endingReviews={};
+   const lessons=Training.endingLessons.slice().sort((x,y)=>(a.endingReviews[x.name]?.due||0)-(a.endingReviews[y.name]?.due||0));
+   block.replaceChildren(el('h3','Revisão espaçada de finais'),el('p','FSRS 4.5 · autoavaliação após praticar, não certificação do resultado pelo motor.','muted'));
+   for(const lesson of lessons){const data=a.endingReviews[lesson.name]||{},row=el('div','','ending-lesson'),info=el('div');info.append(el('strong',lesson.name),el('small',data.due>Date.now()?'Próxima: '+new Date(data.due).toLocaleDateString('pt-BR'):'Revisão pendente','muted'));const play=el('button','Praticar');play.onclick=()=>{try{academyPlayFen(lesson.fen,lesson.side)}catch(e){$('academyEditorStatus').textContent=e.message}};const group=el('div','','tools');for(const [g,label] of [[1,'Esqueci'],[2,'Difícil'],[3,'Bom'],[4,'Fácil']]){const b=el('button',label);b.onclick=()=>{a.endingReviews[lesson.name]=Training.fsrsReview(data,g);save();renderQueue()};group.append(b)}row.append(info,play,group);block.append(row)}
+  }
+  const prior=academyRender;academyRender=function(){prior();renderQueue()};renderQueue();
+ }
+});

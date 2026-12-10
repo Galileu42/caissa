@@ -883,3 +883,11 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Perfis de recursos do Stockfish (econômico, equilibrado, desempenho), com limite de threads do dispositivo, sem alterar profundidade ou MultiPV. Não são benchmarks de velocidade; 1 GB de hash é uma opção explícita.
 - Painel inicial e navegação responsiva reorganizados, foco de teclado visível e controles compactos. Nenhuma migração de banco ou de perfil.
 - Testes unitários e de interface adicionados; benchmark real com acervo integral, motor nativo Android e sincronização entre dispositivos continuam pendentes.
+
+
+### CAISSA 1.26 — memorização, ritmo e progresso
+- Repertório: equações de memória FSRS-4.5, parâmetros públicos fixos, alvo de retenção 90%, feedback binário Again/Good da linha completa e passo de reaprendizado de 10 minutos. Linhas antigas preservam o vencimento até a próxima revisão; parâmetros não são otimizados individualmente. Fonte: https://open-spaced-repetition.github.io/ts-fsrs/guide/model/fsrs-4dot5 .
+- Finais: fila separada com autoavaliação Again/Hard/Good/Easy e persistência no perfil. Não valida a vitória automaticamente.
+- Coach: meta diária e percentual a partir do checklist manual; não mede tempo ativo. Diagnóstico geométrico adicional de ameaças, centro e casas adjacentes ao rei.
+- Biblioteca: índice incremental separado e não destrutivo de ritmo estimado pelo campo PGN TimeControl (base + 60 incrementos), bullet <3 min, blitz até 10 min, rápido <60 min, clássico a partir de 60 min. Controles compostos/ausentes permanecem desconhecidos; durante a indexação, filtros podem omitir partidas. Link para perfil FIDE oficial quando o PGN declara ID; não importa o cadastro nem confirma a identidade.
+- Permanecem pendentes: cobertura histórica certificada, teste de acervo integral, múltiplos motores, integração Android nativa, instalador EXE e otimização individual do FSRS.

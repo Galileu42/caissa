@@ -749,6 +749,36 @@ def library_players(q):
         rows=[dict(r) for r in c.execute(sql,args+args+terms)]
     return {'rows':rows[:40],'more':len(rows)>40}
 
+def library_pace_schema(c):
+    c.execute("CREATE TABLE IF NOT EXISTS catalogue_pace(game_id INTEGER PRIMARY KEY,pace TEXT NOT NULL)")
+    c.execute("CREATE INDEX IF NOT EXISTS cat_pace ON catalogue_pace(pace,game_id)")
+    c.execute("CREATE TRIGGER IF NOT EXISTS pace_game_delete AFTER DELETE ON games BEGIN DELETE FROM catalogue_pace WHERE game_id=OLD.id; END")
+
+def library_pace(headers):
+    # Only explicit, simple PGN TimeControl metadata. Estimated 60-move total.
+    tc=headers.get('TimeControl','')
+    if not isinstance(tc,str) or not re.fullmatch(r'\d{1,7}(?:\+\d{1,5})?',tc):return 'unknown'
+    base,_,inc=tc.partition('+')
+    seconds=int(base)+60*int(inc or 0)
+    if seconds<=0:return 'unknown'
+    if seconds<180:return 'bullet'
+    if seconds<=600:return 'blitz'
+    if seconds<3600:return 'rapid'
+    return 'classical'
+
+def library_pace_batch(parser,limit=200):
+    with closing(game_library_conn()) as c:
+        library_pace_schema(c)
+        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_pace),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        if not rows:rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE NOT EXISTS(SELECT 1 FROM catalogue_pace p WHERE p.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+    batch=[(r['id'],library_pace(parser.read_headers(io.StringIO(r['pgn'])) or {})) for r in rows]
+    if batch:
+        with closing(game_library_conn()) as c:
+            with c:
+                library_pace_schema(c)
+                c.executemany('INSERT OR IGNORE INTO catalogue_pace VALUES(?,?)',batch)
+    return len(batch)
+
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
@@ -798,6 +828,9 @@ def library_query(q):
                 parts.append('g.result=?');branch_args.append({'win':win,'loss':loss,'draw':'1/2-1/2'}[outcome])
             branches.append('('+' AND '.join(parts)+')')
         where.append('('+' OR '.join(branches)+')');args.extend(branch_args)
+    pace=q.get('pace',[''])[0]
+    if pace not in ('','bullet','blitz','rapid','classical','unknown'):raise ValueError('Ritmo inválido')
+    if pace:where.append("COALESCE(t.pace,'unknown')=?");args.append(pace)
     study=q.get('study',[''])[0]
     if study not in ('','analyzed','unreviewed','annotated'):raise ValueError('Filtro de estudo inválido')
     if study=='analyzed':where.append('a.game_id IS NOT NULL')
@@ -813,10 +846,11 @@ def library_query(q):
         c.create_function('player_name',1,library_search_name,deterministic=True)
         library_fide_schema(c)
         catalogue_analysis_schema(c)
+        library_pace_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
-        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id'
+        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
         total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -1643,12 +1677,15 @@ def catalogue_loop():
                 library_fide_schema(c)
                 pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()
                 identities=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) LIMIT 1').fetchone()
+                library_pace_schema(c)
+                pace_pending=c.execute('SELECT 1 FROM games g WHERE NOT EXISTS(SELECT 1 FROM catalogue_pace t WHERE t.game_id=g.id) LIMIT 1').fetchone()
             enabled=catalogue_enabled()
-            if pending or enabled or identities:
+            if pending or enabled or identities or pace_pending:
                 parser=broadcast_parser()
                 n=catalogue_batch(parser,False) if pending else 0
                 p=catalogue_batch(parser,True,25) if enabled else 0
                 n+=library_fide_batch(parser) if identities else 0
+                n+=library_pace_batch(parser) if pace_pending else 0
             else:n=p=0
             with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
             CAT_WAKE.wait(.5 if n or p else 30)

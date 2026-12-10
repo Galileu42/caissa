@@ -26,6 +26,21 @@ class BroadcastTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.override.stop)
 
+    def test_pace_index(self):
+        self.assertEqual(server.library_pace({'TimeControl':'180+2'}),'blitz')
+        self.assertEqual(server.library_pace({'TimeControl':'600+5'}),'rapid')
+        self.assertEqual(server.library_pace({'TimeControl':'5400'}),'classical')
+        self.assertEqual(server.library_pace({'TimeControl':'60'}),'bullet')
+        self.assertEqual(server.library_pace({'TimeControl':'40/7200:3600'}),'unknown')
+        from contextlib import closing
+        with closing(server.game_library_conn()) as c:
+            with c:
+                c.execute('INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',('pace-test','Histórico · PGN','Alice','Bob','Fixture','2026.12.01','1-0',PGN.replace('[Result "1-0"]','[Result "1-0"]\n[TimeControl "600+5"]')))
+        self.assertEqual(server.library_pace_batch(chess.pgn),1)
+        self.assertEqual(server.library_pace_batch(chess.pgn),0)
+        self.assertEqual(server.library_query({'pace':['rapid']})['total'],1)
+        self.assertEqual(server.library_query({'pace':['blitz']})['total'],0)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):
