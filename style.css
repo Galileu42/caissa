@@ -649,3 +649,10 @@ body.lab-focus .shell>main{max-width:1400px}
 .skill-priority-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:9px 0}
 .skill-priority-row>div{display:grid;gap:4px;min-width:0}
 .skill-priority-row button{flex:none}
+
+.db-export-row{display:flex;align-items:center;gap:8px;min-width:0}
+.db-export-row>button{flex:1;min-width:0}
+.db-export-row>input{flex:none;width:18px;height:18px}
+#repertoireTreeBoard{max-width:320px;margin:10px 0}
+#reviewPositionFeatures{margin:8px 0}
+#academyDailyChecklist .check{display:flex;gap:8px;align-items:center}

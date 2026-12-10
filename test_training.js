@@ -109,3 +109,10 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.equal(T.positionPhase(C,C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1')),'Abertura');
  a.equal(T.positionPhase(C,C.parse('7k/8/5K2/8/8/8/8/3Q4 w - - 0 1')),'Final');
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const f=T.positionFeatures(C,C.parse(start));a.equal(f[1].material,39);a.equal(f[-1].isolated,0);
+ const lines=[{side:1,name:'A',moves:['e2e4','e7e5']},{side:1,name:'B',moves:['e2e4','c7c5']}];
+ a.deepEqual(T.repertoireContinuations(C,start,lines,1,start)[0].names,['A','B']);
+ a.equal(T.openingSchedule({},false,0).due,600000);a.equal(T.openingSchedule({},true,0).due,86400000);
+}

@@ -249,6 +249,21 @@ class BroadcastTests(unittest.TestCase):
             board.push_san('e4')
             self.assertEqual(len(server.library_positions({'fen':board.fen(),'fide':'654321'})['rows']),1)
 
+    def test_checkpoint_and_study_filter(self):
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        gid=server.library_query({})['rows'][0]['id']
+        scores=[{'lines':[{'type':'cp','score':20,'depth':18,'pv':['e2e4']}]}]
+        self.assertEqual(server.library_query({'study':['unreviewed']})['total'],1)
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'catalogue_analysis_identity',return_value='engine-one'):
+            self.assertTrue(server.catalogue_checkpoint_save({'id':gid,'depth':18,'scores':scores})['saved'])
+            self.assertEqual(server.catalogue_checkpoint_read(gid),{'depth':18,'scores':scores})
+            with self.assertRaises(ValueError):server.catalogue_checkpoint_save({'id':gid,'depth':18,'scores':scores*6})
+        with patch.object(server,'catalogue_analysis_identity',return_value='engine-two'):
+            self.assertIsNone(server.catalogue_checkpoint_read(gid)['scores'])
+        server.official_study_write({'id':gid,'pgn':PGN})
+        self.assertEqual(server.library_query({'study':['annotated']})['total'],1)
+        self.assertEqual(server.library_query({'study':['unreviewed']})['total'],0)
+
     def test_catalogue_saved_analysis_and_backup(self):
         import json
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)

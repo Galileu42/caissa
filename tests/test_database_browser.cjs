@@ -20,6 +20,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#histStart').isVisible(),false);
   await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
   await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
+  await page.locator('#officialGames input[type=checkbox]').first().check();assert.match(await page.locator('#dbExportPGN').textContent(),/1/);
   await page.locator('#dbCoverage').filter({hasText:'partidas no acervo local'}).waitFor();
   await page.locator('#dbOpponent').fill('Bob');await page.locator('#dbOpponentApply').click();await page.locator('#officialGames button').filter({hasText:'Bob'}).waitFor();
   await page.locator('#dbPlayerOutcome').selectOption('loss');await page.locator('#officialGames').filter({hasText:'Nenhuma partida'}).waitFor();

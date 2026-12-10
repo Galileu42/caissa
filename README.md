@@ -865,3 +865,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.22 — Continuidade do estudo
 - Perfil e explorador respeitam a seleção por ID FIDE ou nome exato. O índice de identidade avança pelo maior ID e recupera lacunas. A revisão retoma os resultados parciais da mesma partida e configuração durante a sessão da página; não persiste análises parciais após reiniciar. Análises completas de partidas da biblioteca são salvas automaticamente por padrão, preservando uma avaliação compatível mais profunda. Indicador heurístico da fase da partida e quatro posições adicionais de finais para praticar.
+
+### CAISSA 1.23 — Continuidade, repertório e estudo diário
+- Checkpoints SQLite de análises da biblioteca, vinculados ao digest da partida, profundidade e identidade do motor/tabelas. Retomada pelo botão de revisão na mesma profundidade após reabrir. Checkpoints não são incluídos no backup JSON reduzido; o backup SQLite integral os conserva. A análise completa segue separada.
+- Filtro de partidas analisadas/anotadas e exportação PGN original de partidas selecionadas na página atual. Não remove atribuições nem modifica partidas.
+- Diagnóstico posicional determinístico (material, peões isolados/dobrados, ocupação do centro, peões à frente do rei e bispos), sem confundir indicadores com conclusões do motor. Árvore de continuações do repertório por FEN sem contadores, com transposições quando os demais campos coincidem. Agenda adaptativa simples, não FSRS. Checklist diário preenchido manualmente, não cronômetro automático.

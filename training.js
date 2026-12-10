@@ -842,3 +842,43 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const material=p.b.reduce((n,x)=>n+({q:4,r:2,b:1,n:1}[x.toLowerCase()]||0),0);
  return material<=8?'Final':p.full<=12&&material>=20?'Abertura':'Meio-jogo';
 }})(typeof window!=='undefined'?window:globalThis);
+
+// Study helpers: deterministic board observations and repertoire continuations.
+(function(root){
+ const T=root.Training;
+ T.positionFeatures=function(C,p){
+  const material={p:1,n:3,b:3,r:5,q:9,k:0},out={};
+  for(const side of [1,-1]){
+   const files=Array(8).fill(0),pieces=[],king=p.b.indexOf(side===1?'K':'k');
+   for(let i=0;i<128;i++){if(i&0x88||C.side(p.b[i])!==side)continue;const type=p.b[i].toLowerCase();pieces.push([i,type]);if(type==='p')files[i&7]++}
+   const doubled=files.reduce((n,v)=>n+Math.max(0,v-1),0),isolated=pieces.filter(([i,t])=>t==='p'&&!(files[(i&7)-1]||files[(i&7)+1])).length;
+   const center=pieces.filter(([i])=>['d4','e4','d5','e5'].includes(C.sq(i))).length;
+   const shield=pieces.filter(([i,t])=>t==='p'&&Math.abs((i&7)-(king&7))<=1&&((king>>4)-(i>>4))*side===1).length;
+   out[side]={material:pieces.reduce((n,[,t])=>n+material[t],0),doubled,isolated,center,shield,bishops:pieces.filter(([,t])=>t==='b').length};
+  }
+  return out;
+ };
+ T.repertoireContinuations=function(C,start,entries,side,fen){
+  const key=p=>C.fen(p).split(' ').slice(0,4).join(' '),target=key(C.parse(fen)),result=new Map();
+  for(const e of entries.filter(e=>e.side===side)){let p=C.parse(start);for(const u of e.moves){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;if(key(p)===target){let x=result.get(u);if(!x){x={uci:u,san:C.san(p,m),names:[]};result.set(u,x)}if(!x.names.includes(e.name))x.names.push(e.name);break}p=C.apply(p,m)}}
+  return [...result.values()].sort((a,b)=>b.names.length-a.names.length||a.san.localeCompare(b.san));
+ };
+ T.openingSchedule=function(entry,ok,now){const streak=ok?Math.min(20,(entry.streak||0)+1):0,previous=Number(entry.intervalDays)||0,interval=ok?Math.min(180,Math.max(1,previous*1.8,streak===1?1:2)):10/1440;return {streak,intervalDays:interval,due:now+Math.round(interval*86400000)}};
+})(typeof window!=='undefined'?window:globalThis);
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const feature=el('details','','storage-location');feature.id='reviewPositionFeatures';feature.append(el('summary','Diagnóstico posicional'));
+ const observations=el('div');feature.append(observations);$('reviewBoardHint').after(feature);
+ let lastFen='';
+ function update(){if($('page-review').hidden||$('reviewResults').hidden)return;const p=reviewLivePos();if(!p)return;const fen=C.fen(p);if(lastFen===fen)return;lastFen=fen;const f=Training.positionFeatures(C,p);observations.replaceChildren(el('p',Training.positionPhase(C,p)+' · '+(p.t===1?'Brancas':'Pretas')+' a jogar'),el('p','Indicadores objetivos, não uma prova de vantagem estratégica.','muted'));for(const side of [1,-1]){const x=f[side];observations.append(el('p',(side===1?'Brancas':'Pretas')+' · material '+x.material+' · peões dobrados '+x.doubled+' · isolados '+x.isolated+' · ocupação central '+x.center+' · peões na frente do rei '+x.shield+' · bispos '+x.bishops))}}
+ const prior=renderGameReview;renderGameReview=function(){prior();update()};
+ const rep=$('openingRepertoire');if(rep){
+  const panel=el('div','','storage-location');panel.id='repertoireTree';panel.append(el('h3','Árvore do meu repertório'),el('p','Continuações das linhas salvas, incluindo posições alcançadas por transposição.','muted'));
+  const side=el('select');for(const [v,n] of [[1,'Brancas'],[-1,'Pretas']]){const o=el('option',n);o.value=String(v);side.append(o)}let path=[C.parse(START_FEN)];const board=el('div','','board'),rows=el('div'),back=el('button','Voltar'),reset=el('button','Raiz');board.id='repertoireTreeBoard';
+  function render(){const p=path.at(-1);academyBoard(board,p);rows.replaceChildren();const options=Training.repertoireContinuations(C,START_FEN,academyData().repertoire,Number(side.value),C.fen(p));for(const x of options){const b=el('button',x.san+' · '+x.names.length+' linhas');b.onclick=()=>{path.push(C.move(p,x.uci));render()};rows.append(b)}if(!options.length)rows.append(el('p','Nenhuma continuação salva nesta posição.','muted'));back.disabled=path.length===1}
+  back.onclick=()=>{if(path.length>1)path.pop();render()};reset.onclick=side.onchange=()=>{path=[C.parse(START_FEN)];render()};panel.append(side,board,back,reset,rows);rep.append(panel);
+  $('academyOpeningList').addEventListener('click',()=>setTimeout(render,0));const observer=new MutationObserver(render);observer.observe($('academyOpeningList'),{childList:true});render();
+ }
+ const plan=$('academyPlan'),dayPanel=el('div','','storage-location');dayPanel.id='academyDailyChecklist';plan.after(dayPanel);
+ function dayRender(){const a=academyData(),d=new Date(),key=[d.getFullYear(),d.getMonth()+1,d.getDate()].join('-');if(a.dailyChecklist?.date!==key)a.dailyChecklist={date:key,done:[]};const items=[...plan.children].map((x,i)=>({i,label:x.textContent,minutes:Number(x.textContent.match(/(\d+) min/)?.[1]||0)}));const checked=new Set(a.dailyChecklist.done);dayPanel.replaceChildren(el('h3','Plano de hoje · registro manual'),el('p',items.filter(x=>checked.has(x.i)).reduce((n,x)=>n+x.minutes,0)+' / '+a.minutes+' min planejados concluídos','muted'));for(const item of items){const label=el('label','','check'),input=el('input');input.type='checkbox';input.checked=checked.has(item.i);input.onchange=()=>{if(input.checked)checked.add(item.i);else checked.delete(item.i);a.dailyChecklist.done=[...checked];save();dayRender()};label.append(input,document.createTextNode(' '+item.label));dayPanel.append(label)}}
+ const old=academyRender;academyRender=function(){old();dayRender()};dayRender();
+});

@@ -798,6 +798,11 @@ def library_query(q):
                 parts.append('g.result=?');branch_args.append({'win':win,'loss':loss,'draw':'1/2-1/2'}[outcome])
             branches.append('('+' AND '.join(parts)+')')
         where.append('('+' OR '.join(branches)+')');args.extend(branch_args)
+    study=q.get('study',[''])[0]
+    if study not in ('','analyzed','unreviewed','annotated'):raise ValueError('Filtro de estudo inválido')
+    if study=='analyzed':where.append('a.game_id IS NOT NULL')
+    if study=='unreviewed':where.append('a.game_id IS NULL AND s.game_id IS NULL')
+    if study=='annotated':where.append('s.game_id IS NOT NULL')
     collection=q.get('collection',[''])[0][:80]
     if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     sql=' WHERE '+' AND '.join(where) if where else ''
@@ -807,9 +812,11 @@ def library_query(q):
         catalogue_schema(c)
         c.create_function('player_name',1,library_search_name,deterministic=True)
         library_fide_schema(c)
-        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id'
+        catalogue_analysis_schema(c)
+        c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id'
         total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -1758,12 +1765,39 @@ def catalogue_analysis_identity():
 def catalogue_analysis_schema(c):
     c.execute('CREATE TABLE IF NOT EXISTS catalogue_analyses(game_id INTEGER PRIMARY KEY,identity TEXT NOT NULL,payload TEXT NOT NULL,saved INTEGER NOT NULL)')
 
-def validate_catalogue_scores(scores):
-    if not isinstance(scores,list) or not 2<=len(scores)<=1001:raise ValueError('Avaliações inválidas')
+def validate_catalogue_scores(scores,minimum=2):
+    if not isinstance(scores,list) or not minimum<=len(scores)<=1001:raise ValueError('Avaliações inválidas')
     for row in scores:
         if not isinstance(row,dict) or not isinstance(row.get('lines'),list) or not 1<=len(row['lines'])<=3:raise ValueError('Avaliação inválida')
         for line in row['lines']:
             if not isinstance(line,dict) or line.get('type') not in ('cp','mate') or type(line.get('score')) is not int or type(line.get('depth')) is not int or not isinstance(line.get('pv'),list) or len(line['pv'])>218 or not all(isinstance(x,str) and re.fullmatch('[a-h][1-8][a-h][1-8][qrbn]?',x) for x in line['pv']):raise ValueError('Linha inválida')
+
+def catalogue_checkpoint_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_checkpoints(game_id INTEGER PRIMARY KEY,digest TEXT NOT NULL,identity TEXT NOT NULL,depth INTEGER NOT NULL,payload TEXT NOT NULL)')
+    c.execute('CREATE TRIGGER IF NOT EXISTS checkpoint_game_delete AFTER DELETE ON games BEGIN DELETE FROM catalogue_checkpoints WHERE game_id=OLD.id; END')
+
+def catalogue_checkpoint_save(body):
+    if not isinstance(body,dict) or type(body.get('id')) is not int or type(body.get('depth')) is not int or not 1<=body['depth']<=40:raise ValueError('Checkpoint inválido')
+    scores=body.get('scores');validate_catalogue_scores(scores,1)
+    gid=body['id'];identity=catalogue_analysis_identity()
+    if not identity:raise ValueError('Motor indisponível')
+    game=library_game(gid);parser=broadcast_parser()
+    parsed=parser.read_game(io.StringIO(game['pgn']))
+    if parsed is None or parsed.errors or len(scores)>1+sum(1 for _ in parsed.mainline_moves()):raise ValueError('Checkpoint não corresponde à partida')
+    payload=json.dumps(scores,separators=(',',':'),allow_nan=False)
+    if len(payload.encode())>4*1024**2:raise ValueError('Checkpoint excede 4 MiB')
+    with closing(game_library_conn()) as c:
+        with c:
+            catalogue_checkpoint_schema(c)
+            c.execute('INSERT INTO catalogue_checkpoints VALUES(?,?,?,?,?) ON CONFLICT(game_id) DO UPDATE SET digest=excluded.digest,identity=excluded.identity,depth=excluded.depth,payload=excluded.payload',(gid,game['digest'],identity,body['depth'],payload))
+    return {'saved':True}
+
+def catalogue_checkpoint_read(gid):
+    with closing(game_library_conn()) as c:
+        catalogue_checkpoint_schema(c)
+        row=c.execute('SELECT p.identity,p.depth,p.payload FROM catalogue_checkpoints p JOIN games g ON g.id=p.game_id AND g.digest=p.digest WHERE g.id=?',(int(gid),)).fetchone()
+    if not row or row['identity']!=catalogue_analysis_identity():return {'scores':None}
+    return {'depth':row['depth'],'scores':json.loads(row['payload'])}
 
 def catalogue_analysis_save(body):
     if not isinstance(body,dict) or type(body.get('id')) is not int or not isinstance(body.get('scores'),list) or not 2<=len(body['scores'])<=1001:raise ValueError('Análise inválida')
@@ -1952,6 +1986,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
+            if u.path=='/api/catalogue/checkpoint':return self.reply(catalogue_checkpoint_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/catalogue/coverage':return self.reply(catalogue_coverage())
             if u.path=='/api/catalogue/exercises':return self.reply(catalogue_exercises())
@@ -2023,6 +2058,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/catalogue/restore':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(catalogue_restore(json.loads(self.rfile.read(size))))
+            if self.path=='/api/catalogue/checkpoint':
+                if size>5*1024**2 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(catalogue_checkpoint_save(json.loads(self.rfile.read(size))))
             if self.path=='/api/catalogue/analysis':
                 if size>5*1024**2 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(catalogue_analysis_save(json.loads(self.rfile.read(size))))
