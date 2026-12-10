@@ -56,6 +56,47 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('.db-review-fold summary').filter({hasText:'Biblioteca pessoal'}).click();
   assert.equal(await page.locator('#catSaveAnalysis').isVisible(),true);
   await page.locator('#dbReviewBack').click();await page.locator('#db-pane-positions').waitFor();assert.equal(await page.locator('#dbPositionRows button').filter({hasText:'Alice'}).count(),1);
+  let pending=0,paused=false;
+  const months=[
+   {name:'lichess_db_broadcast_2026-11.pgn.zst',month:'2026-11',installed:true},
+   {name:'lichess_db_broadcast_2026-10.pgn.zst',month:'2026-10',installed:false},
+   {name:'lichess_db_broadcast_2025-09.pgn.zst',month:'2025-09',installed:false}
+  ];
+  await page.route('**/api/broadcast/available',r=>r.fulfill({json:{rows:months}}));
+  await page.route('**/api/broadcast/status',r=>r.fulfill({json:{
+   phase:pending?'running':'idle',mode:'manual',stage:'download',month:'2026-10',
+   total:2,archives:0,download_bytes:1024**2,download_total:4*1024**2,
+   enabled:false,installed:1,games:1,queue:{pending,paused}
+  }}));
+  await page.route('**/api/broadcast/manual',r=>{
+   const names=r.request().postDataJSON().names;
+   assert.deepEqual(names.sort(),[months[1].name,months[2].name].sort());
+   pending=2;
+   return r.fulfill({json:{accepted:true,queue:{pending,paused}}});
+  });
+  await page.route('**/api/broadcast/queue',r=>{
+   assert.equal(r.request().postDataJSON().action,'pause');
+   paused=true;
+   return r.fulfill({json:{pending,paused}});
+  });
+  await page.locator('[data-db-tab=storage]').click();
+  const monthly=page.locator('#monthlyResource');
+  if(!await monthly.evaluate(e=>e.open))await monthly.locator(':scope > summary').click();
+  await page.locator('#dbManualMonths > summary').click();
+  await page.locator('#dbMonthRefresh').click();
+  await page.locator('#dbMonthRows').getByText('Instalado').waitFor();
+  assert.equal(await page.locator('#dbMonthRows input:disabled').count(),1);
+  await page.locator('#dbMonthAll').click();
+  await page.locator('#dbMonthYear').selectOption('2025');
+  await page.locator('#dbMonthAll').click();
+  assert.match(await page.locator('#dbMonthImport').textContent(),/2/);
+  await page.locator('#dbMonthImport').click();
+  await page.locator('#dbMonthlyTransfer').filter({hasText:'Baixando 1 MiB de 4 MiB'}).waitFor();
+  assert.equal(await page.locator('#officialProgress').evaluate(e=>e.value/e.max),0.25);
+  await page.locator('#dbQueuePause').click();
+  await page.locator('#dbQueueStatus').filter({hasText:'pausada'}).waitFor();
+  await page.locator('#dbMonthlyTransfer').filter({hasText:'Interrompendo'}).waitFor();
+  assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2));
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{if(browser)await browser.close();proc.kill()}

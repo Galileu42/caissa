@@ -97,6 +97,78 @@ class BroadcastTests(unittest.TestCase):
             with self.assertRaises(ValueError):server.broadcast_cached_download(NAME,digest)
         self.assertEqual(path.read_bytes(),payload[:100])
 
+    def test_active_manual_download_pauses_and_resumes_from_partial(self):
+        import hashlib
+        import zstandard
+
+        payload=zstandard.ZstdCompressor().compress(PGN.encode())
+        digest=hashlib.sha256(payload).hexdigest()
+        manifest=(digest+'  '+NAME+'\n').encode()
+        split=40
+        class Response(io.BytesIO):
+            def __init__(self,data,status=200,headers=None):
+                super().__init__(data)
+                self.status=status
+                self.headers=headers or {}
+            def getcode(self):return self.status
+
+        class InterruptingResponse(Response):
+            def read(self,size):
+                block=super().read(split)
+                server.broadcast_config(False)  # The automatic control cannot stop a manual download.
+                self.assert_running=server.BROADCAST_ACTIVE[1].is_set()
+                server.broadcast_queue_config({'action':'pause'})
+                return block
+
+        server.broadcast_manual({'names':[NAME]})
+        paused=InterruptingResponse(payload,headers={'Content-Length':str(len(payload))})
+        with patch.object(server,'broadcast_request',side_effect=[Response(manifest),paused]):
+            server.broadcast_sync({NAME})
+        self.assertFalse(paused.assert_running)
+        cache=Path(self.temp.name)/'monthly-cache'/(NAME+'.'+digest+'.part')
+        self.assertEqual(cache.read_bytes(),payload[:split])
+        state=server.broadcast_status()
+        self.assertEqual((state['phase'],state['installed'],state['queue']['pending']),('paused',0,1))
+        server.broadcast_manual({'names':[NAME]})
+        self.assertTrue(server.broadcast_status()['queue']['paused'])
+        server.broadcast_queue_config({'action':'resume'})
+        resumed=Response(payload[split:],206,{'Content-Range':f'bytes {split}-{len(payload)-1}/{len(payload)}'})
+        with patch.object(server,'broadcast_request',side_effect=[Response(manifest),resumed]) as request:
+            server.broadcast_sync({NAME})
+            request.assert_called_with(NAME,split)
+        state=server.broadcast_status()
+        self.assertEqual((state['phase'],state['installed'],state['games'],state['queue']['pending']),('done',1,1,0))
+        self.assertFalse(cache.exists())
+
+    def test_monthly_import_pause_preserves_verified_file_and_committed_games(self):
+        import hashlib
+        import zstandard
+        from threading import Event
+        from types import SimpleNamespace
+
+        second=PGN.replace('[Round "1"]','[Round "2"]')
+        payload=zstandard.ZstdCompressor().compress((PGN+'\n\n'+second).encode())
+        digest=hashlib.sha256(payload).hexdigest()
+        folder=Path(self.temp.name)/'monthly-cache'
+        folder.mkdir()
+        cache=folder/(NAME+'.'+digest+'.part')
+        cache.write_bytes(payload)
+        stop=Event()
+        def read_first(stream):
+            game=chess.pgn.read_game(stream)
+            stop.set()
+            return game
+
+        with patch.object(server,'broadcast_request') as request:
+            with self.assertRaises(InterruptedError):
+                server.broadcast_import_file(NAME,digest,SimpleNamespace(read_game=read_first,StringExporter=chess.pgn.StringExporter),stop)
+            self.assertEqual((server.broadcast_status()['installed'],server.broadcast_status()['games']),(0,1))
+            self.assertEqual(cache.read_bytes(),payload)
+            self.assertEqual(server.broadcast_import_file(NAME,digest,chess.pgn),(1,0))
+            request.assert_not_called()
+        self.assertEqual((server.broadcast_status()['installed'],server.broadcast_status()['games']),(1,2))
+        self.assertFalse(cache.exists())
+
     def test_search_indexes_and_large_offset(self):
         from contextlib import closing
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)

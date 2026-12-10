@@ -1105,6 +1105,13 @@ BROADCAST_LOCK=threading.Lock()
 BROADCAST_STATE={'phase':'idle','message':'Ative a sincronização para baixar partidas oficiais.','added':0,'archives':0,'total':0}
 BROADCAST_WAKE=threading.Event()
 BROADCAST_PERIOD=24*60*60
+BROADCAST_ACTIVE=None
+
+
+def broadcast_stop(mode):
+    with BROADCAST_LOCK:
+        if BROADCAST_ACTIVE and BROADCAST_ACTIVE[0]==mode:
+            BROADCAST_ACTIVE[1].set()
 
 def broadcast_queue_schema(c):
     c.execute("CREATE TABLE IF NOT EXISTS broadcast_queue(name TEXT PRIMARY KEY,state TEXT NOT NULL)")
@@ -1117,8 +1124,9 @@ def broadcast_queue_status(c):
 
 def broadcast_queue_pending():
     with closing(game_library_conn()) as c:
-        status=broadcast_queue_status(c)
-        if status['paused']:return []
+        broadcast_queue_schema(c)
+        paused=c.execute('SELECT paused FROM broadcast_queue_settings WHERE id=1').fetchone()
+        if paused and paused[0]:return []
         return [r[0] for r in c.execute("SELECT name FROM broadcast_queue WHERE state='pending' ORDER BY name DESC")]
 
 def broadcast_queue_complete(names):
@@ -1134,19 +1142,26 @@ def broadcast_queue_config(body):
     with closing(game_library_conn()) as c:
         with c:
             broadcast_queue_schema(c)
-            c.execute('INSERT INTO broadcast_queue_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused',(int(action!='resume'),))
+            c.execute('INSERT INTO broadcast_queue_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET paused=excluded.paused',(int(action=='pause'),))
             if action=='cancel':c.execute("UPDATE broadcast_queue SET state='cancelled' WHERE state='pending'")
         result=broadcast_queue_status(c)
     if action=='resume':BROADCAST_WAKE.set()
+    else:broadcast_stop('manual')
     return result
 
+def broadcast_enabled(c):
+    c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
+    row=c.execute('SELECT enabled FROM broadcast_settings WHERE id=1').fetchone()
+    return bool(row and row[0])
+
+
 def broadcast_status():
-    with BROADCAST_LOCK: result=dict(BROADCAST_STATE)
+    with BROADCAST_LOCK:
+        result=dict(BROADCAST_STATE)
+        result['stop_requested']=bool(BROADCAST_ACTIVE and BROADCAST_ACTIVE[1].is_set())
     with closing(game_library_conn()) as c:
         c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
-        c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
-        row=c.execute('SELECT enabled FROM broadcast_settings WHERE id=1').fetchone()
-        result['enabled']=bool(row and row[0])
+        result['enabled']=broadcast_enabled(c)
         result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
         result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
         result['queue']=broadcast_queue_status(c)
@@ -1161,6 +1176,7 @@ def broadcast_config(enabled):
             c.execute('CREATE TABLE IF NOT EXISTS broadcast_settings(id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)')
             c.execute('INSERT INTO broadcast_settings VALUES(1,?) ON CONFLICT(id) DO UPDATE SET enabled=excluded.enabled',(int(enabled),))
     if enabled:BROADCAST_WAKE.set()
+    else:broadcast_stop('automatic')
     return broadcast_status()
 
 def broadcast_manifest(raw):
@@ -1255,7 +1271,11 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
                 c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
     return added,rejected
 
-def broadcast_cached_download(name,digest):
+def broadcast_check_stop(stop):
+    if stop and stop.is_set():raise InterruptedError('Transferência interrompida')
+
+
+def broadcast_cached_download(name,digest,stop=None):
     import hashlib
     if not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',name) or not re.fullmatch('[a-f0-9]{64}',digest):
         raise ValueError('Identidade de arquivo inválida')
@@ -1265,8 +1285,11 @@ def broadcast_cached_download(name,digest):
     def checksum():
         h=hashlib.sha256()
         with path.open('rb') as stream:
-            for block in iter(lambda:stream.read(1024*1024),b''):h.update(block)
+            for block in iter(lambda:stream.read(1024*1024),b''):
+                broadcast_check_stop(stop)
+                h.update(block)
         return h.hexdigest()
+    broadcast_check_stop(stop)
     offset=path.stat().st_size if path.exists() else 0
     if offset and offset<=limit and checksum()==digest:return path
     if offset>=limit:
@@ -1277,8 +1300,10 @@ def broadcast_cached_download(name,digest):
         response=broadcast_request(name,offset) if offset else broadcast_request(name)
     except urllib.error.HTTPError as exc:
         if not offset or exc.code!=416:raise
+        broadcast_check_stop(stop)
         path.unlink(missing_ok=True);offset=0;response=broadcast_request(name)
     with response:
+        broadcast_check_stop(stop)
         status=response.getcode()
         total=0
         if status==206:
@@ -1295,23 +1320,29 @@ def broadcast_cached_download(name,digest):
         else:raise ValueError('Resposta inesperada do servidor')
         size=offset
         with path.open('ab' if offset else 'wb') as out:
-            for block in iter(lambda:response.read(256*1024),b''):
+            while True:
+                broadcast_check_stop(stop)
+                block=response.read(256*1024)
+                if not block:break
                 size+=len(block)
                 if size>limit or (total and size>total):raise ValueError('Arquivo mensal excede o tamanho esperado')
                 library_require_space(len(block));out.write(block)
                 broadcast_progress(download_bytes=size,download_total=total)
+    broadcast_check_stop(stop)
     if total and size!=total:raise ValueError('Download incompleto; progresso preservado')
     if checksum()!=digest:
         path.unlink(missing_ok=True);raise ValueError('SHA-256 incorreto: '+name)
     return path
 
-def broadcast_import_file(name,digest,pgn_module):
+def broadcast_import_file(name,digest,pgn_module,stop=None,progress=None):
     import zstandard
-    path=broadcast_cached_download(name,digest)
+    path=broadcast_cached_download(name,digest,stop)
+    broadcast_check_stop(stop)
+    if progress:broadcast_progress(stage='import',message='Importando partidas no acervo local…')
     with path.open('rb') as temp:
         with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
             with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
-                result=broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE)
+                result=broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE,stop=stop,progress=progress)
     path.unlink(missing_ok=True)
     return result
 
@@ -1319,11 +1350,24 @@ def broadcast_progress(**changes):
     with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
 
 def broadcast_sync(selected=None):
-    broadcast_progress(phase='running',message='Consultando acervo oficial…',added=0,archives=0,total=0)
+    global BROADCAST_ACTIVE
+    mode='automatic' if selected is None else 'manual'
+    stop=threading.Event()
+    with BROADCAST_LOCK:
+        BROADCAST_ACTIVE=(mode,stop)
+    added=rejected=0
+    broadcast_progress(phase='running',mode=mode,stage='manifest',month=None,message='Consultando o manifesto Lichess…',
+                       added=0,archives=0,total=0,download_bytes=0,download_total=0,file_seen=0,file_added=0)
     try:
-        parser=broadcast_parser()
+        if selected is None:
+            with closing(game_library_conn()) as c:
+                if not broadcast_enabled(c):raise InterruptedError()
+        elif not selected.intersection(broadcast_queue_pending()):
+            raise InterruptedError()
+        broadcast_check_stop(stop)
         with broadcast_request('sha256sums.txt') as response:
             raw=response.read(128*1024+1)
+        broadcast_check_stop(stop)
         if len(raw)>128*1024:raise ValueError('Manifesto excede limite')
         entries=broadcast_manifest(raw.decode('ascii'))
         with closing(game_library_conn()) as c:
@@ -1332,16 +1376,17 @@ def broadcast_sync(selected=None):
         if selected is not None:broadcast_queue_complete([name for name in selected if name in entries and known.get(name)==entries[name]])
         pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name] and (selected is None or name in selected)]
         broadcast_progress(total=len(pending))
-        added=rejected=0; failures=[]
+        parser=broadcast_parser() if pending else None
+        failures=[]
         if selected is not None:failures.extend(name+': não consta no manifesto atual' for name in sorted(selected-set(entries)))
         for i,(name,digest) in enumerate(pending):
-            if selected is None and not broadcast_status()['enabled']:
-                broadcast_progress(phase='idle',message='Sincronização pausada.');return
-            if selected is not None and name not in broadcast_queue_pending():
-                broadcast_progress(phase='idle',message='Fila manual pausada ou cancelada.');return
-            broadcast_progress(message='Importando '+name,archives=i,download_bytes=0,download_total=0)
+            broadcast_check_stop(stop)
+            broadcast_progress(stage='download',month=name[21:28],message='Baixando o arquivo mensal…',
+                               archives=i,download_bytes=0,download_total=0,file_seen=0,file_added=0)
+            def report(seen,new,ignored):
+                broadcast_progress(file_seen=seen,file_added=new,added=added+new,message='Importando partidas no acervo local…')
             try:
-                a,b=broadcast_import_file(name,digest,parser);added+=a;rejected+=b
+                a,b=broadcast_import_file(name,digest,parser,stop,report);added+=a;rejected+=b
                 broadcast_queue_complete([name])
             except urllib.error.HTTPError as exc:
                 # Respect rate limits; leave pending files for the next scheduled run.
@@ -1349,12 +1394,19 @@ def broadcast_sync(selected=None):
                 failures.append(name+': HTTP '+str(exc.code))
             except (ValueError,UnicodeError) as exc:failures.append(name+': '+str(exc))
             broadcast_progress(added=added,archives=i+1)
-            time.sleep(1)
+            if i+1<len(pending) and stop.wait(1):raise InterruptedError()
         if failures:
             broadcast_progress(phase='error',message=f'{added} novas partidas · {rejected} registros ignorados · {len(failures)} arquivos pendentes. '+failures[0])
         else:
             broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
+    except InterruptedError:
+        message='Fila manual interrompida.' if selected is not None else 'Sincronização automática pausada.'
+        broadcast_progress(phase='paused',message=message+' Arquivos parciais e partidas já gravadas foram preservados.')
     except Exception as exc:broadcast_progress(phase='error',message=str(exc))
+    finally:
+        with BROADCAST_LOCK:
+            BROADCAST_ACTIVE=None
+
 
 BROADCAST_RUN_LOCK=threading.Lock()
 
@@ -1363,7 +1415,9 @@ def broadcast_available():
     with closing(game_library_conn()) as c:
         c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
         installed=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
-    return {'rows':[{'name':name,'month':name[21:28],'installed':installed.get(name)==digest} for name,digest in sorted(entries.items(),reverse=True)]}
+        broadcast_queue_schema(c)
+        queued={r[0] for r in c.execute("SELECT name FROM broadcast_queue WHERE state='pending'")}
+    return {'rows':[{'name':name,'month':name[21:28],'installed':installed.get(name)==digest,'queued':name in queued} for name,digest in sorted(entries.items(),reverse=True)]}
 
 def broadcast_manual(body):
     selected=body.get('names')
@@ -1372,9 +1426,9 @@ def broadcast_manual(body):
         with c:
             broadcast_queue_schema(c)
             c.executemany("INSERT INTO broadcast_queue VALUES(?,'pending') ON CONFLICT(name) DO UPDATE SET state='pending'",[(name,) for name in set(selected)])
-            c.execute('INSERT INTO broadcast_queue_settings VALUES(1,0) ON CONFLICT(id) DO UPDATE SET paused=0')
-    BROADCAST_WAKE.set()
-    return {'accepted':True}
+        status=broadcast_queue_status(c)
+    if not status['paused']:BROADCAST_WAKE.set()
+    return {'accepted':True,'queue':status}
 
 def broadcast_loop():
     # One worker, serialized downloads; retry automatically next day or on manual request.
@@ -1382,7 +1436,9 @@ def broadcast_loop():
         BROADCAST_WAKE.clear()
         try:
             selected=broadcast_queue_pending()
-            if (selected or broadcast_status()['enabled']) and BROADCAST_RUN_LOCK.acquire(False):
+            with closing(game_library_conn()) as c:
+                enabled=broadcast_enabled(c)
+            if (selected or enabled) and BROADCAST_RUN_LOCK.acquire(False):
                 try:broadcast_sync(set(selected) if selected else None)
                 finally:BROADCAST_RUN_LOCK.release()
         except Exception as exc:broadcast_progress(phase='error',message=str(exc))

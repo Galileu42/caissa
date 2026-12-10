@@ -828,26 +828,150 @@ CaissaLab();
  $('officialFind').onclick=()=>{clearTimeout(playerTimer);offset=0;search()};$('officialSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(playerTimer);offset=0;search()}});$('officialPrev').onclick=()=>{offset=Math.max(0,offset-30);search()};$('officialNext').onclick=()=>{offset+=30;search()};
  async function syncStatus(){
   if(syncBusy)return;syncBusy=true;
-  try{const d=await api('/api/broadcast/status');$('officialStatus').textContent=(d.enabled?'Automático ativado':'Automático pausado')+' · '+d.games.toLocaleString('pt-BR')+' partidas · '+d.installed+' arquivos importados · '+d.message+(d.latest_month?' · último mês local '+d.latest_month.match(/\d{4}-\d{2}/)?.[0]:'')+(d.latest_game?' · partida mais recente registrada '+d.latest_game:'');
-   const q=d.queue;if(q){queueStatus.textContent=q.pending+' meses pendentes · fila '+(q.paused?'pausada':'ativa')+(d.phase==='running'&&d.download_bytes?' · arquivo atual: '+(d.download_bytes/1024**2).toFixed(1)+' MiB'+(d.download_total?' / '+(d.download_total/1024**2).toFixed(1)+' MiB':''):'');queuePause.disabled=q.paused||!q.pending;queueResume.disabled=!q.pending;queueCancel.disabled=!q.pending}
-   $('officialProgress').hidden=d.phase!=='running';if(d.total){$('officialProgress').max=d.total;$('officialProgress').value=d.archives}else $('officialProgress').removeAttribute('value');
-   $('officialSync').disabled=d.phase==='running'&&d.enabled;$('officialSync').textContent=d.enabled?'Sincronizar agora':'Ativar atualização automática';$('officialPause').disabled=!d.enabled;$('officialPause').hidden=!d.enabled;sourceState('monthlyResource',d.phase==='running'?'active':d.phase==='error'?'error':d.games>0?'ready':'missing',d.phase==='running'?'Sincronizando…':d.games.toLocaleString('pt-BR')+' partidas · '+(d.enabled?'automático':'pausado')+(d.phase==='error'?' · falha':''));
+  try{const d=await api('/api/broadcast/status');
+   $('officialStatus').textContent=d.games.toLocaleString('pt-BR')+' partidas locais · '+d.installed+' arquivos importados'+(d.latest_month?' · último mês: '+d.latest_month.match(/\d{4}-\d{2}/)?.[0]:'');
+   renderMonthlyStatus(d);
    if(d.games!==lastCount){const initial=lastCount<0;lastCount=d.games;if(!initial&&!page.hidden&&!awaitingPlayer&&!openingGame&&!selectedExport.size)void search()}
   }catch(e){$('officialStatus').textContent='Não foi possível consultar: '+e.message}finally{syncBusy=false}
  }
- async function configure(enabled){try{await api('/api/broadcast/config',{enabled});await syncStatus()}catch(e){$('officialStatus').textContent=e.message}}
- $('officialSync').onclick=()=>{if(!$('officialPause').disabled||confirm('Ativar atualização automática do acervo oficial? A primeira importação pode usar vários GB de internet e armazenamento.'))configure(true)};
+ const downloadStatus=el('p','','muted');downloadStatus.id='dbMonthlyTransfer';downloadStatus.setAttribute('role','status');
+ const automaticStatus=el('p','','muted');
+ const monthlyProgress=$('officialProgress');monthlyProgress.setAttribute('aria-label','Progresso do download mensal');
+ let syncAction=false;
+ async function configure(enabled){
+  if(syncAction)return;
+  syncAction=true;$('officialSync').disabled=$('officialPause').disabled=true;
+  let failure='';
+  try{renderMonthlyStatus(await api('/api/broadcast/config',{enabled}));await syncStatus()}
+  catch(e){failure=e.message}
+  finally{syncAction=false;if(previousMonthly)renderMonthlyStatus(previousMonthly);else $('officialSync').disabled=false;if(failure)automaticStatus.textContent=failure}
+ }
+ $('officialSync').onclick=()=>{if(!$('officialPause').hidden||confirm('Ativar atualização automática do acervo oficial? A primeira importação pode usar vários GB de internet e armazenamento.'))void configure(true)};
  $('officialPause').onclick=()=>configure(false);
- const manualMonths=el('details','','resource-maintenance'),monthRows=el('div'),monthStatus=el('p','','muted');manualMonths.append(el('summary','Baixar somente os meses que eu escolher'));const refreshMonths=el('button','Consultar meses disponíveis'),importMonths=el('button','Baixar selecionados'),allMonths=el('button','Selecionar todos os pendentes');importMonths.disabled=true;allMonths.disabled=true;let availableMonths=[];
- refreshMonths.onclick=async()=>{refreshMonths.disabled=true;monthStatus.textContent='Consultando manifesto oficial…';try{const d=await api('/api/broadcast/available');availableMonths=d.rows;monthRows.replaceChildren();for(const x of d.rows){const label=el('label','','check'),c=el('input');c.type='checkbox';c.value=x.name;c.disabled=x.installed;label.append(c,document.createTextNode(' '+x.name.match(/\d{4}-\d{2}/)[0]+(x.installed?' · instalado':'')));monthRows.append(label)}importMonths.disabled=allMonths.disabled=!d.rows.some(x=>!x.installed);monthStatus.textContent='O download manual não ativa a sincronização automática.'}catch(e){monthStatus.textContent=e.message}finally{refreshMonths.disabled=false}};
- allMonths.onclick=()=>{for(const c of monthRows.querySelectorAll('input:not(:disabled)'))c.checked=true};
- importMonths.onclick=async()=>{const names=[...monthRows.querySelectorAll('input:checked:not(:disabled)')].map(x=>x.value);if(!names.length){monthStatus.textContent='Selecione pelo menos um mês.';return}if(names.length>12&&!confirm('Importar '+names.length+' meses? Verifique o espaço livre.'))return;importMonths.disabled=true;try{await api('/api/broadcast/manual',{names});monthStatus.textContent='Meses adicionados à fila persistente sem alterar o modo automático.';await syncStatus()}catch(e){monthStatus.textContent=e.message}finally{importMonths.disabled=false}};
- const queueStatus=el('p','Consultando fila…','muted'),queuePause=el('button','Pausar fila manual'),queueResume=el('button','Retomar / tentar novamente'),queueCancel=el('button','Cancelar fila manual');queuePause.disabled=queueResume.disabled=queueCancel.disabled=true;
+
+ const manualMonths=el('details','','resource-maintenance'),monthRows=el('div','','db-month-list'),monthStatus=el('p','','muted');
+ manualMonths.id='dbManualMonths';monthRows.id='dbMonthRows';monthStatus.id='dbMonthStatus';monthStatus.setAttribute('role','status');
+ const refreshMonths=el('button','Consultar meses disponíveis'),importMonths=el('button','Adicionar à fila'),allMonths=el('button','Selecionar meses deste ano'),clearMonths=el('button','Limpar seleção');
+ refreshMonths.id='dbMonthRefresh';importMonths.id='dbMonthImport';allMonths.id='dbMonthAll';clearMonths.id='dbMonthClear';
+ const monthYear=el('select'),monthYearLabel=el('label','Ano');
+ monthYear.id='dbMonthYear';monthYearLabel.htmlFor=monthYear.id;
+ const monthPicker=el('div','','db-month-picker');monthPicker.hidden=true;
+ const monthTools=el('div','','tools');monthTools.append(allMonths,clearMonths,importMonths);
+ monthPicker.append(monthYearLabel,monthYear,monthRows,monthTools);
+ const selection=new Set();let availableMonths=[],monthLoading=false,monthSubmitting=false;
+ const formatMonth=new Intl.DateTimeFormat('pt-BR',{month:'long',year:'numeric',timeZone:'UTC'});
+ const localNumber=n=>Number(n||0).toLocaleString('pt-BR');
+ function renderMonths(){
+  monthRows.replaceChildren();
+  const visible=availableMonths.filter(x=>x.month.startsWith(monthYear.value+'-'));
+  for(const x of visible){
+   const label=el('label','','db-month-row'),check=el('input');check.type='checkbox';check.value=x.name;
+   check.disabled=monthSubmitting||x.installed||x.queued;check.checked=selection.has(x.name);
+   const name=el('span',formatMonth.format(new Date(x.month+'-01T00:00:00Z')));
+   label.append(check,name);
+   if(x.installed||x.queued)label.append(el('small',x.installed?'Instalado':'Na fila','muted'));
+   check.onchange=()=>{if(check.checked)selection.add(x.name);else selection.delete(x.name);renderMonthActions()};
+   monthRows.append(label);
+  }
+  renderMonthActions();
+ }
+ function renderMonthActions(){
+  importMonths.textContent='Adicionar à fila ('+localNumber(selection.size)+')';
+  importMonths.disabled=clearMonths.disabled=monthSubmitting||!selection.size;
+  allMonths.disabled=monthSubmitting||!monthRows.querySelector('input:not(:disabled):not(:checked)');
+  monthYear.disabled=monthSubmitting;
+ }
+ async function loadMonths(){
+  if(monthLoading||monthSubmitting)return;
+  monthLoading=true;refreshMonths.disabled=true;monthStatus.textContent='Consultando meses disponíveis…';
+  try{
+   const d=await api('/api/broadcast/available');availableMonths=d.rows;
+   const eligible=new Set(d.rows.filter(x=>!x.installed&&!x.queued).map(x=>x.name));
+   for(const name of selection)if(!eligible.has(name))selection.delete(name);
+   const oldYear=monthYear.value,years=[...new Set(d.rows.map(x=>x.month.slice(0,4)))];
+   monthYear.replaceChildren(...years.map(year=>new Option(year,year)));
+   if(years.includes(oldYear))monthYear.value=oldYear;
+   monthPicker.hidden=!years.length;renderMonths();
+   monthStatus.textContent=years.length?'':'Nenhum mês disponível no manifesto.';
+   refreshMonths.textContent='Atualizar disponibilidade';
+  }catch(e){monthStatus.textContent=e.message}
+  finally{monthLoading=false;refreshMonths.disabled=false}
+ }
+ refreshMonths.onclick=loadMonths;
+ monthYear.onchange=renderMonths;
+ allMonths.onclick=()=>{for(const check of monthRows.querySelectorAll('input:not(:disabled)'))selection.add(check.value);renderMonths()};
+ clearMonths.onclick=()=>{selection.clear();renderMonths()};
+ importMonths.onclick=async()=>{
+  if(monthSubmitting||!selection.size)return;
+  const names=[...selection];
+  if(names.length>12&&!confirm('Adicionar '+names.length+' meses à fila? Confira o espaço livre.'))return;
+  monthSubmitting=true;renderMonths();
+  try{
+   const d=await api('/api/broadcast/manual',{names});
+   for(const row of availableMonths)if(selection.has(row.name))row.queued=true;
+   selection.clear();
+   monthStatus.textContent=localNumber(names.length)+' meses adicionados'+(d.queue?.paused?' à fila pausada. Use Retomar fila para baixar.':'.');
+   renderQueueStatus(d.queue);await syncStatus();
+  }catch(e){monthStatus.textContent=e.message}
+  finally{monthSubmitting=false;renderMonths()}
+ };
+ const queueStatus=el('p','','muted'),queuePause=el('button','Pausar fila'),queueResume=el('button','Retomar fila'),queueCancel=el('button','Cancelar fila');
+ queueStatus.id='dbQueueStatus';queueStatus.setAttribute('role','status');
+ queuePause.id='dbQueuePause';queueResume.id='dbQueueResume';queueCancel.id='dbQueueCancel';
  const queueTools=el('div','','tools');queueTools.append(queuePause,queueResume,queueCancel);
- async function queueAction(action){try{if(action==='cancel'&&!confirm('Cancelar os meses pendentes? O mês em processamento pode terminar; partidas já importadas permanecem.'))return;await api('/api/broadcast/queue',{action});await syncStatus()}catch(e){queueStatus.textContent=e.message}}
+ let manualAction=false,lastQueue=null;
+ function renderQueueStatus(q){
+  if(!q)return;
+  lastQueue=q;
+  queueStatus.textContent=q.pending?localNumber(q.pending)+' meses na fila'+(q.paused?' · pausada':''):'Fila vazia.';
+  queuePause.disabled=manualAction||q.paused||!q.pending;
+  queueResume.disabled=manualAction||!q.pending;
+  queueCancel.disabled=manualAction||!q.pending;
+ }
+ async function queueAction(action){
+  if(manualAction||action==='cancel'&&!confirm('Cancelar a fila manual? Os bytes já baixados e as partidas gravadas serão preservados.'))return;
+  manualAction=true;renderQueueStatus(lastQueue);
+  let failure='';
+  try{
+   const q=await api('/api/broadcast/queue',{action});
+   renderQueueStatus(q);
+   if(action==='cancel'){for(const row of availableMonths)row.queued=false;renderMonths()}
+   await syncStatus();
+  }catch(e){queueStatus.textContent=e.message}
+  finally{manualAction=false;renderQueueStatus(lastQueue)}
+ }
  queuePause.onclick=()=>queueAction('pause');queueResume.onclick=()=>queueAction('resume');queueCancel.onclick=()=>queueAction('cancel');
- manualMonths.append(queueStatus,queueTools,el('p','A fila é salva neste computador e continua após reiniciar. Pausa e cancelamento valem após o mês atual. A sincronização automática tem controle separado.','muted'));
- monthRows.style.maxHeight='240px';monthRows.style.overflow='auto';manualMonths.append(refreshMonths,monthRows,allMonths,importMonths,monthStatus);$('officialStatus').after(manualMonths);
+ manualMonths.append(el('summary','Escolher meses para baixar'),queueStatus,queueTools,refreshMonths,monthStatus,monthPicker);
+ $('officialStatus').after(manualMonths);
+ // Keep configuration and active transfer visible independently of the manual selector.
+ manualMonths.before(automaticStatus,downloadStatus,monthlyProgress);
+ let previousMonthly=null;
+ function renderMonthlyStatus(d){
+  const active=d.phase==='running',downloading=active&&d.stage==='download',manual=d.mode==='manual';
+  const stopping=active&&(d.stop_requested||(manual?d.queue?.paused:!d.enabled));
+  automaticStatus.textContent=d.enabled?'Atualização mensal automática ativada.':'Atualização mensal automática pausada.';
+  $('officialSync').disabled=syncAction||active&&!manual;
+  $('officialSync').textContent=d.enabled?'Sincronizar agora':'Ativar atualização automática';
+  $('officialPause').hidden=!d.enabled;$('officialPause').disabled=syncAction||!d.enabled;
+  renderQueueStatus(d.queue);
+  queueResume.textContent=active&&manual&&!d.queue?.paused?'Fila em andamento':d.queue?.paused?'Retomar fila':'Tentar novamente';
+  if(active&&manual&&!d.queue?.paused)queueResume.disabled=true;
+  const formatMiB=n=>(n/1024**2).toLocaleString('pt-BR',{maximumFractionDigits:1})+' MiB';
+  downloadStatus.textContent=active?[
+   manual?'Fila manual':'Atualização automática',d.month,stopping?'Interrompendo…':d.total?localNumber(Math.min(d.total,d.archives+1))+' de '+localNumber(d.total):'',
+   stopping?'':downloading?'Baixando '+formatMiB(d.download_bytes||0)+(d.download_total?' de '+formatMiB(d.download_total):''):
+    d.stage==='import'?'Importando · '+localNumber(d.file_seen)+' examinadas · '+localNumber(d.file_added)+' novas':d.message
+  ].filter(Boolean).join(' · '):d.phase==='idle'?'':d.message;
+  monthlyProgress.hidden=!active;
+  if(downloading&&d.download_total){monthlyProgress.max=d.download_total;monthlyProgress.value=d.download_bytes}
+  else monthlyProgress.removeAttribute('value');
+  const state=active?'active':d.phase==='error'?'error':d.games>0?'ready':'missing';
+  const label=active?(d.stage==='import'?'Importando':downloading?'Baixando':'Consultando')+(d.month?' · '+d.month:''):
+   localNumber(d.games)+' partidas · '+(d.enabled?'automático':'pausado')+(d.phase==='error'?' · falha':'');
+  sourceState('monthlyResource',state,label,!manualMonths.open);
+  if(previousMonthly?.installed!==undefined&&previousMonthly.installed!==d.installed&&manualMonths.open&&availableMonths.length)void loadMonths();
+  previousMonthly=d;
+ }
 
  const recentPanel=el('div','','storage-location');
  recentPanel.innerHTML='<h3>Partidas recentes · atualização automática</h3><p>Salva partidas finalizadas e recupera rodadas pendentes ao reconectar.</p><label><input id="recentEnabled" type="checkbox"> Coletar partidas automaticamente neste PC</label><label for="recentToken">Token Lichess (opcional; necessário se a API exigir acesso)</label><input type="password" id="recentToken" autocomplete="off" placeholder="Token com permissão study:read"><div class="tools"><button id="recentSave">Salvar / consultar agora</button><button id="recentClear">Remover token</button></div><p class="muted"><a href="https://lichess.org/account/oauth/token" target="_blank" rel="noopener noreferrer">Gerenciar tokens no Lichess</a>. Token local sem criptografia. Não compartilhe o banco.</p><p id="recentStatus" role="status"></p><label><input type="checkbox" id="recentStartup"> Iniciar Caissa ao entrar no Windows</label><p id="recentStartupStatus" class="muted">A coleta funciona com o servidor ligado. Encerrar interrompe.</p>';
@@ -1024,7 +1148,10 @@ CaissaLab();
  for(const [id,label] of [['player','Por jogador'],['event','Por torneio']]){
   const b=el('button',label);b.type='button';b.dataset.searchMode=id;b.setAttribute('aria-pressed',String(id===searchMode));b.onclick=()=>{if(searchMode===id)return;clearTimeout(playerTimer);clearPlayer();searchMode=id;searchType.querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));searchLabel.textContent=id==='player'?'Nome do jogador':'Nome do torneio';searchInput.placeholder=id==='player'?'Ex.: Carlsen, Kasparov, Capablanca':'Ex.: Candidates, World Championship';$('officialFind').textContent=id==='player'?'Encontrar jogadores':'Pesquisar partidas';searchInput.value='';offset=0;search()};searchType.append(b)
  }
- searchLabel.before(searchType);searchInput.after(playerResults,selectionBar);$('officialFind').textContent='Encontrar jogadores';
+ searchLabel.before(searchType);
+ const searchLine=el('div','','db-search-line');searchInput.before(searchLine);
+ searchLine.append(searchInput,$('officialFind'));searchLine.after(playerResults,selectionBar);
+ $('officialFind').textContent='Encontrar jogadores';
  function displayPlayer(name){const parts=name.split(',');return parts.length===2&&parts.every(x=>x.trim())?parts[1].trim()+' '+parts[0].trim():name}
  function clearPlayer(){exportQuery=null;exportTotal=0;bulkExport.disabled=true;selectedExport.clear();refreshExport();++serial;selectedPlayer='';selectedFide='';awaitingPlayer=false;clearTimeout(playerTimer);playerResults.hidden=true;selectionBar.hidden=true;$('catPlayer').value='';$('officialGames').replaceChildren();$('dbPlayerFilters').hidden=true;$('dbOpponent').value='';$('dbPlayerOutcome').value='';$('dbPositionPlayer').checked=false;$('officialPrev').disabled=$('officialNext').disabled=true;$('officialCount').textContent=''}
  async function findPlayers(){
@@ -1048,7 +1175,8 @@ CaissaLab();
  const oldSource=$('dbCollection').onchange;$('dbCollection').onchange=()=>{if(selectedPlayer){clearPlayer()}clearEvent();oldSource()};
  $('catPlayer').previousElementSibling.textContent='Jogador selecionado (nome registrado no PGN)';
  $('catPlayer').readOnly=true;
- const gameControls=el('div','','db-game-controls');gameControls.innerHTML='<label for="dbGameSort">Ordenar partidas</label><select id="dbGameSort"><option value="recent">Mais recentes</option><option value="oldest">Mais antigas</option><option value="rating">Maior Elo de ambos</option><option value="imported">Últimas importadas</option></select>';
+ const gameControls=el('div','','db-game-controls');
+ const sortField=el('div','','db-filter-field');sortField.innerHTML='<label for="dbGameSort">Ordenar partidas</label><select id="dbGameSort"><option value="recent">Mais recentes</option><option value="oldest">Mais antigas</option><option value="rating">Maior Elo de ambos</option><option value="imported">Últimas importadas</option></select>';
  const playerControls=el('div','','db-player-filters');playerControls.id='dbPlayerFilters';playerControls.hidden=true;playerControls.innerHTML='<label for="dbOpponent">Adversário</label><input id="dbOpponent" type="search" placeholder="Ex.: Nakamura"><label for="dbPlayerOutcome">Resultado do jogador</label><select id="dbPlayerOutcome"><option value="">Todos</option><option value="win">Vitórias</option><option value="draw">Empates</option><option value="loss">Derrotas</option></select><button id="dbOpponentApply">Aplicar</button>';
  const studyLabel=el('label','Estado do estudo');studyLabel.htmlFor='dbStudyFilter';const study=el('select');study.id='dbStudyFilter';for(const [value,label] of [['','Todas'],['analyzed','Com análise salva'],['annotated','Com anotações'],['unreviewed','Sem análise nem anotações']]){const o=el('option',label);o.value=value;study.append(o)}study.onchange=()=>{offset=0;search()};
  const selectedExport=new Set(),exportButton=el('button','Exportar selecionadas (0)'),selectAll=el('button','Selecionar página');exportButton.id='dbExportPGN';exportButton.type=selectAll.type='button';exportButton.disabled=true;
@@ -1061,7 +1189,14 @@ CaissaLab();
  bulkFold.append(fromLabel,exportRange,countLabel,exportSize,bulkExport,exportStatus);
  bulkExport.onclick=()=>{if(!exportQuery||!exportTotal)return;const start=Number(exportRange.value),size=Number(exportSize.value);if(!Number.isInteger(start)||start<1||start>exportTotal||!Number.isInteger(size)||size<1||size>50000){exportStatus.textContent='Informe um intervalo válido.';return}const count=Math.min(size,exportTotal-start+1);if(!confirm('Exportar até '+count.toLocaleString('pt-BR')+' partidas da última pesquisa?'))return;const params=new URLSearchParams(exportQuery);params.set('export_offset',String(start-1));params.set('export_count',String(count));const link=el('a');link.href='/api/library/export?'+params;link.download='caissa-partidas-filtradas.pgn';link.click();exportStatus.textContent='Solicitação enviada. Confira o download do navegador ou aplicativo; o arquivo pode levar algum tempo para ser preparado.'};
  const exportTools=el('div','','tools');exportTools.append(selectAll,exportButton,bulkFold);
- gameControls.append(studyLabel,study,playerControls,exportTools);$('officialCount').before(gameControls);
+ const studyField=el('div','','db-filter-field');studyField.append(studyLabel,study);
+ const sortAndStudy=el('div','','db-filter-pair');sortAndStudy.append(sortField,studyField);
+ gameControls.append(sortAndStudy,playerControls,exportTools);
+ const pagination=el('div','','db-pagination');
+ const oldPagination=$('officialPrev').parentElement;
+ pagination.append($('officialPrev'),$('officialNext'));oldPagination.remove();
+ const resultBar=el('div','','db-result-bar');$('officialCount').before(resultBar);
+ resultBar.append($('officialCount'),pagination);resultBar.before(gameControls);
  $('dbGameSort').onchange=$('dbPlayerOutcome').onchange=$('dbOpponentApply').onclick=()=>{offset=0;search()};
  $('dbOpponent').addEventListener('keydown',e=>{if(e.key==='Enter'){offset=0;search()}});
  const backLibrary=el('button','← Voltar aos resultados da biblioteca');backLibrary.id='dbReviewBack';backLibrary.hidden=true;$('reviewStatus').before(backLibrary);
@@ -1078,13 +1213,14 @@ CaissaLab();
  const filterNodes=Array.from(cat.children).slice(1,6);
  const filters=fold('Filtros avançados',filterNodes);filters.append(paceLabel,paceSelect);const distinctLabel=el('label','','check'),distinct=el('input');distinct.id='dbDistinct';distinct.type='checkbox';distinct.checked=true;distinct.onchange=()=>{offset=0;search()};distinctLabel.append(distinct,document.createTextNode(' Agrupar possíveis duplicatas (mesma linha, jogadores e data completa)'));filters.append(distinctLabel,el('small','Agrupamento aplicado à pesquisa filtrada para evitar varrer milhões de registros na página inicial. Preserva as fontes e prioriza estudos salvos; partidas sem índice ou data completa continuam separadas.','muted'));
 
- const eventPanel=el('div','','db-game-controls');eventPanel.innerHTML='<label for="dbEventText">Torneio / campeonato</label><input id="dbEventText" type="search" placeholder="Ex.: Candidates, World Championship"><label for="dbYear">Ano exato</label><input id="dbYear" type="number" min="1000" max="9999" placeholder="Ex.: 2026"><button id="dbFindEvents" type="button">Encontrar torneios</button><select id="dbEventExact" aria-label="Selecionar torneio encontrado"><option value="">Todos os torneios correspondentes</option></select><p id="dbEventStatus" role="status" class="muted"></p><button id="dbApplyEvent" type="button">Aplicar torneio e ano</button>';
+ const eventPanel=el('div','','db-game-controls');
+ eventPanel.innerHTML='<div class="db-filter-pair db-event-pair"><div class="db-filter-field"><label for="dbEventText">Torneio</label><input id="dbEventText" type="search" placeholder="Ex.: Candidates"></div><div class="db-filter-field"><label for="dbYear">Ano</label><input id="dbYear" type="number" min="1000" max="9999" placeholder="Ex.: 2026"></div></div><div class="tools"><button id="dbApplyEvent" type="button">Filtrar torneio e ano</button><button id="dbFindEvents" type="button">Listar torneios</button></div><select id="dbEventExact" aria-label="Selecionar torneio encontrado" hidden><option value="">Todos os torneios correspondentes</option></select><p id="dbEventStatus" role="status" class="muted"></p>';
 
  results.append(eventPanel);
  let eventSerial=0;
- function clearEvent(){eventSerial++;$('dbEventExact').replaceChildren(new Option('Todos os torneios correspondentes',''));$('dbEventStatus').textContent=''}
+ function clearEvent(){eventSerial++;$('dbEventExact').hidden=true;$('dbEventExact').replaceChildren(new Option('Todos os torneios correspondentes',''));$('dbEventStatus').textContent=''}
  $('dbEventText').oninput=$('dbYear').oninput=clearEvent;
- $('dbFindEvents').onclick=async()=>{const token=++eventSerial,term=$('dbEventText').value.trim(),year=$('dbYear').value;if(term.length<2&&!year){$('dbEventStatus').textContent='Informe pelo menos duas letras ou um ano.';return}try{$('dbEventStatus').textContent='Consultando torneios locais…';const d=await api('/api/library/events?'+new URLSearchParams({q:term,year,folder}));if(token!==eventSerial)return;const select=$('dbEventExact');select.replaceChildren(new Option('Todos os torneios correspondentes',''));for(const r of d.rows){const o=new Option(r.event+' · '+r.year+' · '+r.games.toLocaleString('pt-BR')+' partidas',r.event);o.dataset.year=/^\d{4}$/.test(r.year)?r.year:'';select.append(o)}$('dbEventStatus').textContent=(d.complete?'':'Catálogo em construção · resultados parciais. ')+(d.rows.length?'Até 50 resultados. Escolha um torneio para filtrar.':'Nenhum torneio correspondente indexado.')}catch(e){if(token===eventSerial)$('dbEventStatus').textContent=e.message}};
+ $('dbFindEvents').onclick=async()=>{const token=++eventSerial,term=$('dbEventText').value.trim(),year=$('dbYear').value;if(term.length<2&&!year){$('dbEventStatus').textContent='Informe pelo menos duas letras ou um ano.';return}try{$('dbEventStatus').textContent='Consultando torneios locais…';const d=await api('/api/library/events?'+new URLSearchParams({q:term,year,folder}));if(token!==eventSerial)return;const select=$('dbEventExact');select.hidden=!d.rows.length;select.replaceChildren(new Option('Todos os torneios correspondentes',''));for(const r of d.rows){const o=new Option(r.event+' · '+r.year+' · '+r.games.toLocaleString('pt-BR')+' partidas',r.event);o.dataset.year=/^\d{4}$/.test(r.year)?r.year:'';select.append(o)}$('dbEventStatus').textContent=(d.complete?'':'Catálogo em construção · resultados parciais. ')+(d.rows.length?'Até 50 resultados. Escolha um torneio para filtrar.':'Nenhum torneio correspondente indexado.')}catch(e){if(token===eventSerial)$('dbEventStatus').textContent=e.message}};
  $('dbEventExact').onchange=()=>{const o=$('dbEventExact').selectedOptions[0];if(o?.dataset.year)$('dbYear').value=o.dataset.year;offset=0;search()};
  $('dbApplyEvent').onclick=()=>{offset=0;search()};
  for(const id of ['dbEventText','dbYear'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('dbApplyEvent').click()}});
@@ -1092,7 +1228,7 @@ CaissaLab();
  filters.append(extraFilters);
  const quick=el('div','','db-quick');quick.append($('catFilter'),$('catStats'),$('catCollections'));
  const reset=el('button','Limpar filtros');reset.onclick=()=>{clearPlayer();$('dbStudyFilter').value='';paceSelect.value='';for(const k of ['catFrom','catTo','catRating','catEco','catPlayer','catCollection','officialSearch','dbEventText','dbYear','dbMonth','dbRound','dbOpeningName'])$(k).value='';clearEvent();$('catColor').value='all';$('catResult').value='';offset=0;search()};quick.append(reset);
- results.insertBefore(filters,$('officialCount'));results.insertBefore(eventPanel,filters);filters.append(quick);
+ results.insertBefore(filters,resultBar);results.insertBefore(eventPanel,filters);filters.append(quick);
  results.querySelector('h3').textContent='Pesquisar partidas';
  const cover=el('div','','db-coverage');cover.id='dbCoverage';cover.append(el('small','Consultando cobertura local…','muted'));const coverageButton=el('button','Gerenciar acervo');coverageButton.type='button';coverageButton.onclick=()=>dbSelect('storage');const coverageWrap=el('div','','db-coverage-wrap');coverageWrap.append(cover,coverageButton);results.prepend(coverageWrap);
  const feedback=el('div','','db-feedback');feedback.append($('catStatus'),$('catRows'));
@@ -1129,7 +1265,7 @@ CaissaLab();
  async function diskUpdate(){try{const d=await api('/api/library/disk');if(!reserveLoaded){reserveInput.value=d.reserve_gib;reserveLoaded=true}diskInfo.textContent=d.path+' · '+diskSize(d.bytes+d.wal_bytes)+' usados · '+diskSize(d.free)+' livres';const m=d.move||{};moveCancel.disabled=m.phase!=='pending';moveStatus.textContent=m.phase==='pending'?'Transferência preparada para '+m.directory+'. Feche e reabra pelo iniciador.':m.message||'';const a=d.audit||{};integrityButton.disabled=a.phase==='running';integrityStatus.textContent=(a.message||'')+(a.page_bytes?' · '+diskSize(a.reusable_bytes)+' reutilizáveis internamente de '+diskSize(a.page_bytes):'')+(a.issues?.length?' · '+a.issues.join(' / '):'');const b=d.backup;diskStart.disabled=compactButton.disabled=b.phase==='running';diskStatus.textContent=b.message+(b.path?' '+b.path:'')+(b.bytes?' · '+diskSize(b.bytes):'');if(diskTimer)clearTimeout(diskTimer);diskTimer=b.phase==='running'||a.phase==='running'?setTimeout(diskUpdate,1500):null}catch(e){diskStatus.textContent=e.message;diskStart.disabled=false}}
  diskRefresh.onclick=diskUpdate;diskStart.onclick=async()=>{if(!diskPath.value.trim()){diskStatus.textContent='Informe a pasta de destino.';return}if(!confirm('Copiar a biblioteca para esta pasta? Mantenha o disco conectado e o Caissa aberto até concluir.'))return;diskStart.disabled=true;try{await api('/api/library/external-backup',{directory:diskPath.value.trim(),confirm:true});await diskUpdate()}catch(e){diskStatus.textContent=e.message;diskStart.disabled=false}};
  panes.storage.append(diskPanel);diskUpdate();
- function sourceState(id,state,label){const d=$(id);if(!d)return;const old=d.dataset.resourceState;d.dataset.resourceState=state;const out=d.querySelector('.source-state');if(out.textContent!==label)out.textContent=label;if(state==='active'&&old!==state)d.open=true;else if(state==='ready'&&old==='active')d.open=false}
+ function sourceState(id,state,label,autoCollapse=true){const d=$(id);if(!d)return;const old=d.dataset.resourceState;d.dataset.resourceState=state;const out=d.querySelector('.source-state');if(out.textContent!==label)out.textContent=label;if(state==='active'&&old!==state)d.open=true;else if(autoCollapse&&state==='ready'&&old==='active')d.open=false}
 
  // The search and explorer share the FEN; player filters remain in the game search.
  extra.querySelector('h3').textContent='Encontrar uma posição';
@@ -1177,7 +1313,7 @@ CaissaLab();
  const typeHint=el('p','A posição exata inclui lado a jogar, roque e en passant. Para comparar apenas a colocação das peças, escolha Disposição das peças.','muted');$('catMode').after(typeHint);
  const prep=el('p','Para preparar um adversário, use os filtros de jogador e cor em Partidas.','muted');explorer.prepend(prep);
  panes.live.append(live);
- function dbSelect(key,scroll=true){for(const [k,p] of Object.entries(panes)){p.hidden=k!==key;tabButtons[k].setAttribute('aria-pressed',String(k===key))}if(key==='games')results.insertBefore(feedback,$('officialCount'));else if(key!=='live')panes[key].append(feedback);if(scroll)$('content').scrollTop=0}
+ function dbSelect(key,scroll=true){for(const [k,p] of Object.entries(panes)){p.hidden=k!==key;tabButtons[k].setAttribute('aria-pressed',String(k===key))}if(key==='games')results.insertBefore(feedback,resultBar);else if(key!=='live')panes[key].append(feedback);if(scroll)$('content').scrollTop=0;if(key==='storage'&&scroll)void syncStatus()}
  dbSelect('games',false);
  const oldFind=findPos.onclick;findPos.onclick=()=>{dbSelect('positions',false);oldFind()};
  const oldAdaptive=$('catAdaptive').onclick;$('catAdaptive').onclick=()=>{dbSelect('positions',false);oldAdaptive()};
@@ -1186,7 +1322,12 @@ CaissaLab();
  for(const item of [personal,bulkBox]){const d=el('details','','db-fold db-review-fold');d.append(el('summary',item.querySelector('h3').textContent));item.before(d);d.append(item);item.querySelector('h3').remove()}
  const originalDbShow=showPage;showPage=function(name){originalDbShow(name);if(name==='database'&&Object.values(panes).every(p=>p.hidden))dbSelect('games',false)};
 
- setInterval(()=>{if(!page.hidden)syncStatus()},15000);
+ let monthlyIdleTicks=0;
+ setInterval(()=>{
+  if(page.hidden)return;
+  monthlyIdleTicks++;
+  if(monthlyIdleTicks>=6||(!panes.storage.hidden&&previousMonthly?.phase==='running')){monthlyIdleTicks=0;void syncStatus()}
+ },2500);
 })();
 
 showPage(location.hash.slice(1));bootProfile();status();setInterval(status,3000);setInterval(updateStats,60000);setInterval(flushProfile,4000);

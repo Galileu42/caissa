@@ -747,3 +747,24 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 #officialGames .chesscom-desc strong,#dbPositionRows .chesscom-desc strong{font-size:14px;line-height:1.35;overflow-wrap:anywhere}
 #officialGames .chesscom-desc small,#dbPositionRows .chesscom-desc small{font-size:12px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
 #histPack{margin-top:6px}
+
+
+.db-search-line,.db-filter-pair,.db-filter-field{display:grid;gap:8px;min-width:0}
+.db-search-line{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+.db-filter-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.db-event-pair{grid-template-columns:minmax(0,2fr) minmax(6rem,1fr)}
+.db-search-line input,.db-filter-field :is(input,select){width:100%;min-width:0;margin:0}
+.db-filter-field label{margin:0}
+.db-result-bar,.db-pagination{display:flex;gap:8px;align-items:center}
+.db-result-bar{justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--line);padding:10px 0}
+.db-result-bar p{margin:0}
+#dbEventStatus:empty,#dbMonthStatus:empty{display:none}
+.db-month-picker{margin-top:10px}
+.db-month-list{display:grid;gap:4px;margin:8px 0}
+.db-month-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:8px;min-height:38px;padding:0 8px;border:1px solid var(--line);border-radius:8px}
+.db-month-row input{width:18px;height:18px;margin:0}
+@media(max-width:550px){
+ .db-search-line{grid-template-columns:minmax(0,1fr)}
+ .db-search-line button{justify-self:start}
+ .db-selected-player{flex-wrap:wrap}
+}
