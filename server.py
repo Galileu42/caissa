@@ -1413,12 +1413,14 @@ def historic_run(use_pack=False):
         parser=broadcast_parser();dest=DATA/'figshare-4276523-v1.zip'
         historic_progress(phase='download',message='Baixando acervo de 1783–2009…',total_bytes=meta['size'])
         try:historic_download(meta,dest)
+        except InterruptedError:raise
         except (OSError,ValueError) as exc:
             if use_pack:raise
             # Only fall back for this exact public, verified historical edition.
             if meta['size']!=870891090 or meta['md5']!='90bed9e33640e7eab354a40dfd1eddb8' or shutil.disk_usage(DATA).free<10*1024**3:raise
             historic_progress(message='Fonte original indisponível; tentando pacote ZIP do Caissa…',bytes=0)
             try:historic_download(dict(meta,url=HIST_PACK_URL),dest)
+            except InterruptedError:raise
             except Exception as backup:
                 raise ValueError('Fonte original: '+str(exc)+'; pacote opcional: '+str(backup)) from backup
         historic_progress(phase='import',message='Validando PGNs e importando partidas anteriores a 2020…',bytes=meta['size'])
@@ -2200,7 +2202,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause','/api/broadcast/historic/pack'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 self.rfile.read(size)
-                return self.reply(historic_start(self.path.endswith('/pack')) if self.path.endswith('/start') else historic_pause())
+                return self.reply(historic_pause() if self.path.endswith('/pause') else historic_start(self.path.endswith('/pack')))
             if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
                 if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
