@@ -96,3 +96,11 @@ console.log('Nested PGN import/export and strategic features OK');}
  const p=C.parse(start),m=C.legal(p).find(m=>C.key(m)==='e2e4');a.match(T.openingComment(C,p,m),/centro|centrais/);
  console.log('All 3865 opening reference lines legal; all 500 ECO codes; search and commentary OK');
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const rows=[{name:'Italian',side:1,moves:['e2e4','e7e5','g1f3']},{name:'Sicilian',side:-1,moves:['e2e4','c7c5']}];
+ const back=T.repertoireImport(C,T.repertoirePGN(C,rows,start),start,1);
+ a.deepEqual(back.map(({name,side,moves})=>({name,side,moves})),rows);
+ const h=Array.from({length:6},(_,i)=>({ok:i<2,puzzle:{themes:'fork fork pin'}}));a.equal(T.skillReport(h)[0].n,6);a.equal(T.skillReport(h)[0].accuracy,33);
+ console.log('Repertoire PGN roundtrip and skill diagnostics OK');
+}

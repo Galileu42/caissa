@@ -680,6 +680,49 @@ def library_search_name(name):
     import unicodedata
     return catalogue_name(''.join(ch for ch in unicodedata.normalize('NFKD',name) if not unicodedata.combining(ch)))
 
+def library_fide_schema(c):
+    c.execute('CREATE TABLE IF NOT EXISTS catalogue_fide(game_id INTEGER PRIMARY KEY, white_id TEXT NOT NULL, black_id TEXT NOT NULL)')
+    c.execute('CREATE INDEX IF NOT EXISTS fide_white ON catalogue_fide(white_id,game_id)')
+    c.execute('CREATE INDEX IF NOT EXISTS fide_black ON catalogue_fide(black_id,game_id)')
+
+def library_fide_id(value):
+    return value if isinstance(value,str) and re.fullmatch(r'[1-9][0-9]{2,11}',value) else ''
+
+def library_fide_batch(parser,limit=200):
+    with closing(game_library_conn()) as c:
+        library_fide_schema(c)
+        rows=c.execute('SELECT g.id,g.pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+    batch=[]
+    for row in rows:
+        h=parser.read_headers(io.StringIO(row['pgn'])) or {}
+        batch.append((row['id'],library_fide_id(h.get('WhiteFideId') or h.get('WhiteFIDEId')),library_fide_id(h.get('BlackFideId') or h.get('BlackFIDEId'))))
+    if batch:
+        with closing(game_library_conn()) as c:
+            with c:
+                library_fide_schema(c)
+                c.executemany('INSERT OR IGNORE INTO catalogue_fide VALUES(?,?,?)',batch)
+    return len(batch)
+
+def library_fide_players(q):
+    term=q.get('q',[''])[0][:200]
+    terms=library_search_name(term).split()[:8]
+    if not terms:return {'rows':[],'scope':'IDs declarados nos PGNs locais'}
+    folder=q.get('folder',[''])[0][:80]
+    with closing(game_library_conn()) as c:
+        library_fide_schema(c)
+        c.create_function('player_name',1,library_search_name,deterministic=True)
+        source=' AND g.folder=?' if folder else ''
+        args=[folder] if folder else []
+        match='id=?' if library_fide_id(term) else ' AND '.join('instr(player_name(name),?)>0' for _ in terms)
+        sql="""WITH players AS (
+          SELECT f.white_id id,g.white name,g.date FROM catalogue_fide f JOIN games g ON g.id=f.game_id WHERE f.white_id<>''"""+source+"""
+          UNION ALL SELECT f.black_id id,g.black name,g.date FROM catalogue_fide f JOIN games g ON g.id=f.game_id WHERE f.black_id<>''"""+source+"""
+        ), candidates AS (SELECT DISTINCT id FROM players WHERE """+match+""")
+        SELECT p.id,MIN(p.name) name,COUNT(*) games,MIN(p.date) first,MAX(p.date) last
+        FROM players p JOIN candidates c ON c.id=p.id GROUP BY p.id ORDER BY games DESC,p.id LIMIT 40"""
+        rows=[dict(r) for r in c.execute(sql,args+args+([term] if library_fide_id(term) else terms))]
+    return {'rows':rows,'scope':'IDs declarados nos PGNs locais; não validados no cadastro FIDE.'}
+
 def library_players(q):
     """Discover distinct recorded player names before selecting their games."""
     terms=library_search_name(q.get('q',[''])[0][:200]).split()[:8]
@@ -724,9 +767,13 @@ def library_query(q):
         value=q.get(key,[''])[0][:20]
         if value:where.append(column+'=?');args.append(value)
     player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
-    exact=q.get('player_exact',[''])[0][:200]
+    exact=q.get('player_exact',[''])[0][:200];fide=q.get('fide',[''])[0]
+    if fide and not library_fide_id(fide):raise ValueError('ID FIDE inválido')
     if color not in ('all','white','black'):raise ValueError('Cor inválida')
-    if exact:
+    if fide:
+        expr={'white':'f.white_id=?','black':'f.black_id=?','all':'(f.white_id=? OR f.black_id=?)'}[color]
+        where.append(expr);args.extend([fide]*(2 if color=='all' else 1))
+    elif exact:
         expr={'white':'g.white=?','black':'g.black=?','all':'(g.white=? OR g.black=?)'}[color]
         where.append(expr);args.extend([exact]*(2 if color=='all' else 1))
     elif player:
@@ -738,11 +785,11 @@ def library_query(q):
     outcome=q.get('outcome',[''])[0]
     if outcome not in ('','win','draw','loss'):raise ValueError('Resultado inválido')
     if opponent or outcome:
-        if not exact:raise ValueError('Selecione um jogador para filtrar adversário ou resultado pessoal')
+        if not exact and not fide:raise ValueError('Selecione um jogador para filtrar adversário ou resultado pessoal')
         branches=[];branch_args=[]
         for own,other,win,loss in [('white','black','1-0','0-1'),('black','white','0-1','1-0')]:
             if color not in ('all',own):continue
-            parts=['g.'+own+'=?'];branch_args.append(exact)
+            parts=[('f.'+own+'_id' if fide else 'g.'+own)+'=?'];branch_args.append(fide or exact)
             for term in library_search_name(opponent).split()[:8]:
                 parts.append('instr(player_name(g.'+other+'),?)>0');branch_args.append(term)
             if outcome:
@@ -757,9 +804,10 @@ def library_query(q):
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
         c.create_function('player_name',1,library_search_name,deterministic=True)
-        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id'
+        library_fide_schema(c)
+        base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id'
         total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders}
 
@@ -1261,16 +1309,18 @@ def library_positions(body):
     if mode not in ('exact','pawns','material','pieces'):raise ValueError('Modo inválido')
     cursor=body.get('cursor',0);q=body.get('q','')
     if type(cursor) is not int or not 0<=cursor<=2**63-1 or not isinstance(q,str) or len(q)>200:raise ValueError('Filtro inválido')
-    folder=body.get('folder','');player=body.get('player','')
-    if not isinstance(folder,str) or len(folder)>80 or not isinstance(player,str) or len(player)>200:raise ValueError('Filtro inválido')
+    folder=body.get('folder','');player=body.get('player','');fide=body.get('fide','')
+    if not isinstance(folder,str) or len(folder)>80 or not isinstance(player,str) or len(player)>200 or (fide and not library_fide_id(fide)):raise ValueError('Filtro inválido')
+    if fide:player=''
     target=catalogue_pattern(board,mode);matches=[];scanned=0
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
+        library_fide_schema(c)
         if mode=='exact' and body.get('indexed') is True:
-            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR g.folder=?) AND (?='' OR g.white=? OR g.black=?) AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,folder,folder,player,player,player,q,q,q,q)).fetchall()
+            rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR g.folder=?) AND (?='' OR g.white=? OR g.black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
             matches=[dict(r) for r in rows[:200]]
             return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
-        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR folder=?) AND (?='' OR white=? OR black=?) AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,folder,folder,player,player,player,q,q,q,q)).fetchall()
+        rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR folder=?) AND (?='' OR white=? OR black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=games.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
     parser=broadcast_parser()
     for row in rows[:200]:
         cursor=row['id'];scanned+=1
@@ -1581,12 +1631,15 @@ def catalogue_loop():
             if shutil.disk_usage(DATA).free<2*1024**3:raise ValueError('Indexação pausada: menos de 2 GiB livres')
             with closing(game_library_conn()) as c:
                 catalogue_schema(c)
-                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_meta),0) LIMIT 1').fetchone()
+                library_fide_schema(c)
+                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()
+                identities=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) LIMIT 1').fetchone()
             enabled=catalogue_enabled()
-            if pending or enabled:
+            if pending or enabled or identities:
                 parser=broadcast_parser()
                 n=catalogue_batch(parser,False) if pending else 0
                 p=catalogue_batch(parser,True,25) if enabled else 0
+                n+=library_fide_batch(parser) if identities else 0
             else:n=p=0
             with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
             CAT_WAKE.wait(.5 if n or p else 30)
@@ -1723,7 +1776,7 @@ CAT_BACKUP_LOCK=threading.Lock()
 def catalogue_coverage():
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=c.execute("""SELECT CASE WHEN lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' THEN 'Candidatos' ELSE 'Mundiais' END category,COALESCE(m.year,0) year,COUNT(*) games FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id WHERE g.folder IN """+CAT_SQL+""" AND (lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' OR lower(g.event) LIKE '%world chess champ%' OR lower(g.event) LIKE '%world champ%' OR lower(g.event) LIKE '%w ch%' OR lower(g.event) LIKE '%wch%' OR lower(g.event) LIKE '%campeonato mundial%') GROUP BY 1,2 ORDER BY 1,2""").fetchall()
+        rows=c.execute("""SELECT CASE WHEN lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' THEN 'Candidatos' ELSE 'Mundiais' END category,COALESCE(m.year,CASE WHEN substr(g.date,1,4) GLOB '[1-9][0-9][0-9][0-9]' THEN CAST(substr(g.date,1,4) AS INTEGER) ELSE 0 END) year,COUNT(*) games FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id WHERE g.folder IN """+CAT_SQL+""" AND (lower(g.event) LIKE '%candidate%' OR lower(g.event) LIKE '%candidato%' OR lower(g.event) LIKE '%world chess champ%' OR lower(g.event) LIKE '%world champ%' OR lower(g.event) LIKE '%w ch%' OR lower(g.event) LIKE '%wch%' OR lower(g.event) LIKE '%campeonato mundial%') GROUP BY 1,2 ORDER BY 1,2""").fetchall()
     return {'rows':[dict(x) for x in rows],'scope':'Estimativa por nome do evento no PGN; inclui possíveis variantes, rápidas e femininos. Não comprova cobertura oficial integral.'}
 
 def catalogue_expected(line):
@@ -1890,6 +1943,7 @@ class Handler(BaseHTTPRequestHandler):
                 from launcher import startup_shortcut
                 return self.reply(startup_shortcut())
             if u.path=='/api/broadcast/status':return self.reply(broadcast_status())
+            if u.path=='/api/library/fide':return self.reply(library_fide_players(parse_qs(u.query)))
             if u.path=='/api/library/players':return self.reply(library_players(parse_qs(u.query)))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))

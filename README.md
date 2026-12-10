@@ -857,3 +857,8 @@ O coletor local está ativado por padrão quando o servidor é iniciado normalme
 
 ### Melhorias de confiabilidade da biblioteca local
 O banco de partidas usa SQLite WAL e transações de até 100 registros, com interpretação PGN fora das transações de escrita. A importação verifica espaço livre e preserva os lotes confirmados. O backup diário de estudos é renovado a cada hora e pode ser recuperado pela interface sem substituir estudos existentes. O backup integral continua opcional. A proteção local não substitui uma cópia em outro disco. A indexação e as importações reais de milhões de registros precisam ser aferidas no equipamento de destino.
+
+### CAISSA 1.21 — Identidade, repertório e diagnóstico
+- Índice incremental dos IDs FIDE declarados nos PGNs (WhiteFideId/BlackFideId), com busca por nome ou ID, agrupamento de aliases somente pelo mesmo ID e separação dos homônimos com IDs distintos. Não consulta nem certifica o cadastro FIDE; registros sem ID continuam agrupados por nome e podem conter homônimos. O perfil agregado por ID permanece pendente.
+- Importação/exportação PGN do repertório (linha principal, até 100 linhas, preservação da cor por CaissaSide, sem duplicar sequências iguais). Diagnóstico por tema nas últimas 500 tentativas, com mínimo de cinco e atalho para configurar o treinamento.
+- Correção da fila de metadados para registros recuperados abaixo do maior ID, cobertura por ano mesmo antes da indexação e navegação da árvore de estudos a partir de qualquer posição da partida.

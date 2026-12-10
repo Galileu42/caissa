@@ -229,6 +229,23 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({**query,'sort':['recent']})['rows'][0]['date'],'2026.12.01')
         self.assertEqual(sum(r['games'] for r in server.catalogue_status()['sources']),2)
 
+    def test_fide_identity_preserves_homonyms(self):
+        one=PGN.replace('[White "Alice"]','[White "Same Name"]\n[WhiteFideId "123456"]')
+        two=PGN.replace('[White "Alice"]','[White "Same Name"]\n[WhiteFideId "654321"]').replace('2026.12.01','2025.12.01')
+        three=PGN.replace('[White "Alice"]','[White "Alias, Player"]\n[WhiteFideId "123456"]').replace('2026.12.01','2024.12.01')
+        server.broadcast_import_stream(io.StringIO(one+'\n\n'+two+'\n\n'+three),None,None,chess.pgn)
+        self.assertEqual(server.library_fide_batch(chess.pgn),3)
+        self.assertEqual(server.library_fide_batch(chess.pgn),0)
+        rows=server.library_fide_players({'q':['Same Name']})['rows']
+        self.assertEqual({r['id'] for r in rows},{'123456','654321'})
+        self.assertEqual(server.library_query({'fide':['123456']})['total'],2)
+        self.assertEqual(server.library_query({'fide':['654321']})['total'],1)
+        self.assertEqual(server.library_fide_players({'q':['123456']})['rows'][0]['games'],2)
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            board=chess.Board()
+            board.push_san('e4')
+            self.assertEqual(len(server.library_positions({'fen':board.fen(),'fide':'654321'})['rows']),1)
+
     def test_catalogue_saved_analysis_and_backup(self):
         import json
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)

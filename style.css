@@ -645,3 +645,7 @@ body.lab-focus .shell>main{max-width:1400px}
 .db-game-side{font-size:20px;flex:none}
 #dbReviewBack{margin:6px 0}
 @media(max-width:550px){.db-coverage-wrap{align-items:flex-start;flex-direction:column}.db-player-filters{display:flex;flex-direction:column;align-items:stretch}.db-coverage-wrap button{width:100%}}
+
+.skill-priority-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line);padding:9px 0}
+.skill-priority-row>div{display:grid;gap:4px;min-width:0}
+.skill-priority-row button{flex:none}

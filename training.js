@@ -799,3 +799,40 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const priorExit=$('analysisExit').onclick;$('analysisExit').onclick=()=>{priorExit();sync()};
  sync();
 });
+
+// Portable repertoire files and transparent skill diagnostics.
+(function(root){
+ const T=root.Training;
+ T.repertoirePGN=function(C,entries,start){
+  return entries.map(e=>{
+   const game=T.tacticalReviewPGN(C,start,e.moves);
+   const name=String(e.name||'Repertório').replace(/[\\"\r\n]/g,' ').slice(0,120);
+   return '[Event "'+name+'"]\n[CaissaSide "'+(e.side===-1?'black':'white')+'"]\n[Result "*"]\n'+game;
+  }).join('\n\n');
+ };
+ T.repertoireImport=function(C,raw,start,side){
+  if(typeof raw!=='string'||raw.length>250000)throw Error('PGN excede 250 mil caracteres');
+  const blocks=raw.trim().split(/\n\s*\n(?=\[Event\s)/);
+  if(blocks.length>100)throw Error('Limite de 100 linhas por arquivo');
+  return blocks.map(block=>{const g=T.parseReviewPGN(block,C,start);if(!g.moves.length||C.fen(g.positions[0])!==start)throw Error('Cada linha precisa partir da posição inicial e conter lances legais.');return {name:String(g.tags.Event||'Linha importada').slice(0,120),side:g.tags.CaissaSide==='black'?-1:g.tags.CaissaSide==='white'?1:side,moves:g.moves.map(m=>m.uci),due:0,streak:0}});
+ };
+ T.skillReport=function(history){
+  const counts=new Map();
+  for(const h of history.slice(-500)){if(h.rated===false||!h.puzzle)continue;for(const tag of new Set(String(h.puzzle.themes||'').split(/\s+/).filter(Boolean))){const x=counts.get(tag)||{tag,n:0,ok:0};x.n++;x.ok+=Number(!!h.ok);counts.set(tag,x)}}
+  return [...counts.values()].filter(x=>x.n>=5).map(x=>({...x,accuracy:Math.round(100*x.ok/x.n),priority:(x.n-x.ok+2)/(x.n+4)})).sort((a,b)=>b.priority-a.priority||b.n-a.n||a.tag.localeCompare(b.tag));
+ };
+})(typeof window!=='undefined'?window:globalThis);
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const repertoire=$('openingRepertoire');if(!repertoire)return;
+ const tools=el('details','','opening-manual');tools.append(el('summary','Importar / exportar repertório PGN'));
+ const input=el('input');input.type='file';input.accept='.pgn';input.id='repertoirePGNFile';
+ const side=el('select');for(const [value,name] of [[1,'Brancas'],[-1,'Pretas']]){const o=el('option',name);o.value=String(value);side.append(o)}
+ const status=el('p','','muted');status.id='repertoirePGNStatus';
+ const load=el('button','Importar PGN'),download=el('button','Exportar repertório');load.type=download.type='button';
+ load.onclick=async()=>{try{const f=input.files[0];if(!f||f.size>250000)throw Error('Escolha um PGN de até 250 KB.');const a=academyData(),rows=Training.repertoireImport(C,await f.text(),START_FEN,Number(side.value)),seen=new Set(a.repertoire.map(e=>e.side+':'+e.moves.join(' '))),added=[];for(const r of rows){const key=r.side+':'+r.moves.join(' ');if(seen.has(key))continue;seen.add(key);added.push(r)}if(a.repertoire.length+added.length>100)throw Error('Limite de 100 linhas no repertório.');a.repertoire.push(...added.map((r,i)=>({...r,id:Date.now()+'-'+i})));save();academyRender();status.textContent=added.length+' linhas importadas · '+(rows.length-added.length)+' duplicadas ignoradas.'}catch(e){status.textContent=e.message}};
+ download.onclick=()=>{try{const raw=Training.repertoirePGN(C,academyData().repertoire,START_FEN);if(!raw)throw Error('Repertório vazio.');const url=URL.createObjectURL(new Blob([raw],{type:'application/x-chess-pgn'})),a=el('a');a.href=url;a.download='caissa-repertorio.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='PGN preparado.'}catch(e){status.textContent=e.message}};
+ tools.append(el('p','A cor padrão vale para arquivos sem a tag CaissaSide. Uma linha principal por partida.','muted'),side,input,load,download,status);repertoire.prepend(tools);
+ const panel=el('div','','storage-location');panel.id='academyWeaknessReport';$('academySkills').after(panel);
+ function report(){panel.replaceChildren(el('h3','Prioridades de treinamento'),el('p','Últimas 500 tentativas avaliadas · mínimo de 5 por tema.','muted'));const rows=Training.skillReport(stats.history).filter(r=>labels[r.tag]&&!['master','masterVsMaster','superGM'].includes(r.tag)).slice(0,5);if(!rows.length){panel.append(el('p','Resolva mais exercícios para receber sugestões.'));return}for(const r of rows){const line=el('div','','skill-priority-row'),info=el('div');info.append(el('strong',themeName(r.tag)),el('small',r.accuracy+'% · '+r.ok+'/'+r.n+' sem ajuda','muted'));const b=el('button','Treinar');b.type='button';b.onclick=()=>{selected.clear();selected.add(r.tag);selectedChips();showPage('train');selectTrainingTab('filters');$('configMsg').textContent='Tema recomendado: '+themeName(r.tag)+'. Escolha a quantidade e inicie.'};line.append(info,b);panel.append(line)}}
+ const oldRender=academyRender;academyRender=function(){oldRender();report()};report();
+});
