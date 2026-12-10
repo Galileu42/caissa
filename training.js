@@ -1101,4 +1101,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  }
 });
 
+
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const hint=$('reviewBoardHint');if(!hint)return;
+ const panel=el('details','','storage-location');panel.id='uciEngineComparison';panel.append(el('summary','Comparar dois motores UCI'));
+ const run=el('button','Comparar posição atual'),output=el('div');output.setAttribute('role','status');panel.append(el('p','Comparação separada de 5 segundos por motor, 1 thread cada, sem mudar a revisão principal. Instale manualmente um motor UCI confiável com nome secondary-uci.exe (Windows) ou secondary-uci (Linux) na pasta do Stockfish.','muted'),run,output);hint.after(panel);
+ run.onclick=async()=>{if(reviewBusy||analysisRunning||practiceEvaluating||enginePracticeSide){output.textContent='Encerre as outras buscas primeiro.';return}const p=reviewLivePos();if(!p)return;const fen=C.fen(p);run.disabled=true;output.textContent='Comparando a posição nos dois motores…';try{const d=await api('/api/analyze/compare',{fen,depth:Number($('reviewDepth').value)});if(C.fen(reviewLivePos())!==fen){output.textContent='A posição mudou; execute novamente.';return}output.replaceChildren(el('p','Perspectiva do lado a jogar. Escalas de avaliação diferentes não são diretamente equivalentes.','muted'));for(const x of d.engines){const line=el('div','','storage-location');line.append(el('strong',x.name||x.label));if(x.error)line.append(el('p',x.error));else{let pos=p,san=[];for(const u of x.pv){const m=C.legal(pos).find(z=>C.key(z)===u);if(!m)break;san.push(C.san(pos,m));pos=C.apply(pos,m)}line.append(el('p','Profundidade '+(x.depth??'—')+' · '+(x.mate!==null?'Mate '+x.mate:x.cp===null?'Sem avaliação':(x.cp/100).toFixed(2))+' · '+san.join(' ')))}output.append(line)}}catch(e){output.textContent=e.message}finally{run.disabled=false}};
+});
+
 // END bundled src/study_tools.js

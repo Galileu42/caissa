@@ -322,3 +322,49 @@ def analyze_batch(fens,depth=14,multipv=3,threads=None,hash_mb=None,request_id=N
     if threads is not None and (type(threads) is not int or not 1<=threads<=min(16,os.cpu_count() or 1)):raise ValueError('Quantidade de threads indisponível neste computador')
     if hash_mb is not None and (type(hash_mb) is not int or hash_mb not in (128,256,512,1024)):raise ValueError('Memória Hash inválida')
     return search_positions(fens,depth,multipv,20,review=True,threads_requested=threads,hash_requested=hash_mb,request_id=request_id)
+
+
+def secondary_binary():
+    """Explicitly user-installed trusted UCI executable; never downloaded or selected by HTTP path."""
+    path=engine_dir()/('secondary-uci.exe' if os.name=='nt' else 'secondary-uci')
+    return str(path.resolve()) if path.is_file() and (os.name=='nt' or os.access(path,os.X_OK)) else None
+
+def compare_uci(fen,depth=16):
+    """Independent parallel timed comparison; never alters the persistent review engine."""
+    validate_fen(fen)
+    if type(depth) is not int or not 8<=depth<=22:raise ValueError('Profundidade inválida')
+    primary,secondary=binary(),secondary_binary()
+    if not primary or not secondary:raise ValueError('Instale Stockfish e um motor UCI confiável como secondary-uci na pasta '+str(engine_dir()))
+    try:
+        import chess
+        import chess.engine
+    except ImportError:raise ValueError('A comparação exige python-chess')
+    board=chess.Board(fen)
+    if not board.is_valid() or board.is_game_over():raise ValueError('Posição inválida ou encerrada')
+    if not LOCK.acquire(False):raise ValueError('Encerre a análise contínua antes de comparar motores')
+    def run(label,path):
+        proc=None
+        try:
+            proc=chess.engine.SimpleEngine.popen_uci([path],timeout=10,cwd=str(Path(path).resolve().parent))
+            options={}
+            if 'Threads' in proc.options:options['Threads']=1
+            if 'Hash' in proc.options:
+                option=proc.options['Hash']
+                options['Hash']=max(option.min or 1,min(option.max or 128,128))
+            if options:proc.configure(options)
+            info=proc.analyse(board.copy(),chess.engine.Limit(time=5,depth=depth))
+            score=info.get('score')
+            point=score.pov(board.turn) if score else None
+            pv=[m.uci() for m in info.get('pv',[])[:30]]
+            return {'label':label,'name':str(proc.id.get('name',label))[:120],'depth':info.get('depth'),'cp':point.score() if point else None,'mate':point.mate() if point else None,'pv':pv}
+        except Exception as exc:return {'label':label,'error':str(exc)[:300]}
+        finally:
+            if proc is not None:
+                try:proc.quit()
+                except Exception:proc.close()
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tasks=[pool.submit(run,label,path) for label,path in [('Stockfish',primary),('Motor secundário',secondary)]]
+            return {'engines':[task.result() for task in tasks],'target_depth':depth,'seconds_per_engine':5}
+    finally:LOCK.release()

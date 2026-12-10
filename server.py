@@ -2191,6 +2191,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/syzygy/install','/api/syzygy/cancel'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(tb_start(d.get('pieces',5)) if self.path.endswith('/install') else tb_cancel())
+            if self.path=='/api/analyze/compare':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                d=json.loads(self.rfile.read(size));return self.reply(engine.compare_uci(d['fen'],d.get('depth',16)))
             if self.path=='/api/analyze/cancel':
                 if size>2048:return self.send_error(413)
                 d=json.loads(self.rfile.read(size));return self.reply(engine.cancel_search(d['request_id']))
