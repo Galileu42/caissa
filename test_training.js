@@ -142,3 +142,11 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.equal(T.fsrsReview({},4,0).due,6*day);a.throws(()=>T.fsrsReview({},5,0));
  a.deepEqual(T.dailyProgress([{minutes:10},{minutes:20}],[1,1]),{total:30,completed:20,percent:67});
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict'),start='rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+ const gaps=T.repertoireGaps(C,start,[{side:1,name:'A',moves:['e2e4']}],1,start,[{uci:'e2e4',n:100},{uci:'d2d4',n:80},{uci:'a1a8',n:999}]);a.deepEqual(gaps,[{uci:'d2d4',n:80,san:'d4'}]);
+ a.deepEqual(T.tablebaseMoveResult({category:'win',moves:[{uci:'a2a3',category:'loss'}]},'a2a3'),{before:2,after:2,preserved:true});
+ a.equal(T.tablebaseMoveResult({category:'win',moves:[{uci:'a2a3',category:'draw'}]},'a2a3').preserved,false);
+ a.equal(T.tablebaseMoveResult({category:'unknown',moves:[]},'a2a3'),null);
+ a.equal(T.clockCredit(1000,2000),1000);a.equal(T.clockCredit(0,20000),0);
+}

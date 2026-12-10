@@ -891,3 +891,11 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Coach: meta diária e percentual a partir do checklist manual; não mede tempo ativo. Diagnóstico geométrico adicional de ameaças, centro e casas adjacentes ao rei.
 - Biblioteca: índice incremental separado e não destrutivo de ritmo estimado pelo campo PGN TimeControl (base + 60 incrementos), bullet <3 min, blitz até 10 min, rápido <60 min, clássico a partir de 60 min. Controles compostos/ausentes permanecem desconhecidos; durante a indexação, filtros podem omitir partidas. Link para perfil FIDE oficial quando o PGN declara ID; não importa o cadastro nem confirma a identidade.
 - Permanecem pendentes: cobertura histórica certificada, teste de acervo integral, múltiplos motores, integração Android nativa, instalador EXE e otimização individual do FSRS.
+
+
+### CAISSA 1.27 — ferramentas de estudo
+- Cronômetro iniciado manualmente, conta tempo enquanto a janela está visível, pausa ao ocultar e descarta saltos superiores a 15 segundos. Salva a cada 30 segundos e ao pausar; encerramento abrupto pode perder o intervalo ainda não gravado. Não soma ao checklist.
+- Auditoria por posição e cor comparando o repertório com até 30 continuações observadas no índice local. Não avalia qualidade nem prova novidade teórica; depende de indexação.
+- Finais: teste de um lance com WDL local Syzygy, considerando perspectiva do adversário e atualizando FSRS. Não comprova domínio de partida inteira nem otimalidade DTZ.
+- Explicação adicional sobre variação da mobilidade legal estimada.
+- Novo código isolado em src/study_tools.js, integrado ao training.js pelo script scripts/bundle_study_tools.py; código legado ainda precisa de modularização.

@@ -22,6 +22,8 @@ for directory in (ROOT, ROOT / "scripts", ROOT / "tests"):
         for path in sorted(directory.glob(pattern)):
             subprocess.run(["node", "--check", str(path)], cwd=ROOT, check=True)
 
+subprocess.run([sys.executable, str(ROOT / 'scripts' / 'bundle_study_tools.py'), '--check'], cwd=ROOT, check=True)
+
 # Validate the exact distribution allowlist used by the release workflow.
 updates.ver(updates.version())
 missing = sorted(name for name in updates.REQUIRED if not (ROOT / name).is_file())

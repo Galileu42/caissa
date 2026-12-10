@@ -697,3 +697,9 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .db-selected-player{flex-wrap:wrap}.db-selected-player a{font-size:12px;white-space:normal}
 #dbPace{width:100%;max-width:100%}
 @media(max-width:520px){#endingReviewQueue .tools{flex-basis:100%}}
+
+/* v1.27 study tools */
+.coach-clock{display:block;font-size:32px;font-variant-numeric:tabular-nums;line-height:1.2}
+#coachStudyTimer,#repertoireGapAudit,#syzygyMoveDrill{margin:12px 0}
+#repertoireGapAudit input,#repertoireGapAudit select,#syzygyMoveDrill select{max-width:100%;width:100%;margin:5px 0}
+#syzygyMoveDrill .board{margin:8px auto;width:100%;aspect-ratio:1}
