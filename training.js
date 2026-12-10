@@ -911,3 +911,68 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  function renderCourse(){const a=academyData();if(!a.endingMastery||typeof a.endingMastery!=='object')a.endingMastery={};panel.querySelectorAll('.ending-lesson').forEach(x=>x.remove());for(const lesson of Training.endingLessons){const row=el('div','','ending-lesson'),info=el('div');info.append(el('strong',lesson.name),el('small',lesson.level+' · '+lesson.goal,'muted'));const play=el('button','Praticar'),mark=el('button',a.endingMastery[lesson.name]?'Dominado ✓':'Marcar dominado');play.onclick=()=>{try{academyPlayFen(lesson.fen,lesson.side)}catch(e){$('academyEditorStatus').textContent=e.message}};mark.onclick=()=>{a.endingMastery[lesson.name]=!a.endingMastery[lesson.name];save();renderCourse()};row.append(info,play,mark);panel.append(row)}}
  const old=academyRender;academyRender=function(){old();renderCourse()};renderCourse();
 });
+
+
+// v1.25 — transparent coaching metrics and structural observations.
+(function(root){
+ const T=root.Training;
+ T.coachingReport=function(history,now=Date.now()){
+  const valid=(Array.isArray(history)?history:[]).filter(h=>h&&h.rated!==false&&h.puzzle&&Number.isFinite(Date.parse(h.time))&&Date.parse(h.time)<=now);
+  const day=86400000, window=(from,to)=>valid.filter(h=>{const t=Date.parse(h.time);return t>now-from*day&&t<=now-to*day});
+  const summarize=rows=>({n:rows.length,ok:rows.filter(h=>h.ok).length,accuracy:rows.length?Math.round(100*rows.filter(h=>h.ok).length/rows.length):null});
+  const recent=window(7,0),previous=window(14,7);
+  return {recent:summarize(recent),previous:summarize(previous),themes:T.skillReport(valid.slice(-500))};
+ };
+ T.repertoireHealth=function(entries,now=Date.now()){
+  return [1,-1].map(side=>{const lines=(Array.isArray(entries)?entries:[]).filter(e=>e&&e.side===side);return {side,total:lines.length,due:lines.filter(e=>!Number.isFinite(e.due)||e.due<=now).length,newLines:lines.filter(e=>!(e.streak>0)).length}});
+ };
+ T.structureFacts=function(C,p){
+  const pawns={1:[],'-1':[]};
+  for(let i=0;i<128;i++){if(i&0x88)continue;if(p.b[i]==='P')pawns[1].push(i);if(p.b[i]==='p')pawns[-1].push(i)}
+  const openFiles='abcdefgh'.split('').filter((_,file)=>![...pawns[1],...pawns[-1]].some(i=>(i&7)===file));
+  const passed={};
+  for(const side of [1,-1])passed[side]=pawns[side].filter(i=>!pawns[-side].some(j=>Math.abs((i&7)-(j&7))<=1&&((i>>4)-(j>>4))*side>0)).map(i=>C.sq(i));
+  return {openFiles,passed};
+ };
+ T.enginePreset=function(cores,mode){
+  const n=Math.max(1,Math.min(16,Math.floor(Number(cores)||2)));
+  const limit=mode==='performance'?Math.min(n,8):mode==='quiet'?Math.min(n,2):Math.max(1,Math.floor(n/2));
+  return {threads:[1,2,4,8,12,16].filter(x=>x<=limit).at(-1)||1,hash:mode==='performance'?1024:mode==='quiet'?128:512};
+ };
+})(typeof window!=='undefined'?window:globalThis);
+
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const host=$('page-home'),activity=host?.querySelector('.activity-grid');if(!activity)return;
+ const coach=el('section','','panel coach-overview');coach.id='coachOverview';
+ const header=el('div','','coach-head'),heading=el('div'),kicker=el('small','TREINAMENTO PERSONALIZADO','eyebrow');
+ heading.append(kicker,el('h2','Seu próximo passo'));const open=el('button','Abrir plano');open.type='button';open.onclick=()=>{showPage('academy');academyTab('academyOverview')};header.append(heading,open);
+ const metrics=el('div','','coach-metrics'),recommend=el('div','','coach-recommend');coach.append(header,metrics,recommend);activity.after(coach);
+ function metric(name,value,detail){const card=el('div','','coach-metric');card.append(el('small',name),el('strong',value),el('small',detail,'muted'));return card}
+ function renderCoach(){
+  if(host.hidden)return;
+  const r=Training.coachingReport(stats.history),a=r.recent,b=r.previous,delta=a.n>=5&&b.n>=5?a.accuracy-b.accuracy:null;
+  metrics.replaceChildren(metric('Últimos 7 dias',String(a.n),'tentativas avaliadas'),metric('Precisão sem ajuda',a.accuracy===null?'—':a.accuracy+'%',a.ok+' acertos'),metric('Variação semanal',delta===null?'—':(delta>0?'+':'')+delta+' p.p.',delta===null?'Mín. 5 tentativas em cada semana':'versus os 7 dias anteriores'));
+  const best=r.themes.find(x=>labels[x.tag]&&!['master','masterVsMaster','superGM'].includes(x.tag));
+  const detail=el('div');detail.append(el('strong',best?'Prioridade: '+themeName(best.tag):'Construa sua base de diagnóstico'),el('p',best?best.ok+'/'+best.n+' acertos sem ajuda nas últimas tentativas avaliadas deste tema. A recomendação é estimada.':'Resolva exercícios variados para identificar padrões de erro.','muted'));
+  const btn=el('button',best?'Treinar este tema':'Treino misto','primary');btn.type='button';btn.onclick=()=>{if(!best){host.querySelector('[data-quick="mixed"]').click();return}showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();selected.add(best.tag);renderThemes();$('adaptive').click();$('configMsg').textContent='Tema recomendado: '+themeName(best.tag)+'. Confira os filtros e inicie.';};
+  recommend.replaceChildren(detail,btn);
+ }
+ const oldStats=updateStats;updateStats=function(){oldStats();renderCoach()};
+ const oldShow=showPage;showPage=function(name){oldShow(name);if(name==='home')renderCoach()};renderCoach();
+
+ const rep=$('openingRepertoire');if(rep){
+  const health=el('section','','coach-repertoire storage-location');health.id='coachRepertoire';rep.prepend(health);
+  function drawHealth(){if(health.closest('.page')?.hidden)return;const rows=Training.repertoireHealth(academyData().repertoire);health.replaceChildren(el('h3','Estado do repertório'),el('p','Cobertura das linhas que você salvou, não de toda a teoria.','muted'));const grid=el('div','','coach-metrics');for(const row of rows)grid.append(metric(row.side===1?'Brancas':'Pretas',row.total+' linhas',row.due+' para revisar · '+row.newLines+' sem sequência de acertos'));health.append(grid)}
+  const prior=academyRender;academyRender=function(){prior();drawHealth()};drawHealth();
+ }
+ const feature=$('reviewPositionFeatures');if(feature){
+  const extra=el('div','','coach-structure');feature.append(extra);let last='';
+  function renderFacts(){if(!feature.open||$('page-review').hidden||$('reviewResults').hidden)return;const p=reviewLivePos();if(!p)return;const fen=C.fen(p);if(fen===last)return;last=fen;const facts=Training.structureFacts(C,p);extra.replaceChildren(el('strong','Estrutura de peões'),el('p','Colunas abertas: '+(facts.openFiles.join(', ')||'nenhuma')),el('p','Passados brancos: '+(facts.passed[1].join(', ')||'nenhum')),el('p','Passados pretos: '+(facts.passed[-1].join(', ')||'nenhum')),el('small','Características geométricas; não determinam o melhor lance.','muted'))}
+  const prior=renderGameReview;renderGameReview=function(){prior();renderFacts()};feature.addEventListener('toggle',renderFacts);
+ }
+ const threads=$('reviewThreads'),hash=$('reviewHash'),settings=threads?.closest('details');if(settings&&hash){
+  const presets=el('div','','coach-engine-presets');presets.append(el('strong','Perfil de processamento'));const group=el('div','','tools'),msg=el('p','A profundidade e o número de variantes não mudam.','muted');msg.setAttribute('role','status');
+  for(const [mode,label] of [['quiet','Econômico'],['balanced','Equilibrado'],['performance','Desempenho']]){const b=el('button',label);b.type='button';b.onclick=()=>{if(reviewBusy){msg.textContent='Conclua ou cancele a revisão antes de alterar os recursos.';return}const p=Training.enginePreset(navigator.hardwareConcurrency,mode);const option=[...threads.options].find(o=>Number(o.value)===p.threads&&!o.disabled);threads.value=option?option.value:'0';hash.value=String(p.hash);threads.dispatchEvent(new Event('change'));hash.dispatchEvent(new Event('change'));msg.textContent=label+' · '+(option?option.value:'automático')+' threads · '+p.hash+' MB. Profundidade preservada.'};group.append(b)}
+  presets.append(group,msg);settings.append(presets);
+ }
+});

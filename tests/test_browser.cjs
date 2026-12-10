@@ -51,5 +51,12 @@ await page.locator('nav [data-nav=train]').click();await page.locator('#analyze'
  await page.locator('#next').click();assert.match(await page.locator('#sessionLabel').textContent(),/2 \/ 2/);
  assert.deepEqual(await page.evaluate(()=>({rating:stats.rating,history:stats.history.length,results:results.length})),beforeNav);
  console.log('Training navigation, automatic advance, free play, evaluation toggle and rating preservation OK');
-await page.setViewportSize({width:1280,height:900});assert.deepEqual(errors,[]);console.log('Browser: peças vetoriais, marcas, revisão, repetição e desafio OK');
+
+ await page.evaluate(()=>showPage('home'));
+ await page.locator('#coachOverview').waitFor({state:'visible'});
+ assert.equal(await page.locator('#coachOverview .coach-metric').count(),3);
+ await page.setViewportSize({width:390,height:844});
+ assert.equal(await page.locator('#coachOverview').evaluate(e=>e.scrollWidth<=e.clientWidth+2),true);
+ await page.setViewportSize({width:1280,height:900});
+assert.deepEqual(errors,[]);console.log('Browser: peças vetoriais, marcas, revisão, repetição e desafio OK');
 }finally{if(browser)await browser.close();proc.kill()}})().catch(e=>{console.error(e);process.exitCode=1});

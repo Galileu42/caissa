@@ -664,3 +664,24 @@ body.lab-focus .shell>main{max-width:1400px}
 .ending-lesson>div{display:grid;gap:4px;flex:1;min-width:0}
 .ending-lesson button{flex:none}
 @media(max-width:550px){.ending-lesson{flex-wrap:wrap}.ending-lesson>div{flex-basis:100%}}
+
+
+/* v1.25 — clean studio dashboard and consistent navigation */
+.coach-overview{margin:16px 0;padding:18px;display:grid;gap:14px;border:1px solid var(--line);border-radius:14px}
+.coach-head,.coach-recommend{display:flex;justify-content:space-between;align-items:center;gap:14px;min-width:0}
+.coach-head h2{margin:2px 0;font-size:20px}.coach-head .eyebrow{margin:0;font-size:10px;letter-spacing:.09em}
+.coach-head button,.coach-recommend button{flex:none;white-space:normal}
+.coach-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:8px}
+.coach-metric{display:grid;align-content:start;gap:3px;padding:12px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);min-width:0}
+.coach-metric strong{font-size:clamp(20px,2.5vw,27px);line-height:1.2;font-variant-numeric:tabular-nums}
+.coach-recommend{border-top:1px solid var(--line);padding-top:12px}.coach-recommend>div{min-width:0}.coach-recommend p{margin:4px 0 0}
+.coach-repertoire{margin:10px 0}.coach-structure,.coach-engine-presets{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.coach-structure p{margin:4px 0}.coach-engine-presets .tools{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+#page-home .hero{border-radius:16px}#page-home .mode-card{border-radius:12px;text-align:left}
+.shell>.sidebar nav button{transition:background-color .15s,color .15s}.shell>.sidebar nav button[aria-current=page]{font-weight:650}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.review-board-tools{gap:6px}.review-board-tools button{white-space:normal}
+@media(min-width:851px){.coach-overview{padding:20px}.shell>.sidebar nav{gap:5px}}
+@media(max-width:850px){.shell>.sidebar nav{grid-template-columns:repeat(7,minmax(0,1fr))}}
+@media(max-width:520px){.shell>.sidebar nav{grid-template-columns:repeat(4,minmax(0,1fr))}.shell>.sidebar nav button{min-height:45px}.coach-overview{padding:12px;gap:10px}.coach-recommend{align-items:stretch;flex-direction:column}.coach-head h2{font-size:18px}.coach-head button{font-size:12px}.coach-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.coach-overview .coach-metric:last-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){.shell>.sidebar nav button{transition:none}}

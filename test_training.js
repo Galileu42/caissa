@@ -120,3 +120,17 @@ console.log('Nested PGN import/export and strategic features OK');}
 {const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict');
  for(const lesson of T.endingLessons){const p=C.parse(lesson.fen);a.equal(C.checked(p,-p.t),false,lesson.name);a.ok(C.legal(p).length>0,lesson.name)}
 }
+
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict');
+ const now=Date.parse('2026-12-09T12:00:00Z'),day=86400000;
+ const h=(days,ok,rated=true)=>({time:new Date(now-days*day).toISOString(),ok,rated,puzzle:{themes:'fork'}});
+ const r=T.coachingReport([h(1,true),h(2,false),h(8,true),h(1,true,false),h(20,false),h(-1,true)],now);
+ a.deepEqual(r.recent,{n:2,ok:1,accuracy:50});a.deepEqual(r.previous,{n:1,ok:1,accuracy:100});
+ a.equal(T.coachingReport([],now).recent.accuracy,null);
+ a.deepEqual(T.repertoireHealth([{side:1,due:now-1,streak:0},{side:-1,due:now+1,streak:2}],now),[{side:1,total:1,due:1,newLines:1},{side:-1,total:1,due:0,newLines:0}]);
+ const facts=T.structureFacts(C,C.parse('7k/8/3p4/4P3/8/8/P7/7K w - - 0 1'));
+ a.deepEqual(facts.passed[1],['a2']);a.deepEqual(facts.passed[-1],[]);a.deepEqual(facts.openFiles,['b','c','f','g','h']);
+ a.deepEqual(T.enginePreset(16,'performance'),{threads:8,hash:1024});
+ a.deepEqual(T.enginePreset(1,'quiet'),{threads:1,hash:128});
+}

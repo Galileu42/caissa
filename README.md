@@ -875,3 +875,11 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Comparação visual entre o lance da partida e a primeira alternativa encontrada pelo motor, reinício explícito da revisão, inspeção individual de possíveis duplicatas sem exclusão e preservação de seleção PGN durante atualizações automáticas.
 - Seis lições de finais guiados e marcação manual de domínio. Lucena e Philidor são exercícios inspirados, não posições históricas certificadas. Validação de legalidade, não prova de resultado.
 - Benchmark sintético de pesquisa: no checkout do código, execute `python scripts/benchmark_database.py --rows 1000000`. O preflight usa 10 mil registros. Não usa dados pessoais nem mede a indexação de posições ou o desempenho real do computador do usuário.
+
+
+### CAISSA 1.25 — painel de treino e clareza visual
+- Painel inicial com tentativas avaliadas, precisão sem ajuda em sete dias e comparação com a semana anterior (mínimo de cinco tentativas por semana para a variação). Recomendações usam os temas das últimas 500 tentativas válidas, sem equivalência com Elo FIDE.
+- Estado do repertório por cor, com linhas vencidas e sem sequência de acertos; não mede cobertura teórica externa. Diagnóstico posicional complementado por colunas abertas e peões passados.
+- Perfis de recursos do Stockfish (econômico, equilibrado, desempenho), com limite de threads do dispositivo, sem alterar profundidade ou MultiPV. Não são benchmarks de velocidade; 1 GB de hash é uma opção explícita.
+- Painel inicial e navegação responsiva reorganizados, foco de teclado visível e controles compactos. Nenhuma migração de banco ou de perfil.
+- Testes unitários e de interface adicionados; benchmark real com acervo integral, motor nativo Android e sincronização entre dispositivos continuam pendentes.
