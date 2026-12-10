@@ -20,7 +20,20 @@ def main():
                 with server.historic_open(meta['url']) as response:header=response.read(4)
                 assert header==b'PK\x03\x04',repr(header)
                 results['figshare_download_start']={'ok':True,'zip_header':True}
-            except Exception as exc:results['figshare_download_start']={'ok':False,'error':str(exc)}
+            except Exception as exc:
+                results['figshare_download_start']={'ok':False,'error':str(exc)}
+                import urllib.request
+                from urllib.parse import urlsplit
+                class Trace(server.HistoricRedirect):
+                    def redirect_request(self,req,fp,code,msg,headers,newurl):
+                        u=urlsplit(newurl)
+                        print('Redirect target:',u.scheme,u.hostname,u.port,flush=True)
+                        return super().redirect_request(req,fp,code,msg,headers,newurl)
+                for url in (meta['url'],'https://figshare.com/ndownloader/files/6971717','https://api.figshare.com/v2/file/download/6971717'):
+                    try:
+                        with urllib.request.build_opener(Trace()).open(urllib.request.Request(url,headers={'Range':'bytes=0-3','User-Agent':'CAISSA'}),timeout=20) as response:
+                            print('Archive probe:',url,response.status,repr(response.read(4)),flush=True)
+                    except Exception as error:print('Archive probe:',url,str(error),flush=True)
         except Exception as exc:
             results['figshare_metadata']={'ok':False,'error':str(exc)}
             for endpoint in (server.HIST_ARTICLE,server.HIST_LEGACY_ARTICLE):
