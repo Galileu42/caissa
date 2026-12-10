@@ -1033,7 +1033,11 @@ def library_query(q,export=None):
                 "(xa.game_id IS NOT NULL) DESC,x.id LIMIT 1) ELSE 1 END")
             if export is not None:
                 return library_export_write(c,'SELECT g.id'+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
-            total=c.execute('SELECT COUNT(*)'+base+canonical,args).fetchone()[0]
+            # Count only indexed equivalence groups instead of resolving a representative
+            # for every row. Unindexed/undated records each count as one.
+            raw_total=c.execute('SELECT COUNT(*) FROM games').fetchone()[0]
+            duplicates=c.execute("SELECT COALESCE(SUM(n-1),0) FROM (SELECT COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" GROUP BY m.signature,g.date HAVING COUNT(*)>1)").fetchone()[0]
+            total=raw_total-duplicates
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         elif distinct:
             grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
@@ -2680,6 +2684,8 @@ def library_audit_run():
             if checks==['ok'] and c.execute("SELECT 1 FROM sqlite_master WHERE name='game_shared_pgn'").fetchone():
                 missing=c.execute("SELECT g.id FROM games g LEFT JOIN game_shared_pgn r ON r.game_id=g.id LEFT JOIN game_shared_moves b ON b.key=r.key WHERE g.pgn='CAISSA_SHARED_PGN_V1' AND (r.game_id IS NULL OR b.key IS NULL) LIMIT 1").fetchone()
                 if missing:checks=['PGN compartilhado ausente na partida '+str(missing[0])]
+                shared=c.execute("SELECT COUNT(*),COALESCE(SUM((n-1)*length(CAST(b.body AS BLOB))),0),COALESCE(SUM(n),0) FROM (SELECT key,COUNT(*) n FROM game_shared_pgn GROUP BY key) r JOIN game_shared_moves b ON b.key=r.key").fetchone()
+                result.update(shared_groups=shared[0],shared_move_bytes=shared[1],shared_records=shared[2])
             result.update(phase='done' if checks==['ok'] else 'error',
                 message='Verificação rápida SQLite aprovada.' if checks==['ok'] else 'Inconsistências detectadas; preserve a biblioteca e verifique um backup.',
                 issues=[] if checks==['ok'] else checks)

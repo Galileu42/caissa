@@ -39,6 +39,19 @@ def main():
                 if label=='exact player':assert result['total']==sum(1 for i in range(args.rows) if i%1000==42)
                 if label=='unfiltered page':assert result['total']==args.rows
                 print(f'{label}: {elapsed:.3f}s; {len(result["rows"])} returned',flush=True)
+            # Include realistic equivalence groups in an indexed subset while
+            # retaining the requested total row count.
+            sample=min(args.rows,10000)
+            with closing(server.game_library_conn()) as c:
+                server.catalogue_schema(c)
+                with c:
+                    c.executemany("INSERT INTO catalogue_meta VALUES(?,?,?,?,?,?,?,?,?,?)",((i+1,'a','b',2020,2400,2400,'C20','',format(i//2,'064x'),80) for i in range(sample)))
+                    c.execute("UPDATE games SET date='2020.01.01' WHERE id<=?",(sample,))
+            start=time.perf_counter()
+            grouped=server.library_query({'distinct':['1'],'sort':['recent']})
+            assert grouped['total']==args.rows-sample//2,grouped['total']
+            assert len(grouped['rows'])==min(30,grouped['total'])
+            print(f'Grouped initial page ({sample:,} indexed records): {time.perf_counter()-start:.3f}s; {grouped["total"]:,} distinct',flush=True)
             print(f'SQLite main file: {server.game_library_path().stat().st_size:,} bytes',flush=True)
             print('Synthetic metadata only: does not benchmark PGN parsing, position indexing, Stockfish or device RAM.',flush=True)
         finally:server.DATA=original

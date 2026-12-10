@@ -85,12 +85,33 @@ def previous_version():
         return v
     except (OSError,ValueError,KeyError):return None
 
+def ensure_library_rollback_compatible(target):
+    # Older releases cannot reconstruct shared PGNs and may misread originals.
+    if ver(target)>=(1,50,4):return
+    import sqlite3
+    from contextlib import closing
+    directories=[DATA]
+    local=os.environ.get('LOCALAPPDATA') if os.name=='nt' else None
+    if local:directories.append(Path(local)/'CAISSA'/'library')
+    for directory in directories:
+        pointer=directory/'library-location.json'
+        path=directory/'games.sqlite'
+        if pointer.exists():
+            path=Path(json.loads(pointer.read_text(encoding='utf-8'))['path'])
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError('Reconecte a biblioteca externa antes de retornar a uma versão antiga.')
+        if not path.is_file():continue
+        with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=10)) as c:
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='game_shared_pgn'").fetchone() and c.execute('SELECT 1 FROM game_shared_pgn LIMIT 1').fetchone():
+                raise ValueError('Esta biblioteca usa PGNs compartilhados. Retorno para versão anterior à 1.50.4 bloqueado para preservar as partidas.')
+
 def rollback_previous():
     """Offline only, explicit launcher command. Keep data and current version backup."""
     with UPDATE_LOCK:
         v=previous_version()
         if not v:raise ValueError('Nenhuma versão anterior completa disponível')
         if PENDING.exists():raise ValueError('Há uma atualização pendente; remova-a pelo fluxo normal antes de retornar')
+        ensure_library_rollback_compatible(v)
         source=DATA/'previous-version'
         files={n:(source/n).read_bytes() for n in FILES if (source/n).is_file()}
         if not REQUIRED.issubset(files):raise ValueError('Backup incompleto')

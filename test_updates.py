@@ -53,3 +53,16 @@ with tempfile.TemporaryDirectory() as d:
         assert (data/'rollback-from-1.1.0'/'app.js').read_text()=='new'
         assert (data/'profile.sqlite').read_bytes()==b'keep'
 print('Offline rollback: previous version and library preservation OK')
+with tempfile.TemporaryDirectory() as d:
+    import sqlite3
+    from contextlib import closing
+    data=Path(d)
+    with patch.object(updates,'DATA',data),patch.dict('os.environ',{'LOCALAPPDATA':str(data/'unused')}):
+        with closing(sqlite3.connect(data/'games.sqlite')) as c:
+            with c:
+                c.execute('CREATE TABLE game_shared_pgn(game_id INTEGER PRIMARY KEY)')
+                c.execute('INSERT INTO game_shared_pgn VALUES(1)')
+        try:updates.ensure_library_rollback_compatible('1.50.1');raise AssertionError('incompatible rollback accepted')
+        except ValueError:pass
+        updates.ensure_library_rollback_compatible('1.50.4')
+print('Shared PGN rollback protection OK')
