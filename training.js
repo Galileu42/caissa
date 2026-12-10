@@ -411,12 +411,33 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   }return {steps,position:current,san:steps.map(x=>x.san).join(' ')};
  }
  function captureText(step){return step&&step.victim!=='.'&&step.victim?names[step.victim.toLowerCase()]+' em '+step.to:null}
+ function positionalIdeas(C,pos){
+  const own=T.strategicFeatures(C,pos,pos.t),opp=T.strategicFeatures(C,pos,-pos.t),ideas=[];
+  if(own.passed)ideas.push('Você tem '+own.passed+' peão(ões) passado(s). Avalie avanço seguro e apoio das peças.');
+  if(opp.passed)ideas.push('O adversário tem '+opp.passed+' peão(ões) passado(s). Avalie bloqueio e controle das casas de avanço.');
+  if(own.isolated)ideas.push('Há '+own.isolated+' peão(ões) isolado(s) do seu lado. Confira se precisam de defesa ou podem avançar com segurança.');
+  if(own.openRooks)ideas.push('Você tem '+own.openRooks+' torre(s) em coluna aberta. Investigue casas de entrada, sem presumir que a invasão seja segura.');
+  if(own.developed<2&&pos.full<=12)ideas.push('Na abertura, verifique desenvolvimento das peças menores e segurança do rei.');
+  if(C.checked(pos))return ['Responda ao xeque antes de considerar planos estratégicos.'];
+  return ideas.slice(0,3);
+ }
+ function continuationFacts(C,start,played,reference){
+  const notes=[],n=Math.min(played.steps.length,reference.steps.length,6);
+  if(n>=2){
+   const a=material(C,played.steps[n-1].next,start.t),b=material(C,reference.steps[n-1].next,start.t);
+   if(a!==b)notes.push('Após '+n+' meios-lances das variantes exibidas, saldo material: '+(a>0?'+':'')+a+' no lance jogado e '+(b>0?'+':'')+b+' na alternativa, na perspectiva de quem jogou. Não equivale à avaliação do motor.');
+  }
+  const captures=played.steps.slice(1,5).filter(x=>captureText(x));
+  if(captures.length)notes.push('Capturas na continuação calculada: '+captures.map(x=>x.san+' ('+captureText(x)+')').join(', ')+'.');
+  return notes;
+ }
  function positionCoach(C,pos,line){
   if(C.mate(pos))return {headline:'Xeque-mate',message:'As '+sideName(-pos.t)+' venceram: o rei não tem fuga legal.',facts:[]};
   if(!C.legal(pos).length)return {headline:'Afogamento',message:'Não há lances legais e o rei não está em xeque. A partida está empatada.',facts:[]};
   const facts=[],side=sideName(pos.t),m=material(C,pos,1);
   if(m!==0)facts.push('Material: '+sideName(m>0?1:-1)+' têm '+Math.abs(m)+' ponto(s) a mais pela contagem convencional. Isso não é a avaliação do motor.');
   if(C.checked(pos))facts.push('As '+side+' precisam responder ao xeque.');
+  facts.push(...positionalIdeas(C,pos));
   if(line&&Number.isFinite(line.score)){
    const p=walk(C,pos,line.pv),first=p.steps[0],capture=captureText(first);
    if(line.type==='mate'&&line.score!==0)return {headline:'Atenção ao mate',message:line.score>0?'As '+side+' têm mate em '+line.score+' segundo o motor.':'As '+sideName(-pos.t)+' têm mate forçado segundo o motor.',facts,best:p.san};
@@ -452,16 +473,18 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   else if(m[3]==='castle')result.message='O roque desloca o rei e ativa a torre. O motor indica que o lance mantém a posição competitiva.';
   else if(good&&m[2])result.message='O peão é promovido a '+names[m[2]]+'. A avaliação confirma a qualidade da promoção.';
   else if(good)result.message=row.kind==='book'?'Segue uma linha do repertório local e preserva a avaliação.':row.kind==='best'?'É a primeira escolha do motor nesta profundidade.':'Preserva aproximadamente a avaliação do motor nesta profundidade.';
+  facts.push(...continuationFacts(C,pos,actual,best));
   if(C.checked(next))facts.push('Dá xeque: o adversário precisa responder.');
   if(step&&captureText(step))facts.push('Captura '+captureText(step)+'.');
   if(relative>=2&&equal>=2)facts.push('Comparação de material nas duas linhas: '+netBest+' contra '+netActual+' pontos, na perspectiva das '+side+'.');
   for(const x of T.reviewMotifs(C,pos,m))facts.push(x);
   for(const x of T.strategicChanges(C,pos,next))facts.push(x);
+  for(const x of positionalIdeas(C,{...next,t:pos.t,ep:-1}))if(!C.checked({...next,t:pos.t}))facts.push('Plano a investigar: '+x);
   if(Number.isFinite(row.loss)&&row.loss>=.005)facts.push('Perda estimada de resultado: '+(row.loss*100).toFixed(1)+' pontos percentuais.');
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
- T.positionCoach=positionCoach;T.moveCoach=moveCoach;
+ T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -501,7 +524,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(actions.children.length)card.append(actions);
   if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
    details.append(make('summary','Entender a posição'));
-   for(const fact of (d.facts||[]).slice(0,6))details.append(make('p',fact));
+   for(const fact of (d.facts||[]).slice(0,10))details.append(make('p',fact));
    if(d.best)details.append(make('p','Melhor linha: '+d.best));
    if(d.reply)details.append(make('p','Continuação após o lance: '+d.reply));
    details.append(make('small','Explicações baseadas nas regras e nas variantes do Stockfish; não são uma prova completa de estratégia.'));

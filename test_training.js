@@ -150,3 +150,14 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.equal(T.tablebaseMoveResult({category:'unknown',moves:[]},'a2a3'),null);
  a.equal(T.clockCredit(1000,2000),1000);a.equal(T.clockCredit(0,20000),0);
 }
+
+// Positional ideas report observable features, not engine evaluations.
+{
+ const T=TrainingForPositionTest(), C=require('./chess.js');
+ const p=C.parse('4k3/8/4P3/8/8/8/8/4K3 w - - 0 1');
+ assert(T.positionalIdeas(C,p).some(x=>x.includes('passado')));
+ const q=C.parse('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1');
+ assert.equal(T.positionalIdeas(C,q).length,1);
+ assert.match(T.positionalIdeas(C,q)[0],/xeque/);
+}
+function TrainingForPositionTest(){return require('./training.js')}

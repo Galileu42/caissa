@@ -4,6 +4,10 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parent; DATA=ROOT/'data'; DATA.mkdir(exist_ok=True)
 CONFIG=DATA/'update-config.json'; PENDING=DATA/'pending-update.zip'; MAX=25*1024*1024
 UPDATE_LOCK=threading.RLock()
+DOWNLOAD_STATE={'phase':'idle','bytes':0,'total':0}
+DOWNLOAD_URL=None
+
+def download_status():return dict(DOWNLOAD_STATE)
 FILES={'server.py','app.js','chess.js','style.css','index.html','demo.csv','README.md','INICIAR_WINDOWS.bat','launcher.py','updates.py','engine.py','training.js','version.json','test.js','test_server.py','test_training.js','test_updates.py'}
 REQUIRED={'server.py','app.js','chess.js','style.css','index.html','demo.csv','launcher.py','updates.py','engine.py','training.js','version.json'}
 def version(): return json.loads((ROOT/'version.json').read_text())['version']
@@ -19,7 +23,17 @@ def get(url,limit):
     if not url.startswith('https://'): raise ValueError('HTTPS obrigatório')
     with urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'Caissa/0.4'}),timeout=30) as r:
         if not r.geturl().startswith('https://'): raise ValueError('Redirecionamento inseguro')
-        data=r.read(limit+1)
+        if url==DOWNLOAD_URL and DOWNLOAD_STATE['phase']=='download':
+            try:total=int(r.headers.get('Content-Length') or 0)
+            except (TypeError,ValueError):total=0
+            DOWNLOAD_STATE.update(bytes=0,total=total if 0<total<=limit else 0)
+            chunks=[];size=0
+            while size<=limit:
+                block=r.read(min(256*1024,limit+1-size))
+                if not block:break
+                size+=len(block);chunks.append(block);DOWNLOAD_STATE.update(bytes=size)
+            data=b''.join(chunks)
+        else:data=r.read(limit+1)
     if len(data)>limit: raise ValueError('Arquivo excede limite')
     return data
 def pending_info():
@@ -67,14 +81,21 @@ def stage(raw,expected=None):
         if pending: return {**pending,'already_downloaded':True}
         v,_=inspect(raw,expected); temp=PENDING.with_suffix('.tmp');temp.write_bytes(raw);os.replace(temp,PENDING);return {'version':v,'pending':True}
 def download():
+    global DOWNLOAD_URL
     with UPDATE_LOCK:
         pending=pending_info()
         if pending: return {**pending,'already_downloaded':True}
         d=remote_manifest()
         if not d['available']: raise ValueError('Nenhuma atualização disponível')
-        raw=get(d['url'],MAX)
-        if hashlib.sha256(raw).hexdigest()!=d['sha256'].lower(): raise ValueError('SHA-256 incorreto; download rejeitado')
-        return stage(raw,d['version'])
+        DOWNLOAD_URL=d['url'];DOWNLOAD_STATE.update(phase='download',bytes=0,total=0)
+        try:
+            raw=get(d['url'],MAX)
+            DOWNLOAD_STATE.update(phase='verify',bytes=len(raw),total=len(raw))
+            if hashlib.sha256(raw).hexdigest()!=d['sha256'].lower(): raise ValueError('SHA-256 incorreto; download rejeitado')
+            result=stage(raw,d['version']);DOWNLOAD_STATE.update(phase='done');return result
+        except Exception:
+            DOWNLOAD_STATE.update(phase='error');raise
+        finally:DOWNLOAD_URL=None
 
 def previous_version():
     backup=DATA/'previous-version'

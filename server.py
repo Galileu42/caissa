@@ -283,7 +283,7 @@ def status():
     with LOCK: j=dict(job)
     with LOCK, closing(connect()) as c:
         m=dict(c.execute('SELECT key,value FROM meta').fetchall()); tags=[dict(x) for x in c.execute('SELECT tag,count FROM theme_counts ORDER BY tag')]
-    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'engine_info':engine.engine_info(),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
+    return {'job':j,'count':int(m['count']),'demo':m['demo']=='1','themes':tags,'source':m['source'],'imported_at':m.get('imported_at'),'version':updates.version(),'engine':bool(engine.binary()),'engine_install':dict(engine.INSTALL_STATE),'engine_info':engine.engine_info(),'storage':storage_info(),'data_path':str(DATA),'update_url':updates.config().get('url',''),'pending':updates.PENDING.exists(),'update_download':updates.download_status(),'auto_restart':AUTO_RESTART,'restart_requested':RESTART_REQUESTED.is_set()}
 
 # Chess.com public archives, fetched only on demand. No authentication or live games.
 CHESS_API='https://api.chess.com/pub/player/'
@@ -515,11 +515,16 @@ def tb_download(url,dest,digest,limit):
     h=hashlib.sha256();size=0
     try:
         with tb_request(url) as r,temp.open('wb') as out:
+            length=r.headers.get('Content-Length') if getattr(r,'headers',None) else None
+            try:total=int(length or 0)
+            except (ValueError,TypeError):total=0
+            tb_update(file_bytes=0,file_total=total if 0<total<=limit else 0)
             for b in iter(lambda:r.read(256*1024),b''):
                 if TB_STOP.is_set():raise InterruptedError('Instalação pausada')
                 size+=len(b)
                 if size>limit:raise ValueError('Arquivo excede limite')
                 h.update(b);out.write(b)
+                tb_update(file_bytes=size)
                 if size//(1024*1024)!=(size-len(b))//(1024*1024):
                     with TB_LOCK:TB_STATE['message']='Baixando '+dest.name+' · '+str(size//1048576)+' MiB'
             out.flush();os.fsync(out.fileno())
@@ -560,12 +565,12 @@ def tb_install(pieces):
         raw=r.read(8*1024*1024+1)
     if len(raw)>8*1024*1024:raise ValueError('Manifesto excede limite')
     entries=tb_manifest(raw.decode('ascii'),pieces)
-    tb_update(phase='download',total=len(entries),files=0)
+    tb_update(phase='download',total=len(entries),files=0,file_bytes=0,file_total=0)
     for i,(name,digest) in enumerate(sorted(entries.items(),key=lambda x:(len(x[0]),x[0]))):
         if TB_STOP.is_set():raise InterruptedError('Instalação pausada')
         folder='3-4-5-wdl/' if name.endswith('.rtbw') else '3-4-5-dtz/'
         dest=directory/name
-        tb_update(message='Verificando '+name+' · '+str(i+1)+'/'+str(len(entries)))
+        tb_update(message='Verificando '+name+' · '+str(i+1)+'/'+str(len(entries)),file_bytes=0,file_total=0)
         tb_download(TB_BASE+folder+name,dest,digest,1024*1024*1024)
         with TB_LOCK:TB_STATE['files']=i+1;TB_STATE['bytes']+=dest.stat().st_size
     tb_update(phase='reader',message='Instalando leitor offline verificado')

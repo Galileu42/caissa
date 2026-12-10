@@ -55,7 +55,7 @@ def install_windows():
                         n+=len(block)
                         if n>size: raise ValueError('Download excede tamanho declarado')
                         h.update(block);out.write(block)
-                        INSTALL_STATE.update(message=f'Baixando Stockfish 19: {n//1048576}/{size//1048576} MB')
+                        INSTALL_STATE.update(message=f'Baixando Stockfish 19: {100*n/size:.1f}% · {n/1048576:.1f}/{size/1048576:.1f} MiB')
                 if n!=size or h.hexdigest()!=digest: raise ValueError('SHA-256 ou tamanho do Stockfish incorreto')
                 INSTALL_STATE.update(phase='verify',message='Verificando executável oficial…')
                 with zipfile.ZipFile(archive) as z:
