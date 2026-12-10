@@ -1220,6 +1220,16 @@ def broadcast_parser():
         import chess.pgn
     return chess.pgn
 
+def competition_exclusion(headers):
+    """Reject unmistakable ordinary platform games, not verified tournament broadcasts.
+    Historical metadata may be incomplete; this is not proof of FIDE accreditation.
+    """
+    event=headers.get('Event','').strip().casefold()
+    site=headers.get('Site','').strip()
+    generic=re.fullmatch(r'(?:rated|casual|unrated)\s+(?:(?:ultra)?bullet|blitz|rapid|classical|correspondence|standard)(?:\s+game)?',event)
+    direct=re.fullmatch(r'https?://(?:www\.)?lichess\.org/[A-Za-z0-9]{8}(?:[A-Za-z0-9]{4})?/?(?:[?#].*)?',site,re.I)
+    return bool(generic or direct)
+
 def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
     import hashlib
     added=rejected=seen=0
@@ -1247,6 +1257,7 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
             flush()
             if progress:progress(seen,added,rejected)
         h=game.headers
+        if competition_exclusion(h):rejected+=1;continue
         if before_year is not None:
             year=re.match(r'^(\d{4})\.',h.get('Date',''))
             if not year or not 1<=int(year[1])<before_year:rejected+=1;continue
@@ -1660,7 +1671,14 @@ def lumbra_status():
     with LUMBRA_LOCK:result=dict(LUMBRA_STATE)
     with closing(game_library_conn()) as c:
         result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(LUMBRA_FOLDER,)).fetchone()[0]
+    result['seven_zip_available']=bool(lumbra_7z_binary())
     return result
+
+def lumbra_archive_name_ok(name):
+    # OTB and Online are separate downloads at the provider. Catch obvious
+    # selection mistakes before writing to the official historical collection.
+    stem=Path(name).stem
+    return not re.search(r'(?:^|[^a-z0-9])online(?:$|[^a-z0-9])',stem,re.I)
 
 def lumbra_begin(body):
     global LUMBRA_SESSION
@@ -1669,6 +1687,7 @@ def lumbra_begin(body):
     name=body.get('name','');size=body.get('size')
     if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:raise ValueError('Arquivo inválido ou acima de 8 GiB')
     suffix=Path(name).suffix.lower()
+    if not lumbra_archive_name_ok(name):raise ValueError('Escolha OTB Complete ou um período OTB; não importe a coleção Online.')
     if suffix not in ('.pgn','.zip','.7z'):raise ValueError('Selecione PGN, ZIP ou 7z')
     if suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial uma vez e tente novamente: https://www.7-zip.org/')
     with LUMBRA_LOCK:
@@ -1759,6 +1778,7 @@ def lumbra_local_start(body):
     path=Path(raw.strip().strip('"'))
     if not path.is_absolute() or not path.is_file():raise ValueError('Arquivo local não encontrado')
     path=path.resolve(strict=True)
+    if not lumbra_archive_name_ok(path.name):raise ValueError('Escolha OTB Complete ou um período OTB; não importe a coleção Online.')
     if path.suffix.lower() not in ('.pgn','.zip','.7z') or not 0<path.stat().st_size<=LUMBRA_MAX:raise ValueError('Selecione PGN, ZIP ou 7z de até 8 GiB')
     if path.suffix.lower()=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial')
     with LUMBRA_LOCK:

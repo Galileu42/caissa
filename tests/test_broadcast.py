@@ -26,6 +26,16 @@ class BroadcastTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.addCleanup(self.override.stop)
 
+    def test_ordinary_platform_games_excluded(self):
+        casual=PGN.replace('[Event "Fixture"]','[Event "Rated Blitz game"]').replace('[Site "Test"]','[Site "https://lichess.org/abcd1234"]')
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(casual),None,None,chess.pgn),(0,1))
+        official=PGN.replace('[Event "Fixture"]','[Event "World Blitz Championship"]').replace('[Site "Test"]','[Site "https://lichess.org/broadcast/example"]')
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(official),None,None,chess.pgn),(1,0))
+        self.assertFalse(server.lumbra_archive_name_ok('Lumbra_Online_Complete.7z'))
+        self.assertTrue(server.lumbra_archive_name_ok('Lumbra_OTB_Complete.7z'))
+        with self.assertRaisesRegex(ValueError,'OTB Complete'):
+            server.lumbra_begin({'accepted':True,'name':'Online Complete.7z','size':100})
+
     def test_pace_index(self):
         self.assertEqual(server.library_pace({'TimeControl':'180+2'}),'blitz')
         self.assertEqual(server.library_pace({'TimeControl':'600+5'}),'rapid')
