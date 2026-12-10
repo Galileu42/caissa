@@ -135,6 +135,20 @@ class BroadcastTests(unittest.TestCase):
             server.historic_download(meta,other)
         self.assertEqual(other.read_bytes(),data)
 
+    def test_lumbra_direct_file_preserved(self):
+        import time
+        path=Path(self.temp.name)/'original.pgn'
+        path.write_text(PGN,encoding='utf-8')
+        original=path.read_bytes()
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')):
+            with self.assertRaises(ValueError):server.lumbra_local_start({'accepted':False,'path':str(path)})
+            self.assertTrue(server.lumbra_local_start({'accepted':True,'path':str(path)})['accepted'])
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and server.lumbra_status()['phase']=='import':time.sleep(.05)
+            self.assertEqual(server.lumbra_status()['phase'],'done')
+            self.assertEqual(path.read_bytes(),original)
+            self.assertEqual(server.library_query({'folder':[server.LUMBRA_FOLDER]})['total'],1)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

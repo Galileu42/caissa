@@ -1,0 +1,28 @@
+name: Benchmark de 13 milhões de registros sintéticos
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/benchmark-large.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-13m:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Teste sintético de escala
+        run: |
+          set -o pipefail
+          python scripts/benchmark_database.py --rows 13000000 | tee benchmark-result.txt
+          cat benchmark-result.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: caissa-benchmark-13m
+          path: benchmark-result.txt

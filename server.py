@@ -1577,7 +1577,7 @@ def lumbra_import_7z(path,parser,progress=None):
                 if proc.poll() is None:proc.kill();proc.wait()
     return added,rejected
 
-def lumbra_run(path):
+def lumbra_run(path,keep_source=False):
     def report(seen,added,rejected):
         with LUMBRA_LOCK:LUMBRA_STATE.update(seen=seen,added=added,rejected=rejected)
         if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente; lotes concluídos foram preservados')
@@ -1597,9 +1597,29 @@ def lumbra_run(path):
         result=dict(phase='error',message=str(exc))
     finally:
         with LUMBRA_LOCK:
-            try:path.unlink(missing_ok=True)
-            except OSError:pass
+            if not keep_source:
+                try:path.unlink(missing_ok=True)
+                except OSError:pass
             LUMBRA_STATE.update(result)
+
+def lumbra_local_start(body):
+    # Explicitly selected local archive. Read in place; never remove or change it.
+    if not isinstance(body,dict) or body.get('accepted') is not True:raise ValueError('Confirme a licença não comercial')
+    raw=body.get('path')
+    if not isinstance(raw,str) or not raw.strip() or len(raw)>1000:raise ValueError('Informe o caminho absoluto do arquivo')
+    path=Path(raw.strip().strip('"'))
+    if not path.is_absolute() or not path.is_file():raise ValueError('Arquivo local não encontrado')
+    path=path.resolve(strict=True)
+    if path.suffix.lower() not in ('.pgn','.zip','.7z') or not 0<path.stat().st_size<=LUMBRA_MAX:raise ValueError('Selecione PGN, ZIP ou 7z de até 8 GiB')
+    if path.suffix!=path.suffix.lower():raise ValueError('Use uma extensão .pgn, .zip ou .7z em minúsculas')
+    if path.suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial')
+    with LUMBRA_LOCK:
+        if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
+        library_require_space()
+        LUMBRA_STOP.clear()
+        LUMBRA_STATE.update(phase='import',message='Lendo arquivo original diretamente, sem criar cópia temporária…',bytes=0,total_bytes=path.stat().st_size,seen=0,added=0,rejected=0)
+        threading.Thread(target=lumbra_run,args=(path,True),name='CAISSA-Lumbra-Local',daemon=True).start()
+    return {'accepted':True}
 
 def lumbra_finish(body):
     global LUMBRA_SESSION
@@ -2591,6 +2611,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not 0<size<=LUMBRA_CHUNK or self.headers.get('Content-Type','').split(';')[0]!='application/octet-stream':return self.send_error(400)
                 q=parse_qs(urlparse(self.path).query)
                 return self.reply(lumbra_chunk(self.headers.get('X-Caissa-Import',''),int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
+            if self.path=='/api/broadcast/lumbra/local':
+                if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(lumbra_local_start(json.loads(self.rfile.read(size))))
             if self.path in ('/api/broadcast/lumbra/start','/api/broadcast/lumbra/finish','/api/broadcast/lumbra/pause'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size))

@@ -978,3 +978,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.41 — retomada do acervo Figshare
 - Downloads históricos incompletos são guardados em arquivo parcial vinculado ao MD5 da edição. O pacote alternativo pode continuar o mesmo arquivo quando o servidor oferece HTTP Range válido; caso contrário reinicia. O MD5 e o tamanho são conferidos integralmente antes de importar. Pausa e erro de conexão preservam bytes já gravados. O Lumbra continua exigindo download autorizado no site oficial.
+
+### CAISSA 1.42 — Lumbra sem duplicar o arquivo compactado
+- Em Acervo e backups → Lumbra, informe o caminho absoluto de um PGN/ZIP/7z obtido legalmente e confirme CC BY-NC 4.0. A importação lê diretamente do disco escolhido, sem criar uma segunda cópia no SSD; o original nunca é modificado. Se a importação parar, selecione o mesmo arquivo: o processamento reinicia a leitura e os digests existentes evitam reinserção. Não é retomada por posição do arquivo nem download automatizado da fonte.
