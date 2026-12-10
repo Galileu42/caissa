@@ -441,6 +441,19 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({'event_text':['Candidates']})['total'],1)
         with self.assertRaises(ValueError):server.library_query({'month':['2025-13']})
 
+    def test_storage_reserve_persists_and_blocks_import(self):
+        from collections import namedtuple
+        Usage=namedtuple('Usage','total used free')
+        self.assertEqual(server.library_reserve(),0)
+        server.library_storage_config({'reserve_gib':20})
+        self.assertEqual(server.library_reserve(),20)
+        with patch.object(server.shutil,'disk_usage',return_value=Usage(30*1024**3,15*1024**3,15*1024**3)):
+            with self.assertRaises(ValueError):server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+            self.assertEqual(server.library_query({})['total'],0)
+            server.library_storage_config({'reserve_gib':0})
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn),(1,0))
+        with self.assertRaises(ValueError):server.library_storage_config({'reserve_gib':True})
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})

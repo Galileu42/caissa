@@ -1075,7 +1075,7 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
     def flush():
         nonlocal added
         if not batch:return
-        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço insuficiente; lotes anteriores preservados')
+        library_require_space(sum(len(row[-1].encode('utf-8')) for row in batch)*3)
         with closing(game_library_conn()) as c:
             with c:
                 before=c.total_changes
@@ -1120,14 +1120,14 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
 
 def broadcast_import_file(name,digest,pgn_module):
     import hashlib,tempfile,zstandard
-    if shutil.disk_usage(DATA).free<512*1024*1024:raise ValueError('Espaço livre insuficiente (mínimo 512 MiB)')
+    library_require_space()
     with tempfile.TemporaryFile(dir=DATA) as temp:
         h=hashlib.sha256();size=0
         with broadcast_request(name) as response:
             for block in iter(lambda:response.read(256*1024),b''):
                 size+=len(block)
                 if size>256*1024*1024:raise ValueError('Arquivo mensal excede o limite')
-                h.update(block);temp.write(block)
+                library_require_space(len(block));h.update(block);temp.write(block)
         if h.hexdigest()!=digest:raise ValueError('SHA-256 incorreto: '+name)
         temp.seek(0)
         with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
@@ -1321,7 +1321,7 @@ def historic_download(meta,dest):
                 h.update(block)
         return h.hexdigest()==meta['md5']
     if verified(dest):return
-    if shutil.disk_usage(DATA).free<max(10*1024**3,meta['size']*3):raise ValueError('Reserve pelo menos 10 GiB livres para arquivo e banco histórico')
+    library_require_space(meta['size'],minimum=max(10*1024**3,meta['size']*2))
     temp=dest.with_suffix('.part');h=hashlib.md5();size=0
     try:
         with historic_open(meta['url']) as response,temp.open('wb') as out:
@@ -1329,7 +1329,7 @@ def historic_download(meta,dest):
                 if HIST_STOP.is_set():raise InterruptedError('Download pausado')
                 size+=len(block)
                 if size>meta['size']:raise ValueError('Arquivo maior que o tamanho informado')
-                h.update(block);out.write(block)
+                library_require_space(len(block));h.update(block);out.write(block)
                 historic_progress(bytes=size,total_bytes=meta['size'])
         if size!=meta['size'] or h.hexdigest()!=meta['md5']:raise ValueError('Tamanho ou MD5 não corresponde à fonte')
         os.replace(temp,dest)
@@ -1393,7 +1393,7 @@ def lumbra_begin(body):
     if suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial uma vez e tente novamente: https://www.7-zip.org/')
     with LUMBRA_LOCK:
         if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
-        if shutil.disk_usage(DATA).free<max(1024**3,size+512*1024**2):raise ValueError('Espaço insuficiente para preparar o arquivo')
+        library_require_space(size,minimum=1024**3)
         path=DATA/('lumbra-upload'+suffix)
         for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip',DATA/'lumbra-upload.7z'):old.unlink(missing_ok=True)
         path.touch(exist_ok=False)
@@ -1408,7 +1408,7 @@ def lumbra_chunk(token,offset,data):
         session=LUMBRA_SESSION
         if LUMBRA_STATE['phase']!='upload' or not session or token!=session['token']:raise ValueError('Sessão de importação inválida')
         if offset!=session['offset'] or not 0<len(data)<=LUMBRA_CHUNK or offset+len(data)>session['size']:raise ValueError('Bloco fora de ordem ou tamanho inválido')
-        if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
+        library_require_space(len(data))
         with session['path'].open('ab') as out:out.write(data)
         session['offset']+=len(data);LUMBRA_STATE['bytes']=session['offset']
         return {'offset':session['offset']}
@@ -1877,7 +1877,7 @@ def catalogue_loop():
     while True:
         CAT_WAKE.clear()
         try:
-            if shutil.disk_usage(DATA).free<2*1024**3:raise ValueError('Indexação pausada: menos de 2 GiB livres')
+            library_require_space(minimum=2*1024**3)
             with closing(game_library_conn()) as c:
                 catalogue_schema(c)
                 library_fide_schema(c)
@@ -2153,13 +2153,41 @@ EXTERNAL_BACKUP_STATE={'phase':'idle','message':'','path':'','bytes':0}
 def external_backup_status():
     with EXTERNAL_BACKUP_LOCK:return dict(EXTERNAL_BACKUP_STATE)
 
+STORAGE_POLICY_LOCK=threading.Lock()
+GIB=1024**3
+
+def library_reserve():
+    with STORAGE_POLICY_LOCK:
+        path=DATA/'library-storage.json'
+        if not path.exists():return 0
+        value=json.loads(path.read_text(encoding='utf-8')).get('reserve_gib')
+        if type(value) is not int or not 0<=value<=100000:raise ValueError('Política de armazenamento inválida')
+        return value
+
+def library_storage_config(body):
+    if not isinstance(body,dict) or type(body.get('reserve_gib')) is not int or not 0<=body['reserve_gib']<=100000:
+        raise ValueError('Informe uma reserva de 0 a 100000 GiB')
+    with STORAGE_POLICY_LOCK:
+        path=DATA/'library-storage.json'
+        temp=path.with_suffix('.tmp')
+        try:
+            temp.write_text(json.dumps({'reserve_gib':body['reserve_gib']}),encoding='utf-8')
+            os.replace(temp,path)
+        finally:temp.unlink(missing_ok=True)
+    return library_disk_status()
+
+def library_require_space(additional=0,minimum=512*1024**2):
+    reserve=library_reserve()*GIB
+    if shutil.disk_usage(DATA).free<max(minimum,reserve)+additional:
+        raise ValueError('Reserva de espaço livre atingida; dados já gravados preservados. Ajuste em Acervo e backups.')
+
 def library_disk_status():
     path=DATA/'games.sqlite'
     def size(p):
         try:return p.stat().st_size
         except FileNotFoundError:return 0
     return {'path':str(path),'bytes':size(path),'wal_bytes':size(path.with_name(path.name+'-wal')),
-            'free':shutil.disk_usage(DATA).free,'backup':external_backup_status()}
+            'free':shutil.disk_usage(DATA).free,'reserve_gib':library_reserve(),'backup':external_backup_status()}
 
 def external_backup_run(parent):
     import tempfile
@@ -2376,6 +2404,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/library/storage-config':
+                if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(library_storage_config(json.loads(self.rfile.read(size))))
             if self.path=='/api/library/external-backup':
                 if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(external_backup_start(json.loads(self.rfile.read(size))))

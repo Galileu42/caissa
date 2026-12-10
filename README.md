@@ -957,3 +957,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.36 — filtros combináveis de partidas
 - A tela Partidas permite buscar nomes de torneios locais, escolher um torneio e ano (até 50 sugestões), e combinar com jogador, fonte, resultado, Elo e ritmo. Ano exato, mês, rodada PGN e nome da abertura também estão disponíveis; ano/mês/rodada não dependem do índice de posições. O nome da abertura requer metadados indexados. A pesquisa é local e não implica cobertura integral das fontes.
+
+### CAISSA 1.36.1 — reserva de espaço livre
+- Configure a reserva em Acervo e backups → Armazenamento e HD externo. A configuração persiste entre reinícios e limita o avanço das importações mensais, históricas, Lumbra e indexação conforme o espaço livre. Os lotes confirmados permanecem. Não é cota rígida: espaço usado por outros programas, SQLite WAL e operações simultâneas podem variar; não afeta downloads do motor, exercícios ou Syzygy. Ajuste a reserva e reinicie a operação interrompida.
