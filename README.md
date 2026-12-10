@@ -987,3 +987,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.44 — manutenção não destrutiva
 - Em Acervo e backups → Armazenamento e HD externo → Manutenção segura, a auditoria executa quick_check em conexão somente leitura e calcula páginas livres reutilizáveis pelo SQLite. A exportação compactada usa VACUUM INTO em um novo arquivo, verifica o resultado e mantém o banco original. Não há substituição automática do banco ativo ou exclusão de registros. Não é uma recuperação automática de corrupção.
+
+### CAISSA 1.45 — exportação PGN em massa
+- Em Biblioteca → Partidas → Exportar em massa, escolha intervalo e quantidade (até 50 mil por arquivo). Usa a última pesquisa concluída, incluindo ordenação e agrupamento de possíveis duplicatas. O servidor prepara o PGN em arquivo temporário com leitura em lotes e preserva os cabeçalhos originais, sem alterar o banco. Para acervos maiores, exporte intervalos sucessivos. Os resultados podem mudar entre exportações se o acervo for atualizado; pause a coleta para maior consistência. Respeite a licença de cada fonte.

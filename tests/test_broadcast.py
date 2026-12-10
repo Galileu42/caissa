@@ -181,6 +181,20 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({})['total'],1)
         self.assertEqual(server.official_study_read(gid)['pgn'],PGN)
 
+    def test_filtered_pgn_export(self):
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Candidates').replace('2026.12.01','2025.03.02')),None,None,chess.pgn)
+        out=io.BytesIO()
+        result=server.library_query({'event':['Candidates'],'year':['2025'],'export_count':['1']},export=out)
+        self.assertEqual(result['count'],1)
+        self.assertEqual(result['bytes'],len(out.getvalue()))
+        self.assertIn(b'Candidates',out.getvalue())
+        self.assertNotIn(b'Fixture',out.getvalue())
+        out=io.BytesIO()
+        self.assertEqual(server.library_query({'distinct':['1'],'export_count':['1'],'export_offset':['1']},export=out)['count'],1)
+        with self.assertRaises(ValueError):server.library_query({'export_count':['50001']},export=io.BytesIO())
+        self.assertEqual(server.library_query({})['total'],2)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

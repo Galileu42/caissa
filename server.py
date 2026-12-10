@@ -912,7 +912,7 @@ def library_events(q):
         rows=[dict(r) for r in c.execute("SELECT event,year,SUM(games) games FROM discovery_events WHERE "+' AND '.join(where)+" GROUP BY event,year ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
     return {'rows':rows,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
 
-def library_query(q):
+def library_query(q,export=None):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(100000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
@@ -1006,15 +1006,37 @@ def library_query(q):
         if distinct:
             grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
             matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL) DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
-            total=c.execute('SELECT COUNT(*) FROM ('+matched+') WHERE rn=1',args).fetchone()[0]
             sort={'recent':'date DESC,id DESC','oldest':'date ASC,id ASC','rating':'MIN(wr,br) DESC,date DESC,id DESC','imported':'id DESC'}[q.get('sort',['imported'])[0]]
+            if export is not None:
+                selected='SELECT id FROM ('+matched+') WHERE rn=1 ORDER BY '+sort+' LIMIT ? OFFSET ?'
+                return library_export_write(c,selected,args,q,export)
+            total=c.execute('SELECT COUNT(*) FROM ('+matched+') WHERE rn=1',args).fetchone()[0]
             rows=[dict(x) for x in c.execute('SELECT * FROM ('+matched+') WHERE rn=1 ORDER BY '+sort+' LIMIT ? OFFSET ?',args+[limit,offset])]
         else:
+            if export is not None:
+                return library_export_write(c,'SELECT g.id'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
             total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         library_add_rounds(c,rows)
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
+
+def library_export_write(c,selected,args,q,out):
+    """Bounded-memory PGN export using precisely the same filters as library_query."""
+    amount=int(q.get('export_count',['50000'])[0]);start=int(q.get('export_offset',['0'])[0])
+    if not 1<=amount<=50000 or not 0<=start<=100000000:raise ValueError('Exporte de 1 a 50000 partidas por lote')
+    # Fetch original PGNs in the order selected, in small batches. One read snapshot.
+    c.execute('BEGIN')
+    cursor=c.execute(selected,args+[amount,start])
+    count=0;written=0
+    while True:
+        ids=[r[0] for r in cursor.fetchmany(100)]
+        if not ids:break
+        rows={r['id']:r['pgn'] for r in c.execute('SELECT id,pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
+        block=b''.join((rows[i].rstrip()+'\n\n').encode('utf-8') for i in ids)
+        if count%1000==0:library_require_space(len(block))
+        out.write(block);count+=len(ids);written+=len(block)
+    return {'count':count,'bytes':written}
 
 def library_game(id):
     with closing(game_library_conn()) as c:
@@ -2629,6 +2651,23 @@ def catalogue_backup_loop():
 class Handler(BaseHTTPRequestHandler):
     def reply(self,obj,code=200):
         data=json.dumps(obj,ensure_ascii=False).encode(); self.send_response(code); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.send_header('Cross-Origin-Resource-Policy','same-origin'); self.send_header('Referrer-Policy','no-referrer'); self.end_headers(); self.wfile.write(data)
+    def export_pgn(self,q):
+        import tempfile
+        with tempfile.TemporaryFile(dir=DATA) as out:
+            result=library_query(q,export=out)
+            if not result['count']:return self.reply({'error':'Nenhuma partida neste intervalo'},400)
+            out.seek(0)
+            self.send_response(200)
+            self.send_header('Content-Type','application/x-chess-pgn')
+            self.send_header('Content-Disposition','attachment; filename="caissa-partidas-filtradas.pgn"')
+            self.send_header('Content-Length',str(result['bytes']))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            self.end_headers()
+            try:shutil.copyfileobj(out,self.wfile,1024*1024)
+            except (BrokenPipeError,ConnectionResetError):pass
+
     def valid_host(self):
         return self.headers.get('Host','') in (f'127.0.0.1:{self.server.server_port}',f'localhost:{self.server.server_port}')
     def do_GET(self):
@@ -2666,6 +2705,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/library/fide':return self.reply(library_fide_players(parse_qs(u.query)))
             if u.path=='/api/library/players':return self.reply(library_players(parse_qs(u.query)))
             if u.path=='/api/library/events':return self.reply(library_events(parse_qs(u.query)))
+            if u.path=='/api/library/export':return self.export_pgn(parse_qs(u.query))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())

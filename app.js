@@ -805,15 +805,20 @@ CaissaLab();
   }catch(e){if(token===serial){$('officialCount').textContent=e.message;$('dbPositionStatus').textContent=e.message}}finally{openingGame=false}
  }
  function gameListMetadata(g){const date=String(g.date||'');const m=/^(\d{4})\.(\d{2})\.(\d{2})$/.exec(date);return [g.event&&g.event!=='?'?g.event:'Torneio não informado','Rodada '+(g.round&&g.round!=='?'?g.round:'—'),m?m[3]+'/'+m[2]+'/'+m[1]:date&&date!=='?'?date:'Data não informada'].join(' · ')}
+ let exportQuery=null,exportTotal=0;
+ function libraryQueryParams(){
+   const filters=catFilters();if(selectedPlayer)filters.player='';
+   return new URLSearchParams({folder,q:searchMode==='event'?$('officialSearch').value.trim():'',search_mode:searchMode,player_exact:selectedPlayer,fide:selectedFide,sort:$('dbGameSort').value,study:$('dbStudyFilter').value,pace:$('dbPace')?.value||'',distinct:$('dbDistinct')?.checked&&(selectedPlayer||folder||searchMode==='event'&&$('officialSearch').value.trim()||Object.entries(filters).some(([k,v])=>k!=='color'&&v))?'1':'0',opponent:selectedPlayer?$('dbOpponent').value.trim():'',outcome:selectedPlayer?$('dbPlayerOutcome').value:'',limit:30,offset,...filters});
+ }
  async function search(){
   if(searchMode==='player'&&!selectedPlayer&&$('officialSearch').value.trim())return findPlayers();
   const token=++serial;
   try{
-   const filters=catFilters();
-   if(selectedPlayer)filters.player='';
+   exportQuery=null;exportTotal=0;bulkExport.disabled=true;
    $('officialCount').textContent='Pesquisando partidas…';
-   const d=await api('/api/library/games?'+new URLSearchParams({folder,q:searchMode==='event'?$('officialSearch').value.trim():'',search_mode:searchMode,player_exact:selectedPlayer,fide:selectedFide,sort:$('dbGameSort').value,study:$('dbStudyFilter').value,pace:$('dbPace')?.value||'',distinct:$('dbDistinct')?.checked&&(selectedPlayer||folder||searchMode==='event'&&$('officialSearch').value.trim()||Object.entries(filters).some(([k,v])=>k!=='color'&&v))?'1':'0',opponent:selectedPlayer?$('dbOpponent').value.trim():'',outcome:selectedPlayer?$('dbPlayerOutcome').value:'',limit:30,offset,...filters}));
+   const params=libraryQueryParams(),d=await api('/api/library/games?'+params);
    if(token!==serial||page.hidden)return;
+   exportQuery=params;exportTotal=d.total;bulkExport.disabled=!d.total;exportRange.max=String(Math.max(1,d.total));exportRange.value='1';
    const list=$('officialGames');list.replaceChildren();selectedExport.clear();refreshExport();
    for(const g of d.rows){const b=el('button','','chesscom-game');const info=el('span','','chesscom-desc');info.append(el('strong',g.white+' × '+g.black),el('small',gameListMetadata(g)));b.append(info,el('span','→'));b.onclick=()=>openGame(g.id);const row=el('div','','db-export-row'),check=el('input');check.type='checkbox';check.setAttribute('aria-label','Selecionar '+g.white+' × '+g.black+' para exportação');check.onchange=()=>{if(check.checked)selectedExport.add(g.id);else selectedExport.delete(g.id);refreshExport()};row.append(check,b);list.append(row)}
    $('officialCount').textContent=d.total.toLocaleString('pt-BR')+(d.distinct?' resultados agrupados':' partidas')+' · página '+(Math.floor(offset/30)+1)+' de '+Math.max(1,Math.ceil(d.total/30));
@@ -1017,7 +1022,7 @@ CaissaLab();
  }
  searchLabel.before(searchType);searchInput.after(playerResults,selectionBar);$('officialFind').textContent='Encontrar jogadores';
  function displayPlayer(name){const parts=name.split(',');return parts.length===2&&parts.every(x=>x.trim())?parts[1].trim()+' '+parts[0].trim():name}
- function clearPlayer(){selectedExport.clear();refreshExport();++serial;selectedPlayer='';selectedFide='';awaitingPlayer=false;clearTimeout(playerTimer);playerResults.hidden=true;selectionBar.hidden=true;$('catPlayer').value='';$('officialGames').replaceChildren();$('dbPlayerFilters').hidden=true;$('dbOpponent').value='';$('dbPlayerOutcome').value='';$('dbPositionPlayer').checked=false;$('officialPrev').disabled=$('officialNext').disabled=true;$('officialCount').textContent=''}
+ function clearPlayer(){exportQuery=null;exportTotal=0;bulkExport.disabled=true;selectedExport.clear();refreshExport();++serial;selectedPlayer='';selectedFide='';awaitingPlayer=false;clearTimeout(playerTimer);playerResults.hidden=true;selectionBar.hidden=true;$('catPlayer').value='';$('officialGames').replaceChildren();$('dbPlayerFilters').hidden=true;$('dbOpponent').value='';$('dbPlayerOutcome').value='';$('dbPositionPlayer').checked=false;$('officialPrev').disabled=$('officialNext').disabled=true;$('officialCount').textContent=''}
  async function findPlayers(){
   clearTimeout(playerTimer);const term=searchInput.value.trim(),token=++serial;awaitingPlayer=true;
   $('officialGames').replaceChildren();$('officialPrev').disabled=$('officialNext').disabled=true;playerResults.hidden=false;selectionBar.hidden=true;
@@ -1046,7 +1051,12 @@ CaissaLab();
  function refreshExport(){exportButton.textContent='Exportar selecionadas ('+selectedExport.size+')';exportButton.disabled=!selectedExport.size}
  selectAll.onclick=()=>{for(const check of $('officialGames').querySelectorAll('.db-export-row input')){check.checked=true;check.onchange()}};
  exportButton.onclick=async()=>{if(!selectedExport.size)return;const ids=[...selectedExport];exportButton.disabled=true;try{const games=await Promise.all(ids.map(id=>api('/api/library/game?id='+id)));const url=URL.createObjectURL(new Blob([games.map(g=>g.pgn).join('\n\n')],{type:'application/x-chess-pgn'}));const a=el('a');a.href=url;a.download='caissa-partidas.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('officialCount').textContent=ids.length+' partidas originais exportadas com as atribuições do PGN.'}catch(e){$('officialCount').textContent=e.message}finally{refreshExport()}};
- const exportTools=el('div','','tools');exportTools.append(selectAll,exportButton);
+ const bulkExport=el('button','Exportar resultados filtrados (PGN)'),exportRange=el('input'),exportSize=el('input'),exportStatus=el('p','','muted');bulkExport.disabled=true;exportRange.type=exportSize.type='number';exportRange.min=exportSize.min='1';exportRange.value='1';exportSize.value='10000';exportSize.max='50000';exportRange.id='dbExportStart';exportSize.id='dbExportCount';
+ const bulkFold=el('details','','db-fold');bulkFold.append(el('summary','Exportar em massa'),el('p','Exporta os resultados da última pesquisa concluída, com os mesmos filtros e agrupamento. Até 50 mil por arquivo. Preserve as atribuições e licenças dos PGNs.','muted'));
+ const fromLabel=el('label','Começar no resultado nº');fromLabel.htmlFor=exportRange.id;const countLabel=el('label','Quantidade (até 50 mil)');countLabel.htmlFor=exportSize.id;
+ bulkFold.append(fromLabel,exportRange,countLabel,exportSize,bulkExport,exportStatus);
+ bulkExport.onclick=()=>{if(!exportQuery||!exportTotal)return;const start=Number(exportRange.value),size=Number(exportSize.value);if(!Number.isInteger(start)||start<1||start>exportTotal||!Number.isInteger(size)||size<1||size>50000){exportStatus.textContent='Informe um intervalo válido.';return}const count=Math.min(size,exportTotal-start+1);if(!confirm('Exportar até '+count.toLocaleString('pt-BR')+' partidas da última pesquisa?'))return;const params=new URLSearchParams(exportQuery);params.set('export_offset',String(start-1));params.set('export_count',String(count));const link=el('a');link.href='/api/library/export?'+params;link.download='caissa-partidas-filtradas.pgn';link.click();exportStatus.textContent='Solicitação enviada. Confira o download do navegador ou aplicativo; o arquivo pode levar algum tempo para ser preparado.'};
+ const exportTools=el('div','','tools');exportTools.append(selectAll,exportButton,bulkFold);
  gameControls.append(studyLabel,study,playerControls,exportTools);$('officialCount').before(gameControls);
  $('dbGameSort').onchange=$('dbPlayerOutcome').onchange=$('dbOpponentApply').onclick=()=>{offset=0;search()};
  $('dbOpponent').addEventListener('keydown',e=>{if(e.key==='Enter'){offset=0;search()}});
