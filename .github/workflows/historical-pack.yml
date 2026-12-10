@@ -1,0 +1,41 @@
+name: Optional historical data pack
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/historical-pack.yml'
+      - 'scripts/prepare_historical_pack.py'
+permissions:
+  contents: write
+concurrency:
+  group: historical-data-pack
+  cancel-in-progress: false
+jobs:
+  verify-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Download and verify complete archive
+        run: python scripts/prepare_historical_pack.py pack/figshare-4276523-v1.zip
+      - name: Publish optional dataset separately from application
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > pack/ATTRIBUTION.txt <<'EOF'
+          Chess Database — Schaigorodsky, Perotti & Billoni (2016)
+          Original unmodified ZIP: https://figshare.com/articles/dataset/Chess_Database/4276523/1
+          DOI: 10.6084/m9.figshare.4276523.v1
+          License: Creative Commons Attribution 4.0 International
+          https://creativecommons.org/licenses/by/4.0/
+          Original file ID 6971717; 870891090 bytes; MD5 90bed9e33640e7eab354a40dfd1eddb8.
+          This optional data release is not a CAISSA application update.
+          EOF
+          if ! gh release view data-historical-v1 >/dev/null 2>&1; then
+            gh release create data-historical-v1 --target "$GITHUB_SHA" --prerelease --latest=false --title "Acervo histórico opcional (1783–2009)" --notes-file pack/ATTRIBUTION.txt
+          fi
+          gh release upload data-historical-v1 pack/figshare-4276523-v1.zip pack/figshare-4276523-v1.sha256 pack/ATTRIBUTION.txt --clobber

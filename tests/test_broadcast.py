@@ -146,6 +146,23 @@ class BroadcastTests(unittest.TestCase):
             fixture['license']={'name':'CC BY-NC 4.0'}
             with self.assertRaises(ValueError):server.historic_metadata()
 
+    def test_historic_redirect_r2(self):
+        import urllib.request
+        req=urllib.request.Request('https://ndownloader.figshare.com/files/6971717')
+        redirect=server.HistoricRedirect()
+        dst='https://44c1cec316ec56bca76dfd65d2882b20.r2.cloudflarestorage.com/archive.zip'
+        self.assertEqual(redirect.redirect_request(req,None,302,'',{},dst).full_url,dst)
+        with self.assertRaises(ValueError):
+            redirect.redirect_request(req,None,302,'',{},'https://unrelated.r2.cloudflarestorage.com/archive.zip')
+
+    def test_game_round_field(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            pgn=PGN.replace('[Round "1"]','[Round "12.2"]')
+            self.assertEqual(server.history_import({'pgn':pgn})['added'],1)
+            self.assertEqual(server.library_query({})['rows'][0]['round'],server.library_round(pgn))
+        self.assertEqual(server.library_round('[Round "4.2"]\n\n1. e4'),'4.2')
+        self.assertEqual(server.library_round('1. e4'),'?')
+
     def test_display_duplicates(self):
         with patch.object(server,'broadcast_parser',return_value=chess.pgn):
             self.assertEqual(server.history_import({'pgn':PGN})['added'],1)

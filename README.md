@@ -936,3 +936,9 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.32.2 — correção do retorno real do Figshare
 - O teste público identificou que a versão 1 retorna licença com valor, nome e URL nulos. A página oficial declara CC BY 4.0. Quando a licença está ausente, aceita exclusivamente o DOI, versão, ID, tamanho e MD5 da edição conferida (arquivo 6971717, 870.891.090 bytes, MD5 90bed9e33640e7eab354a40dfd1eddb8). Licenças explicitamente divergentes continuam bloqueadas.
 - Verificação de rede inclui leitura dos primeiros quatro bytes do ZIP para confirmar início do download; não transfere o arquivo integral. Reimportação de arquivo mensal real testada com 79 registros e zero novos na segunda importação; descoberta de rodadas recentes também passou no teste anterior.
+
+
+### CAISSA 1.32.3 — acervo opcional e lista compacta
+- O teste ao vivo identificou redirecionamento do Figshare para um domínio Cloudflare R2 específico, agora autorizado. Tamanho e checksum continuam obrigatórios; outros destinos R2 continuam bloqueados.
+- O acervo original CC BY 4.0 pode ser disponibilizado como ZIP opcional em release de dados separado, após download integral e verificação MD5 e CRC. Não integra o instalador normal e não muda a versão mais recente do programa. O botão alternativo instala o ZIP verificado, e a instalação normal tenta esse pacote caso a fonte falhe. A disponibilidade depende do workflow de publicação do pacote.
+- Lista de partidas mostra apenas jogadores, torneio, rodada e data. Rodada é extraída dos PGNs da página visível, sem reconstruir o banco nem inventar dados ausentes. Análises, ratings, resultados e filtros permanecem acessíveis em suas funções.

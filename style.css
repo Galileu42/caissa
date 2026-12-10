@@ -740,3 +740,10 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 #themes .theme-selected{border-color:var(--accent);background:var(--panel2)}
 .theme-presets button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 @media(max-width:520px){#themes{max-height:300px}.download-choice{min-height:60px}}
+
+/* v1.32.3 — compact readable game list */
+#officialGames .chesscom-game,#dbPositionRows .chesscom-game{min-height:58px;padding:10px 12px;text-align:left}
+#officialGames .chesscom-desc,#dbPositionRows .chesscom-desc{display:grid;gap:4px;min-width:0}
+#officialGames .chesscom-desc strong,#dbPositionRows .chesscom-desc strong{font-size:14px;line-height:1.35;overflow-wrap:anywhere}
+#officialGames .chesscom-desc small,#dbPositionRows .chesscom-desc small{font-size:12px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+#histPack{margin-top:6px}

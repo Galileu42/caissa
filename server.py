@@ -818,6 +818,17 @@ def library_pace_batch(parser,limit=200):
                 c.executemany('INSERT OR IGNORE INTO catalogue_pace VALUES(?,?)',batch)
     return len(batch)
 
+def library_round(pgn):
+    match=re.search(r'(?m)^\[Round\s+"([^"\r\n]{1,100})"\s*\]',pgn)
+    return match.group(1) if match else '?'
+
+def library_add_rounds(c,rows):
+    if rows:
+        ids=[r['id'] for r in rows]
+        values={r['id']:library_round(r['pgn']) for r in c.execute('SELECT id,pgn FROM games WHERE id IN ('+','.join('?' for _ in ids)+')',ids)}
+        for r in rows:r['round']=values.get(r['id'],'?')
+    return rows
+
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
@@ -899,6 +910,7 @@ def library_query(q):
         else:
             total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        library_add_rounds(c,rows)
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
 
@@ -1179,12 +1191,21 @@ HIST_STATE={'phase':'idle','message':'Acervo histórico de 1783–2009 disponív
 class HistoricRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
         parsed=urlparse(newurl);host=parsed.hostname or ''
-        if parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443) or not (host=='figshare.com' or host.endswith('.figshare.com') or host.endswith('.figshareusercontent.com') or (host.endswith('.amazonaws.com') and ('s3' in host or 'figshare' in host))):
-            raise ValueError('Redirecionamento de arquivo histórico não autorizado')
+        if parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443) or not (host=='44c1cec316ec56bca76dfd65d2882b20.r2.cloudflarestorage.com' or host=='figshare.com' or host.endswith('.figshare.com') or host.endswith('.figshareusercontent.com') or (host.endswith('.amazonaws.com') and ('s3' in host or 'figshare' in host))):
+            raise ValueError('Redirecionamento de arquivo histórico não autorizado: '+host)
+        return super().redirect_request(req,fp,code,msg,headers,newurl)
+
+HIST_PACK_URL='https://github.com/Galileu42/caissa/releases/download/data-historical-v1/figshare-4276523-v1.zip'
+
+class HistoricPackRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,req,fp,code,msg,headers,newurl):
+        parsed=urlparse(newurl)
+        if parsed.scheme!='https' or parsed.username or parsed.password or parsed.port not in (None,443) or parsed.hostname not in ('github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'):
+            raise ValueError('Destino do pacote histórico não autorizado')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
 def historic_open(url):
-    opener=urllib.request.build_opener(HistoricRedirect())
+    opener=urllib.request.build_opener(HistoricPackRedirect() if url==HIST_PACK_URL else HistoricRedirect())
     return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=60)
 
 def historic_license_ok(value):
@@ -1378,10 +1399,12 @@ def lumbra_pause():
         return {'accepted':True}
 
 
-def historic_run():
+def historic_run(use_pack=False):
     try:
-        historic_progress(phase='metadata',message='Consultando Figshare…')
-        meta=historic_metadata()
+        historic_progress(phase='metadata',message='Consultando acervo histórico…')
+        if use_pack:
+            meta={'url':HIST_PACK_URL,'size':870891090,'md5':'90bed9e33640e7eab354a40dfd1eddb8'}
+        else:meta=historic_metadata()
         with closing(game_library_conn()) as c:
             c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
             row=c.execute("SELECT digest FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone()
@@ -1389,7 +1412,15 @@ def historic_run():
                 historic_progress(phase='done',message='Acervo Figshare já importado.');return
         parser=broadcast_parser();dest=DATA/'figshare-4276523-v1.zip'
         historic_progress(phase='download',message='Baixando acervo de 1783–2009…',total_bytes=meta['size'])
-        historic_download(meta,dest)
+        try:historic_download(meta,dest)
+        except (OSError,ValueError) as exc:
+            if use_pack:raise
+            # Only fall back for this exact public, verified historical edition.
+            if meta['size']!=870891090 or meta['md5']!='90bed9e33640e7eab354a40dfd1eddb8' or shutil.disk_usage(DATA).free<10*1024**3:raise
+            historic_progress(message='Fonte original indisponível; tentando pacote ZIP do Caissa…',bytes=0)
+            try:historic_download(dict(meta,url=HIST_PACK_URL),dest)
+            except Exception as backup:
+                raise ValueError('Fonte original: '+str(exc)+'; pacote opcional: '+str(backup)) from backup
         historic_progress(phase='import',message='Validando PGNs e importando partidas anteriores a 2020…',bytes=meta['size'])
         def progress(seen,added,rejected):
             historic_progress(seen=seen,added=added,rejected=rejected)
@@ -1403,11 +1434,11 @@ def historic_run():
     except InterruptedError as exc:historic_progress(phase='paused',message=str(exc))
     except Exception as exc:historic_progress(phase='error',message=str(exc))
 
-def historic_start():
+def historic_start(use_pack=False):
     with HIST_LOCK:
         if HIST_STATE['phase'] in ('starting','metadata','download','import'):return dict(HIST_STATE)
         HIST_STOP.clear();HIST_STATE.update(phase='starting',message='Preparando acervo histórico…',bytes=0,total_bytes=0,seen=0,added=0,rejected=0)
-        threading.Thread(target=historic_run,name='CAISSA-Historical',daemon=True).start()
+        threading.Thread(target=historic_run,args=(use_pack,),name='CAISSA-Historical',daemon=True).start()
         return dict(HIST_STATE)
 
 def historic_pause():
@@ -1434,7 +1465,7 @@ def library_positions(body):
         library_fide_schema(c)
         if mode=='exact' and body.get('indexed') is True:
             rows=c.execute("SELECT g.id,g.white,g.black,g.event,g.date,g.result,g.folder,MIN(p.ply) ply FROM catalogue_positions p JOIN games g ON g.id=p.game_id WHERE p.k=? AND g.id>? AND (?='' OR g.folder=?) AND (?='' OR g.white=? OR g.black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?))) GROUP BY g.id ORDER BY g.id LIMIT 201",(catalogue_key(board),cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
-            matches=[dict(r) for r in rows[:200]]
+            matches=library_add_rounds(c,[dict(r) for r in rows[:200]])
             return {'rows':matches,'cursor':matches[-1]['id'] if matches else cursor,'scanned':len(matches),'more':len(rows)>200,'indexed':True}
         rows=c.execute("SELECT id,white,black,event,date,result,folder,pgn FROM games WHERE id>? AND folder IN "+CAT_SQL+" AND (?='' OR folder=?) AND (?='' OR white=? OR black=?) AND (?='' OR EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=games.id AND (f.white_id=? OR f.black_id=?))) AND (?='' OR instr(lower(white),lower(?)) OR instr(lower(black),lower(?)) OR instr(lower(event),lower(?))) ORDER BY id LIMIT 201",(cursor,folder,folder,player,player,player,fide,fide,fide,q,q,q,q)).fetchall()
     parser=broadcast_parser()
@@ -1445,7 +1476,7 @@ def library_positions(body):
         p=game.board();iterator=iter(game.mainline_moves());ply=0
         while True:
             if catalogue_pattern(p,mode)==target:
-                item=dict(row);item.pop('pgn');item['ply']=ply;matches.append(item);break
+                item=dict(row);item['round']=library_round(item.pop('pgn'));item['ply']=ply;matches.append(item);break
             try:p.push(next(iterator));ply+=1
             except StopIteration:break
     return {'rows':matches,'cursor':cursor,'scanned':scanned,'more':len(rows)>200,'indexed':False}
@@ -2166,10 +2197,10 @@ class Handler(BaseHTTPRequestHandler):
                 if self.path.endswith('/start'):return self.reply(lumbra_begin(d))
                 if self.path.endswith('/finish'):return self.reply(lumbra_finish(d))
                 return self.reply(lumbra_pause())
-            if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause'):
+            if self.path in ('/api/broadcast/historic/start','/api/broadcast/historic/pause','/api/broadcast/historic/pack'):
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 self.rfile.read(size)
-                return self.reply(historic_start() if self.path.endswith('/start') else historic_pause())
+                return self.reply(historic_start(self.path.endswith('/pack')) if self.path.endswith('/start') else historic_pause())
             if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
                 if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
