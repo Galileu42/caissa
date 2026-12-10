@@ -942,3 +942,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - O teste ao vivo identificou redirecionamento do Figshare para um domínio Cloudflare R2 específico, agora autorizado. Tamanho e checksum continuam obrigatórios; outros destinos R2 continuam bloqueados.
 - O acervo original CC BY 4.0 pode ser disponibilizado como ZIP opcional em release de dados separado, após download integral e verificação MD5 e CRC. Não integra o instalador normal e não muda a versão mais recente do programa. O botão alternativo instala o ZIP verificado, e a instalação normal tenta esse pacote caso a fonte falhe. A disponibilidade depende do workflow de publicação do pacote.
 - Lista de partidas mostra apenas jogadores, torneio, rodada e data. Rodada é extraída dos PGNs da página visível, sem reconstruir o banco nem inventar dados ausentes. Análises, ratings, resultados e filtros permanecem acessíveis em suas funções.
+
+
+### CAISSA 1.33 — Lumbra completo
+- Importação de todas as datas do acervo Lumbra CC BY-NC 4.0, inclusive após 2020. Escolha OTB Complete ou períodos no site oficial e aceite pessoalmente a licença. O Caissa não contorna a aceitação nem redistribui a coleção.
+- Arquivo 7z aceito diretamente se o 7-Zip oficial estiver instalado (Windows ou PATH); PGNs são lidos em fluxo, sem extração integral. Limite de 8 GiB no arquivo enviado e 80 GiB descomprimidos para coleções Lumbra compactadas. O arquivo de origem do usuário não é removido.

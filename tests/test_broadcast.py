@@ -178,7 +178,7 @@ class BroadcastTests(unittest.TestCase):
         with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')), patch.object(server,'LUMBRA_SESSION',None), patch.object(server,'LUMBRA_STOP',__import__('threading').Event()), patch.object(server,'broadcast_parser',return_value=chess.pgn):
             with self.assertRaises(ValueError):
                 server.lumbra_begin({'accepted':False,'name':'games.pgn','size':len(data)})
-            with self.assertRaises(ValueError):
+            with patch.object(server,'lumbra_7z_binary',return_value=None),self.assertRaises(ValueError):
                 server.lumbra_begin({'accepted':True,'name':'games.7z','size':len(data)})
             session=server.lumbra_begin({'accepted':True,'name':'games.pgn','size':len(data)})
             token=session['token']
@@ -211,6 +211,15 @@ class BroadcastTests(unittest.TestCase):
             self.assertTrue(server.lumbra_pause()['accepted'])
             self.assertEqual(server.lumbra_status()['phase'],'paused')
             self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
+
+    def test_lumbra_complete_accepts_current_games(self):
+        import zipfile
+        path=Path(self.temp.name)/'complete.zip'
+        with zipfile.ZipFile(path,'w') as z:z.writestr('games.pgn',PGN)
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE)),patch.object(server,'broadcast_parser',return_value=chess.pgn),patch.object(server,'LUMBRA_STOP',__import__('threading').Event()):
+            server.lumbra_run(path)
+            self.assertEqual(server.lumbra_status()['phase'],'done')
+            self.assertEqual(server.library_query({'folder':[server.LUMBRA_FOLDER]})['total'],1)
 
     def test_recent_round_queue_and_final_games(self):
         import json

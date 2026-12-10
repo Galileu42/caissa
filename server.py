@@ -1279,16 +1279,16 @@ def historic_download(meta,dest):
         os.replace(temp,dest)
     finally:temp.unlink(missing_ok=True)
 
-def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None):
+def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None,before_year=2020):
     import zipfile
     added=rejected=0
     with zipfile.ZipFile(path) as archive:
         entries=[x for x in archive.infolist() if not x.is_dir() and x.filename.lower().endswith('.pgn')]
-        if not entries or len(entries)>200 or sum(x.file_size for x in entries)>16*1024**3:raise ValueError('ZIP histórico inválido ou acima do limite de 16 GiB descomprimidos')
+        if not entries or len(entries)>200 or sum(x.file_size for x in entries)>(80 if before_year is None else 16)*1024**3:raise ValueError('ZIP inválido ou acima do limite descomprimido permitido')
         for item in entries:
             # No extraction to filesystem; PGN is streamed from the archive.
             with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
-                a,b=broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=attribution,progress=progress,stop=stop)
+                a,b=broadcast_import_stream(stream,None,None,parser,folder,before_year=before_year,attribution=attribution,progress=progress,stop=stop)
                 added+=a;rejected+=b
     return added,rejected
 
@@ -1303,9 +1303,9 @@ def historic_local_import(path,noncommercial=False):
     def progress(seen,added,rejected):
         print(f'{seen} lidas | {added} novas | {rejected} ignoradas',flush=True)
         if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço livre insuficiente')
-    if path.suffix.lower()=='.zip':return historic_import_zip(path,parser,folder,source,progress=progress)
+    if path.suffix.lower()=='.zip':return historic_import_zip(path,parser,folder,source,progress=progress,before_year=None if noncommercial else 2020)
     with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
-        return broadcast_import_stream(stream,None,None,parser,folder,before_year=2020,attribution=source,progress=progress)
+        return broadcast_import_stream(stream,None,None,parser,folder,before_year=None if noncommercial else 2020,attribution=source,progress=progress)
 
 
 # Lumbra imports are local only. The provider requires a human to accept its
@@ -1333,12 +1333,13 @@ def lumbra_begin(body):
     name=body.get('name','');size=body.get('size')
     if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:raise ValueError('Arquivo inválido ou acima de 8 GiB')
     suffix=Path(name).suffix.lower()
-    if suffix not in ('.pgn','.zip'):raise ValueError('Extraia o .7z para PGN antes de selecionar o arquivo')
+    if suffix not in ('.pgn','.zip','.7z'):raise ValueError('Selecione PGN, ZIP ou 7z')
+    if suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial uma vez e tente novamente: https://www.7-zip.org/')
     with LUMBRA_LOCK:
         if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
         if shutil.disk_usage(DATA).free<max(1024**3,size+512*1024**2):raise ValueError('Espaço insuficiente para preparar o arquivo')
         path=DATA/('lumbra-upload'+suffix)
-        for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip'):old.unlink(missing_ok=True)
+        for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip',DATA/'lumbra-upload.7z'):old.unlink(missing_ok=True)
         path.touch(exist_ok=False)
         token=secrets.token_hex(24)
         LUMBRA_SESSION={'token':token,'path':path,'size':size,'offset':0}
@@ -1356,6 +1357,39 @@ def lumbra_chunk(token,offset,data):
         session['offset']+=len(data);LUMBRA_STATE['bytes']=session['offset']
         return {'offset':session['offset']}
 
+def lumbra_7z_binary():
+    for candidate in (shutil.which('7z'),shutil.which('7zz'),str(Path(os.environ.get('ProgramFiles',r'C:\Program Files'))/'7-Zip'/'7z.exe')):
+        if candidate and Path(candidate).is_file():return candidate
+    return None
+
+def lumbra_import_7z(path,parser,progress=None):
+    import subprocess,tempfile
+    binary=lumbra_7z_binary()
+    if not binary:raise ValueError('7-Zip não encontrado. Instale em https://www.7-zip.org/')
+    listing=subprocess.run([binary,'l','-slt','-ba','-sccUTF-8','--',str(path)],capture_output=True,timeout=120,check=True)
+    if len(listing.stdout)>2*1024*1024:raise ValueError('Listagem 7z excessiva')
+    entries=[]
+    for block in re.split(r'\r?\n\r?\n',listing.stdout.decode('utf-8','strict')):
+        fields=dict(line.split(' = ',1) for line in block.splitlines() if ' = ' in line)
+        name=fields.get('Path','')
+        if name.lower().endswith('.pgn') and fields.get('Folder')!='+' and fields.get('Encrypted')!='+':
+            if name.startswith(('-','@')) or any(ord(ch)<32 for ch in name) or len(name)>512:raise ValueError('Nome PGN inválido')
+            entries.append((name,int(fields.get('Size','0'))))
+    if not entries or len(entries)>200 or any(n<=0 for _,n in entries) or sum(n for _,n in entries)>80*1024**3:raise ValueError('Acervo 7z vazio ou maior que 80 GiB descomprimidos')
+    added=rejected=0
+    for name,_ in entries:
+        if LUMBRA_STOP.is_set():raise InterruptedError('Importação pausada')
+        with tempfile.TemporaryFile() as errors:
+            proc=subprocess.Popen([binary,'x','-so','-spd','-y','--',str(path),name],stdout=subprocess.PIPE,stderr=errors,stdin=subprocess.DEVNULL)
+            try:
+                with io.TextIOWrapper(proc.stdout,encoding='utf-8-sig',errors='replace') as stream:
+                    a,b=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE),stop=LUMBRA_STOP,progress=progress)
+                if proc.wait(timeout=30)!=0:raise ValueError('Falha de integridade na descompressão 7z; lotes anteriores preservados')
+                added+=a;rejected+=b
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait()
+    return added,rejected
+
 def lumbra_run(path):
     def report(seen,added,rejected):
         with LUMBRA_LOCK:LUMBRA_STATE.update(seen=seen,added=added,rejected=rejected)
@@ -1364,10 +1398,11 @@ def lumbra_run(path):
         parser=broadcast_parser()
         attribution=(LUMBRA_SOURCE,LUMBRA_LICENSE)
         if path.suffix=='.zip':
-            added,rejected=historic_import_zip(path,parser,LUMBRA_FOLDER,attribution,stop=LUMBRA_STOP,progress=report)
+            added,rejected=historic_import_zip(path,parser,LUMBRA_FOLDER,attribution,stop=LUMBRA_STOP,progress=report,before_year=None)
+        elif path.suffix=='.7z':added,rejected=lumbra_import_7z(path,parser,report)
         else:
             with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
-                added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,before_year=2020,attribution=attribution,stop=LUMBRA_STOP,progress=report)
+                added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,attribution=attribution,stop=LUMBRA_STOP,progress=report)
         result=dict(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
     except InterruptedError as exc:
         result=dict(phase='paused',message=str(exc))
@@ -1385,7 +1420,7 @@ def lumbra_finish(body):
         session=LUMBRA_SESSION
         if LUMBRA_STATE['phase']!='upload' or not session or body.get('token')!=session['token'] or session['offset']!=session['size']:raise ValueError('Arquivo incompleto ou sessão inválida')
         path=session['path'];LUMBRA_SESSION=None
-        LUMBRA_STATE.update(phase='import',message='Validando e importando partidas anteriores a 2020…')
+        LUMBRA_STATE.update(phase='import',message='Validando e importando a coleção selecionada…')
         threading.Thread(target=lumbra_run,args=(path,),name='CAISSA-Lumbra',daemon=True).start()
         return {'accepted':True}
 
