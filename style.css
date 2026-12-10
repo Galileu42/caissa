@@ -808,3 +808,5 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
  .review-library-game .review-analysis-controls #reviewStatus,
  .review-library-game .review-analysis-controls progress{grid-column:1/-1}
 }
+.review-library-game .review-board-panel>.review-player{width:100%;gap:12px}
+.review-library-game .review-board-frame{width:100%}
