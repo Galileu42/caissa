@@ -947,3 +947,7 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.33 — Lumbra completo
 - Importação de todas as datas do acervo Lumbra CC BY-NC 4.0, inclusive após 2020. Escolha OTB Complete ou períodos no site oficial e aceite pessoalmente a licença. O Caissa não contorna a aceitação nem redistribui a coleção.
 - Arquivo 7z aceito diretamente se o 7-Zip oficial estiver instalado (Windows ou PATH); PGNs são lidos em fluxo, sem extração integral. Limite de 8 GiB no arquivo enviado e 80 GiB descomprimidos para coleções Lumbra compactadas. O arquivo de origem do usuário não é removido.
+
+### CAISSA 1.34 — downloads sob demanda
+- Mesmo com sincronização mensal pausada, consulte o manifesto e importe meses selecionados ou todos os pendentes sem ativar o modo automático. A pausa da sincronização automática não cancela uma importação manual já iniciada.
+- Nas transmissões, escolha uma partida finalizada para salvar offline; o servidor verifica a partida novamente. Não existe pesquisa remota global por jogador no acervo Lumbra/Figshare sem baixar os arquivos.

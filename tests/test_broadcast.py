@@ -221,6 +221,14 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.lumbra_status()['phase'],'done')
             self.assertEqual(server.library_query({'folder':[server.LUMBRA_FOLDER]})['total'],1)
 
+    def test_remote_game_save(self):
+        rows=[{'pgn':PGN,'result':'1-0'}]
+        with patch.object(server,'live_round',return_value={'rows':rows}),patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            body={'round':'abcdefgh','index':0,'pgn':PGN}
+            self.assertEqual(server.save_remote_game(body)['added'],1)
+            self.assertEqual(server.save_remote_game(body)['added'],0)
+            with self.assertRaises(ValueError):server.save_remote_game(dict(body,pgn='wrong'))
+
     def test_recent_round_queue_and_final_games(self):
         import json
         now=1800000000

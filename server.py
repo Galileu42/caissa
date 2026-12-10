@@ -1102,7 +1102,7 @@ def broadcast_import_file(name,digest,pgn_module):
 def broadcast_progress(**changes):
     with BROADCAST_LOCK:BROADCAST_STATE.update(changes)
 
-def broadcast_sync():
+def broadcast_sync(selected=None):
     broadcast_progress(phase='running',message='Consultando acervo oficial…',added=0,archives=0,total=0)
     try:
         parser=broadcast_parser()
@@ -1113,11 +1113,11 @@ def broadcast_sync():
         with closing(game_library_conn()) as c:
             c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
             known=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
-        pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name]]
+        pending=[(name,entries[name]) for name in sorted(entries,reverse=True) if known.get(name)!=entries[name] and (selected is None or name in selected)]
         broadcast_progress(total=len(pending))
         added=rejected=0; failures=[]
         for i,(name,digest) in enumerate(pending):
-            if not broadcast_status()['enabled']:
+            if selected is None and not broadcast_status()['enabled']:
                 broadcast_progress(phase='idle',message='Sincronização pausada.');return
             broadcast_progress(message='Importando '+name,archives=i)
             try:
@@ -1135,12 +1135,33 @@ def broadcast_sync():
             broadcast_progress(phase='done',message=f'Acervo atualizado · {added} novas partidas · {rejected} registros não importados.',last_success=datetime.now(timezone.utc).isoformat())
     except Exception as exc:broadcast_progress(phase='error',message=str(exc))
 
+BROADCAST_RUN_LOCK=threading.Lock()
+
+def broadcast_available():
+    with broadcast_request('sha256sums.txt') as response:entries=broadcast_manifest(response.read(128*1024).decode('ascii'))
+    with closing(game_library_conn()) as c:
+        c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
+        installed=dict(c.execute('SELECT name,sha FROM broadcast_archives'))
+    return {'rows':[{'name':name,'month':name[21:28],'installed':installed.get(name)==digest} for name,digest in sorted(entries.items(),reverse=True)]}
+
+def broadcast_manual(body):
+    selected=body.get('names')
+    if not isinstance(selected,list) or not 1<=len(selected)<=500 or any(not isinstance(x,str) or not re.fullmatch(r'lichess_db_broadcast_\d{4}-(?:0[1-9]|1[0-2])\.pgn\.zst',x) for x in selected):raise ValueError('Selecione arquivos mensais válidos')
+    if not BROADCAST_RUN_LOCK.acquire(False):raise ValueError('Uma sincronização já está em andamento')
+    def run():
+        try:broadcast_sync(set(selected))
+        finally:BROADCAST_RUN_LOCK.release()
+    threading.Thread(target=run,name='CAISSA-Manual-Months',daemon=True).start()
+    return {'accepted':True}
+
 def broadcast_loop():
     # One worker, serialized downloads; retry automatically next day or on manual request.
     while True:
         BROADCAST_WAKE.clear()
         try:
-            if broadcast_status()['enabled']:broadcast_sync()
+            if broadcast_status()['enabled'] and BROADCAST_RUN_LOCK.acquire(False):
+                try:broadcast_sync()
+                finally:BROADCAST_RUN_LOCK.release()
         except Exception as exc:broadcast_progress(phase='error',message=str(exc))
         BROADCAST_WAKE.wait(BROADCAST_PERIOD)
 
@@ -1577,10 +1598,19 @@ def live_round(id):
         if game is None:break
         if game.errors or not game.board().is_valid() or game.headers.get('Variant','Standard') not in ('Standard','Chess','Normal'):continue
         h=game.headers
-        rows.append({'white':h.get('White','?'),'black':h.get('Black','?'),'event':h.get('Event','?'),'result':h.get('Result','*'),'pgn':game.accept(parser.StringExporter(headers=True,variations=False,comments=False))})
+        rows.append({'white':h.get('White','?'),'black':h.get('Black','?'),'event':h.get('Event','?'),'round':h.get('Round','?'),'date':h.get('Date','?'),'result':h.get('Result','*'),'pgn':game.accept(parser.StringExporter(headers=True,variations=False,comments=False))})
     return {'rows':rows,'source':'Lichess Broadcast','round':id}
 
 
+
+def save_remote_game(body):
+    rid=body.get('round');index=body.get('index');pgn=body.get('pgn')
+    if type(index) is not int or not 0<=index<500 or not isinstance(pgn,str) or len(pgn)>150000:raise ValueError('Partida inválida')
+    rows=live_round(rid)['rows']
+    if index>=len(rows) or rows[index]['pgn']!=pgn:raise ValueError('A transmissão mudou; consulte novamente')
+    if rows[index]['result'] not in ('1-0','0-1','1/2-1/2'):raise ValueError('A partida ainda não terminou')
+    added,rejected=broadcast_import_stream(io.StringIO(pgn),None,None,broadcast_parser(),attribution=RECENT_SOURCE)
+    return {'added':added,'rejected':rejected}
 
 # Personal near-real-time collection; durable round queue, no cloud or account service.
 RECENT_PERIOD=60
@@ -2171,6 +2201,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/broadcast/events':return self.reply(live_events())
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
+            if u.path=='/api/broadcast/available':return self.reply(broadcast_available())
             if u.path=='/api/broadcast/lumbra/status':return self.reply(lumbra_status())
             if u.path=='/api/broadcast/historic/status':return self.reply(historic_status())
             if u.path=='/api/catalogue/checkpoint':return self.reply(catalogue_checkpoint_read(parse_qs(u.query).get('id',['0'])[0]))
@@ -2270,6 +2301,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/recent/config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(recent_config(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/save-game':
+                if size>256*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(save_remote_game(json.loads(self.rfile.read(size))))
+            if self.path=='/api/broadcast/manual':
+                if size>32768 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(broadcast_manual(json.loads(self.rfile.read(size))))
             if self.path=='/api/broadcast/config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(broadcast_config(d.get('enabled')))
