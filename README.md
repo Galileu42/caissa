@@ -1000,3 +1000,4 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - Em **Posições e aberturas**, filtre por torneio, ano e rodada. A busca exata usa o índice para as partidas já processadas e lê os PGNs restantes em lotes. A opção de busca rápida restringe o resultado às partidas indexadas.
 - No Lumbra, ZIP e 7z com vários PGNs mostram totais acumulados de partidas examinadas, novas, duplicadas e inválidas. A leitura direta também aceita extensões em maiúsculas.
 - A auditoria de possíveis duplicatas exige a mesma data completa, além da assinatura de jogadores, posição inicial, lances e resultado. A revisão dos candidatos preserva os registros e seus estudos.
+- No Windows, o instalador do Stockfish 19 usa tamanho e SHA-256 fixados para a versão oficial, sem precisar consultar a API do GitHub antes de baixar.

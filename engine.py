@@ -1,5 +1,5 @@
 """Local Stockfish UCI interface. No shell, bounded search and execution time."""
-import os, re, shutil, subprocess, threading, queue, time, hashlib, json, platform, tempfile, urllib.request, zipfile
+import os, re, shutil, subprocess, threading, queue, time, hashlib, platform, tempfile, urllib.request, zipfile
 from pathlib import Path
 ROOT=Path(__file__).resolve().parent
 LOCK=threading.Lock()
@@ -10,7 +10,12 @@ ENGINE_INFO={'state':'unknown','name':'','path':''}
 INFO_LOCK=threading.Lock()
 INFO_KEY=None
 SF_TAG='sf_19'
-SF_API='https://api.github.com/repos/official-stockfish/Stockfish/releases/tags/'+SF_TAG
+# Official release asset sizes and SHA-256 values for the pinned stable tag.
+# Update these together with SF_TAG when changing the pinned engine version.
+SF_WINDOWS_ASSETS={
+    'stockfish-windows-x86-64-universal.zip':(81431614,'3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7'),
+    'stockfish-windows-arm64-universal.zip':(80190536,'8372ad3f0d7276deb2c70f801f541ec7db463219fc6d9c7592864e542aa4f401'),
+}
 MAX_ENGINE=160*1024*1024
 def engine_dir():
     local=os.environ.get('LOCALAPPDATA') if os.name=='nt' else None
@@ -34,16 +39,11 @@ def install_windows():
     if os.name!='nt': raise RuntimeError('Instalação automática disponível no Windows. Em Linux/macOS, instale Stockfish pelo sistema.')
     with INSTALL_LOCK:
         if binary(): return binary()
-        INSTALL_STATE.update(phase='download',message='Consultando Stockfish 19 oficial…')
+        INSTALL_STATE.update(phase='download',message='Preparando download do Stockfish 19 oficial…')
         try:
             name=windows_asset()
-            with request(SF_API) as r:
-                release=json.loads(r.read(2*1024*1024))
-            asset=next(a for a in release['assets'] if a['name']==name)
+            size,digest=SF_WINDOWS_ASSETS[name]
             url='https://github.com/official-stockfish/Stockfish/releases/download/'+SF_TAG+'/'+name
-            digest=asset.get('digest') or ''
-            if release.get('tag_name')!=SF_TAG or release.get('prerelease') or asset['browser_download_url']!=url or not re.fullmatch(r'sha256:[a-fA-F0-9]{64}',digest): raise ValueError('Metadados oficiais ou SHA-256 indisponíveis.')
-            size=int(asset['size'])
             if not 0<size<=MAX_ENGINE: raise ValueError('Tamanho inesperado do motor')
             folder=engine_dir();folder.mkdir(parents=True,exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='sf-',dir=folder) as tmp:
@@ -56,7 +56,7 @@ def install_windows():
                         if n>size: raise ValueError('Download excede tamanho declarado')
                         h.update(block);out.write(block)
                         INSTALL_STATE.update(message=f'Baixando Stockfish 19: {n//1048576}/{size//1048576} MB')
-                if n!=size or h.hexdigest()!=digest[7:].lower(): raise ValueError('SHA-256 ou tamanho do Stockfish incorreto')
+                if n!=size or h.hexdigest()!=digest: raise ValueError('SHA-256 ou tamanho do Stockfish incorreto')
                 INSTALL_STATE.update(phase='verify',message='Verificando executável oficial…')
                 with zipfile.ZipFile(archive) as z:
                     choices=[i for i in z.infolist() if not i.is_dir() and Path(i.filename).name.lower().startswith('stockfish') and i.filename.lower().endswith('.exe')]

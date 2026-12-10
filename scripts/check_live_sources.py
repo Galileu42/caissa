@@ -55,7 +55,7 @@ def main():
         except Exception as exc:
             results['monthly_download']={'ok':False,'error':str(exc)}
         try:
-            raw=server.live_request('/api/broadcast?nb=10','application/x-ndjson',8*1024*1024,60)
+            raw=server.live_request('/api/broadcast?nb=100','application/x-ndjson',8*1024*1024,60)
             count=server.recent_discover(raw,1)
             assert count>0,'Nenhuma rodada disponível'
             results['recent_discovery']={'ok':True,'rounds':count}
