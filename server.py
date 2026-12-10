@@ -35,6 +35,7 @@ def use_permanent_library(root=ROOT, localappdata=None):
     target=Path(localappdata)/'CAISSA'/'library'
     target.mkdir(parents=True,exist_ok=True)
     for name in ('puzzles.sqlite','profile.sqlite','games.sqlite','review-cache.sqlite','lichess_db_puzzle.csv.zst'):
+        if name=='games.sqlite' and (target/'library-location.json').exists():continue
         src,dst=legacy/name,target/name
         if src.is_file() and not dst.exists():
             temp=dst.with_name(dst.name+'.migration')
@@ -640,9 +641,24 @@ def study_tablebase(fen,online=False):
 LIBRARY_INIT_LOCK=threading.Lock()
 LIBRARY_INITIALIZED=set()
 
+GAME_LIBRARY_OVERRIDE=None
+
+def game_library_path():
+    return GAME_LIBRARY_OVERRIDE if GAME_LIBRARY_OVERRIDE is not None else DATA/'games.sqlite'
+
+def load_library_location():
+    global GAME_LIBRARY_OVERRIDE
+    pointer=DATA/'library-location.json'
+    if not pointer.exists():GAME_LIBRARY_OVERRIDE=None;return
+    d=json.loads(pointer.read_text(encoding='utf-8'))
+    path=Path(d['path'])
+    if not path.is_absolute() or not path.is_file() or path.name!='games.sqlite':
+        raise ValueError('Biblioteca externa indisponível. Reconecte o disco original; nenhum banco vazio será criado.')
+    GAME_LIBRARY_OVERRIDE=path
+
 def game_library_conn():
-    path=DATA/'games.sqlite'
-    c=sqlite3.connect(path,timeout=30)
+    path=game_library_path()
+    c=sqlite3.connect(path.as_uri()+'?mode=rw',timeout=30,uri=True) if GAME_LIBRARY_OVERRIDE is not None else sqlite3.connect(path,timeout=30)
     c.row_factory=sqlite3.Row
     c.execute('PRAGMA busy_timeout=30000')
     # WAL allows study reads while imports commit small batches. Initialize once per database.
@@ -994,7 +1010,7 @@ def repair_profile(body):
 
 def diagnostics():
     results={}
-    for name,path in [('perfil',PROFILE),('exercicios',DB),('biblioteca',DATA/'games.sqlite'),('cache',DATA/'review-cache.sqlite')]:
+    for name,path in [('perfil',PROFILE),('exercicios',DB),('biblioteca',game_library_path()),('cache',DATA/'review-cache.sqlite')]:
         if not path.is_file():results[name]={'state':'ausente'};continue
         try:
             with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as c:
@@ -2167,7 +2183,7 @@ def _catalogue_backup(full=False):
     folder=DATA/'database-backups';folder.mkdir(exist_ok=True)
     dest=folder/('games-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.sqlite' if full else 'studies-'+datetime.now(timezone.utc).strftime('%Y%m%d')+'.json')
     if full:
-        if shutil.disk_usage(DATA).free<(DATA/'games.sqlite').stat().st_size+512*1024**2:raise ValueError('Espaço insuficiente para backup integral')
+        if shutil.disk_usage(DATA).free<game_library_path().stat().st_size+512*1024**2:raise ValueError('Espaço insuficiente para backup integral')
         temp=dest.with_suffix('.tmp')
         try:
             with closing(game_library_conn()) as source,closing(sqlite3.connect(temp)) as out:source.backup(out,pages=256,sleep=.05)
@@ -2220,16 +2236,77 @@ def library_storage_config(body):
 
 def library_require_space(additional=0,minimum=512*1024**2):
     reserve=library_reserve()*GIB
-    if shutil.disk_usage(DATA).free<max(minimum,reserve)+additional:
+    if min(shutil.disk_usage(DATA).free,shutil.disk_usage(game_library_path().parent).free)<max(minimum,reserve)+additional:
         raise ValueError('Reserva de espaço livre atingida; dados já gravados preservados. Ajuste em Acervo e backups.')
 
 def library_disk_status():
-    path=DATA/'games.sqlite'
+    path=game_library_path()
     def size(p):
         try:return p.stat().st_size
         except FileNotFoundError:return 0
     return {'path':str(path),'bytes':size(path),'wal_bytes':size(path.with_name(path.name+'-wal')),
-            'free':shutil.disk_usage(DATA).free,'reserve_gib':library_reserve(),'backup':external_backup_status()}
+            'free':shutil.disk_usage(path.parent).free,'staging_free':shutil.disk_usage(DATA).free,'reserve_gib':library_reserve(),'backup':external_backup_status(),'move':library_move_status()}
+
+
+LIBRARY_MOVE_LOCK=threading.Lock()
+
+def library_write_json(path,value):
+    temp=path.with_suffix('.tmp')
+    temp.write_text(json.dumps(value,ensure_ascii=False),encoding='utf-8')
+    os.replace(temp,path)
+
+def library_move_status():
+    with LIBRARY_MOVE_LOCK:
+        path=DATA/'library-move.json'
+        return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'phase':'idle'}
+
+def library_move_request(body):
+    import uuid
+    if not isinstance(body,dict) or body.get('confirm') is not True:raise ValueError('Confirme a transferência')
+    with LIBRARY_MOVE_LOCK:
+        config=DATA/'library-move.json'
+        if body.get('cancel') is True:
+            library_write_json(config,{'phase':'cancelled'})
+            return {'phase':'cancelled'}
+        raw=body.get('directory')
+        if not isinstance(raw,str) or not raw.strip() or len(raw)>1000:raise ValueError('Informe uma pasta existente')
+        parent=Path(raw.strip())
+        if not parent.is_absolute() or not parent.is_dir():raise ValueError('Informe uma pasta absoluta existente')
+        state={'phase':'pending','directory':str(parent.resolve()),'request':uuid.uuid4().hex}
+        library_write_json(config,state)
+        return state
+
+def apply_library_move():
+    """Run only while the normal CAISSA server is stopped and the startup port is reserved."""
+    import tempfile
+    state=library_move_status()
+    if state.get('phase')!='pending':return state
+    parent=Path(state['directory']);config=DATA/'library-move.json'
+    try:
+        pointer=DATA/'library-location.json'
+        if pointer.exists() and json.loads(pointer.read_text(encoding='utf-8')).get('request')==state['request']:
+            load_library_location()
+            state.update(phase='done',path=str(game_library_path()))
+        else:
+            if not parent.is_absolute() or not parent.is_dir():raise ValueError('Disco de destino indisponível')
+            with closing(game_library_conn()) as source:
+                size=source.execute('PRAGMA page_count').fetchone()[0]*source.execute('PRAGMA page_size').fetchone()[0]
+                if shutil.disk_usage(parent).free<size+512*1024**2:raise ValueError('Espaço insuficiente no destino')
+                staging=Path(tempfile.mkdtemp(prefix='CAISSA-migracao-',dir=parent))
+                target=staging/'games.sqlite'
+                with closing(sqlite3.connect(target)) as output:
+                    source.backup(output,pages=256,sleep=.05)
+                    output.execute('PRAGMA journal_mode=DELETE')
+                    if output.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise ValueError('Cópia não passou na verificação SQLite')
+            final=parent/('CAISSA-ativa-'+staging.name.rsplit('-',1)[-1])
+            staging.rename(final);target=final/'games.sqlite'
+            library_write_json(pointer,{'path':str(target),'request':state['request']})
+            load_library_location()
+            state.update(phase='done',path=str(target),message='Biblioteca transferida; original preservado.')
+    except Exception as exc:
+        state.update(phase='error',message=str(exc))
+    with LIBRARY_MOVE_LOCK:library_write_json(config,state)
+    return state
 
 def external_backup_run(parent):
     import tempfile
@@ -2449,6 +2526,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/library/storage-config':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(library_storage_config(json.loads(self.rfile.read(size))))
+            if self.path=='/api/library/move':
+                if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(library_move_request(json.loads(self.rfile.read(size))))
             if self.path=='/api/library/external-backup':
                 if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(external_backup_start(json.loads(self.rfile.read(size))))
@@ -2531,9 +2611,15 @@ class Handler(BaseHTTPRequestHandler):
         self.reply({'ok':True})
 
 if __name__=='__main__':
-    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--import-fide-xml',type=Path); parser.add_argument('--fide-month'); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); opts=parser.parse_args()
+    parser=argparse.ArgumentParser(); parser.add_argument('--import-file',type=Path); parser.add_argument('--import-historic',type=Path); parser.add_argument('--import-fide-xml',type=Path); parser.add_argument('--fide-month'); parser.add_argument('--lumbra-noncommercial',action='store_true',help='Acervo Lumbra CC BY-NC 4.0, uso não comercial'); parser.add_argument('--port',type=int,default=8765);parser.add_argument('--no-browser',action='store_true'); parser.add_argument('--no-auto-import',action='store_true',help='Não baixar a base automaticamente'); parser.add_argument('--managed',action='store_true',help='Inicialização controlada pelo launcher'); parser.add_argument('--prepare-library',action='store_true'); opts=parser.parse_args()
     AUTO_RESTART=opts.managed and os.environ.get('CAISSA_AUTO_RESTART')=='1'
-    if opts.port==8765: use_permanent_library()
+    if opts.port==8765:
+        use_permanent_library();load_library_location()
+    if opts.prepare_library:
+        if opts.port!=8765:raise ValueError('Use a porta normal do CAISSA para manutenção')
+        with ThreadingHTTPServer(('127.0.0.1',opts.port),Handler):
+            result=apply_library_move();print(result)
+        sys.exit(1 if result.get('phase')=='error' else 0)
     if opts.import_fide_xml:
         print(fide_registry_import(opts.import_fide_xml,opts.fide_month),'registros FIDE importados');sys.exit(0)
     if opts.import_historic:

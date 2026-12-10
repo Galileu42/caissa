@@ -220,7 +220,9 @@ def apply_update():
         return None,str(e)
 
 def cli():
-    if not probe(): apply_update()
+    if not probe():
+        apply_update()
+        if not sys.argv[1:]:subprocess.call([python_console(),str(ROOT/'server.py'),'--prepare-library'],cwd=ROOT)
     return subprocess.call([python_console(),str(ROOT/'server.py'),*sys.argv[1:]],cwd=ROOT)
 
 def launcher_visibility(root,visible,auxiliary=True):
@@ -288,6 +290,10 @@ def gui():
                 report('Instalando janela desktop','Preparando o componente nativo WebView2.')
                 with LOG.open('a',encoding='utf-8') as out:
                     subprocess.run([python_console(),'-m','pip','install','pywebview==6.1'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,timeout=300,check=True,creationflags=NO_WINDOW)
+            report('Verificando biblioteca','Aplicando transferência pendente, se houver. Não desconecte o disco.')
+            with LOG.open('a',encoding='utf-8') as out:
+                maintenance=subprocess.run([python_console(),'-u',str(ROOT/'server.py'),'--prepare-library'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW)
+            if maintenance.returncode:events.put(('warning','Transferência não concluída; consulte a biblioteca e o log.'))
             report('Iniciando servidor local','Abrindo a academia e preparando Stockfish e exercícios.')
             with LOG.open('a',encoding='utf-8') as out:
                 child=subprocess.Popen([python_console(),'-u',str(ROOT/'server.py'),'--no-browser','--managed'],cwd=ROOT,stdout=out,stderr=subprocess.STDOUT,creationflags=NO_WINDOW,env={**os.environ,'CAISSA_AUTO_RESTART':'1'})

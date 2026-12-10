@@ -471,6 +471,25 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn),(1,0))
         with self.assertRaises(ValueError):server.library_storage_config({'reserve_gib':True})
 
+    def test_offline_library_transfer(self):
+        from contextlib import closing
+        root=Path(self.temp.name)
+        dest=root/'external';dest.mkdir()
+        with patch.object(server,'GAME_LIBRARY_OVERRIDE',None):
+            server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+            gid=server.library_query({})['rows'][0]['id']
+            server.official_study_write({'id':gid,'pgn':PGN})
+            server.library_move_request({'directory':str(dest),'confirm':True})
+            self.assertEqual(server.library_move_status()['phase'],'pending')
+            result=server.apply_library_move()
+            self.assertEqual(result['phase'],'done',result)
+            self.assertTrue((root/'games.sqlite').exists())
+            self.assertTrue(Path(result['path']).is_file())
+            self.assertEqual(server.official_study_read(gid)['pgn'],PGN)
+            self.assertEqual(server.library_query({})['total'],1)
+            self.assertEqual(server.game_library_path(),Path(result['path']))
+            self.assertEqual(server.apply_library_move()['phase'],'done')
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})
