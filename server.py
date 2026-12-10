@@ -1366,9 +1366,13 @@ class HistoricPackRedirect(urllib.request.HTTPRedirectHandler):
             raise ValueError('Destino do pacote histórico não autorizado')
         return super().redirect_request(req,fp,code,msg,headers,newurl)
 
-def historic_open(url):
+def historic_open(url,offset=0):
     opener=urllib.request.build_opener(HistoricPackRedirect() if url==HIST_PACK_URL else HistoricRedirect())
-    return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=60)
+    headers={'User-Agent':'CAISSA/'+updates.version(),'Accept-Encoding':'identity'}
+    if offset:
+        if type(offset) is not int or not 0<offset<HIST_LIMIT:raise ValueError('Posição de download inválida')
+        headers['Range']=f'bytes={offset}-'
+    return opener.open(urllib.request.Request(url,headers=headers),timeout=60)
 
 def historic_license_ok(value):
     if isinstance(value,str):value={'name':value,'url':value}
@@ -1418,28 +1422,49 @@ def historic_status():
 
 def historic_download(meta,dest):
     import hashlib
+    expected=meta['size'];digest=meta['md5']
+    if type(expected) is not int or not 0<expected<=HIST_LIMIT or not re.fullmatch('[a-f0-9]{32}',digest):raise ValueError('Identidade do arquivo inválida')
     def verified(path):
-        if not path.is_file() or path.stat().st_size!=meta['size']:return False
+        if not path.is_file() or path.stat().st_size!=expected:return False
         h=hashlib.md5()
         with path.open('rb') as f:
             for block in iter(lambda:f.read(1024*1024),b''):
                 if HIST_STOP.is_set():raise InterruptedError('Importação pausada')
                 h.update(block)
-        return h.hexdigest()==meta['md5']
+        return h.hexdigest()==digest
     if verified(dest):return
-    library_require_space(meta['size'],minimum=max(10*1024**3,meta['size']*2))
-    temp=dest.with_suffix('.part');h=hashlib.md5();size=0
+    temp=dest.with_name(dest.name+'.'+digest+'.part')
+    offset=temp.stat().st_size if temp.exists() else 0
+    if offset==expected and verified(temp):
+        os.replace(temp,dest);return
+    if offset>=expected:offset=0
+    library_require_space(expected-offset,minimum=max(10*1024**3,expected*2))
+    historic_progress(bytes=offset,total_bytes=expected)
+    if HIST_STOP.is_set():raise InterruptedError('Download pausado')
     try:
-        with historic_open(meta['url']) as response,temp.open('wb') as out:
+        response=historic_open(meta['url'],offset) if offset else historic_open(meta['url'])
+    except urllib.error.HTTPError as exc:
+        if not offset or exc.code!=416:raise
+        offset=0;response=historic_open(meta['url'])
+    with response:
+        code=response.getcode()
+        if code==206:
+            m=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',response.headers.get('Content-Range',''))
+            if not m or int(m[1])!=offset or int(m[2])!=expected-1 or int(m[3])!=expected:
+                raise ValueError('Faixa histórica incompatível; parcial preservado')
+        elif code==200:offset=0
+        else:raise ValueError('Resposta histórica inesperada')
+        size=offset
+        with temp.open('ab' if offset else 'wb') as out:
             for block in iter(lambda:response.read(1024*1024),b''):
-                if HIST_STOP.is_set():raise InterruptedError('Download pausado')
+                if HIST_STOP.is_set():raise InterruptedError('Download pausado; bytes preservados')
                 size+=len(block)
-                if size>meta['size']:raise ValueError('Arquivo maior que o tamanho informado')
-                library_require_space(len(block));h.update(block);out.write(block)
-                historic_progress(bytes=size,total_bytes=meta['size'])
-        if size!=meta['size'] or h.hexdigest()!=meta['md5']:raise ValueError('Tamanho ou MD5 não corresponde à fonte')
-        os.replace(temp,dest)
-    finally:temp.unlink(missing_ok=True)
+                if size>expected:raise ValueError('Arquivo maior que o tamanho informado')
+                library_require_space(len(block));out.write(block)
+                historic_progress(bytes=size,total_bytes=expected)
+    if size!=expected:raise ValueError('Download incompleto; bytes preservados')
+    if not verified(temp):raise ValueError('MD5 não corresponde à fonte; próxima tentativa reinicia o arquivo')
+    os.replace(temp,dest)
 
 def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None,before_year=2020):
     import zipfile

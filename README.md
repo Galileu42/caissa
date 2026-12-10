@@ -975,3 +975,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.40 — preparação para grandes bibliotecas
 - O indexador em segundo plano cria índices de torneio/data, data e fonte/data para acelerar consultas seletivas. A primeira construção pode ser demorada e ocupar espaço adicional. A paginação permite consultar além de 10 milhões de registros. O script de benchmark sintético aceita até 13 milhões de registros e um disco de teste (`python scripts/benchmark_database.py --rows 13000000 --directory CAMINHO`). Não mede a importação real de PGNs, indexação de posições ou uso do motor, e não comprova desempenho com o acervo Lumbra completo.
+
+### CAISSA 1.41 — retomada do acervo Figshare
+- Downloads históricos incompletos são guardados em arquivo parcial vinculado ao MD5 da edição. O pacote alternativo pode continuar o mesmo arquivo quando o servidor oferece HTTP Range válido; caso contrário reinicia. O MD5 e o tamanho são conferidos integralmente antes de importar. Pausa e erro de conexão preservam bytes já gravados. O Lumbra continua exigindo download autorizado no site oficial.

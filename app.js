@@ -867,7 +867,7 @@ CaissaLab();
  page.append(extra);$('dbCollection').value=folder;
 
  const historic=el('div','','storage-location');
- historic.innerHTML='<h3>Acervo histórico automático · 1783–2009</h3><p>Base acadêmica com cerca de 3,5 milhões de registros brutos. O número final depende da validação e deduplicação. Reserve pelo menos 10 GiB livres. Fonte: Schaigorodsky, Perotti e Billoni (2016), CC BY 4.0, DOI 10.6084/m9.figshare.4276523.v1.</p><div class="tools"><button id="histStart" class="primary">Baixar e importar acervo histórico</button><button id="histPause" disabled>Pausar</button></div><progress id="histProgress" hidden style="width:100%"></progress><p id="histStatus" role="status"></p><p class="muted">Para complementar 2010–2019 e outros períodos, utilize a coleção Lumbra abaixo.</p>';
+ historic.innerHTML='<h3>Acervo histórico automático · 1783–2009</h3><p>Base acadêmica com cerca de 3,5 milhões de registros brutos. O número final depende da validação e deduplicação. Reserve pelo menos 10 GiB livres. Fonte: Schaigorodsky, Perotti e Billoni (2016), CC BY 4.0, DOI 10.6084/m9.figshare.4276523.v1.</p><div class="tools"><button id="histStart" class="primary">Baixar e importar acervo histórico</button><button id="histPause" disabled>Pausar</button></div><progress id="histProgress" hidden style="width:100%"></progress><p id="histStatus" role="status"></p><p class="muted">O download histórico mantém bytes parciais e retoma quando a fonte suporta HTTP Range. Para complementar 2010–2019 e outros períodos, utilize a coleção Lumbra abaixo.</p>';
  page.append(historic);
 
  const lumbra=el('div','','storage-location');

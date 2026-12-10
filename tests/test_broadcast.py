@@ -108,6 +108,33 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(server.library_query({'event':['Fixture'],'year':['2026'],'sort':['recent']})['total'],1)
         self.assertEqual(server.library_query({'offset':['13000000']})['rows'],[])
 
+    def test_historical_range_resume(self):
+        import hashlib
+        data=b'archive fixture'*100
+        digest=hashlib.md5(data).hexdigest()
+        dest=Path(self.temp.name)/'historical.zip'
+        partial=dest.with_name(dest.name+'.'+digest+'.part')
+        meta={'url':server.HIST_PACK_URL,'size':len(data),'md5':digest}
+        class Response(io.BytesIO):
+            def __init__(self,payload,code,headers):
+                super().__init__(payload);self.code=code;self.headers=headers
+            def getcode(self):return self.code
+        partial.write_bytes(data[:30])
+        server.HIST_STOP.clear()
+        with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data[30:],206,{'Content-Range':f'bytes 30-{len(data)-1}/{len(data)}'})) as request:
+            server.historic_download(meta,dest)
+            request.assert_called_once_with(meta['url'],30)
+        self.assertEqual(dest.read_bytes(),data)
+        other=dest.with_name('other.zip')
+        part=other.with_name(other.name+'.'+digest+'.part')
+        part.write_bytes(data[:30])
+        with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data[:50],200,{})):
+            with self.assertRaises(ValueError):server.historic_download(meta,other)
+        self.assertEqual(part.read_bytes(),data[:50])
+        with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data,200,{})):
+            server.historic_download(meta,other)
+        self.assertEqual(other.read_bytes(),data)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):
