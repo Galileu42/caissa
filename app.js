@@ -1542,7 +1542,7 @@ CaissaLab();
 (function(){
  const panel=el('section','','storage-location download-center');panel.id='downloadCenter';
  const list=el('div','','download-center-list'),summary=el('p','','muted');
- panel.append(el('h3','Central de downloads'),summary,list);
+ const manage=el('button','Gerenciar acervos de partidas');manage.type='button';manage.onclick=()=>{showPage('database');document.querySelector('[data-db-tab=storage]')?.click()};panel.append(el('h3','Central de downloads'),summary,manage,list);
  $('settingsLibrary').prepend(panel);
  const shortcut=el('button','Downloads','nav-downloads');shortcut.type='button';shortcut.onclick=()=>{showPage('settings');selectSectionTab('settings','settingsLibrary');panel.scrollIntoView({block:'start'});void refresh()};
  const home=$('homeSetup');if(home)home.before(shortcut);
@@ -1558,7 +1558,7 @@ CaissaLab();
     if(transferring)samples.set(key,{bytes,total,now});else samples.delete(key);
     const row=el('div','','download-center-row'),head=el('div','','download-center-head');head.append(el('strong',name),el('span',transferring&&downloadPercent(bytes,total)||({done:'Concluído',paused:'Pausado',error:'Falha',idle:'Inativo',import:'Importando',verify:'Verificando'}[d.phase]|| (running?'Em andamento':'Inativo'))));row.append(head);
     if(transferring&&total){const meter=el('progress');meter.max=total;meter.value=Math.min(total,bytes);meter.setAttribute('aria-label',name+' · progresso');row.append(meter)}
-    if(transferring&&key!=='engine'){let line=downloadAmount(bytes,total);if(rate>0){line+=' · '+(rate/1048576).toFixed(1)+' MiB/s';if(total>bytes){const seconds=Math.ceil((total-bytes)/rate);line+=' · ~'+(seconds>=60?Math.ceil(seconds/60)+' min':seconds+' s')+' restantes neste arquivo'}}row.append(el('small',line,'muted'))}
+    if(transferring){let line=downloadAmount(bytes,total);if(rate>0){line+=' · '+(rate/1048576).toFixed(1)+' MiB/s';if(total>bytes){const seconds=Math.ceil((total-bytes)/rate);line+=' · ~'+(seconds>=60?Math.ceil(seconds/60)+' min':seconds+' s')+' restantes neste arquivo'}}row.append(el('small',line,'muted'))}
     row.append(el('small',d.message||'Sem transferência ativa.','muted'));rows.push(row);
    }
    active=n>0;shortcut.textContent=active?'Downloads ('+n+')':'Downloads';summary.textContent=n?n+' operação(ões) em andamento. Tempo restante aproximado por arquivo.':'Nenhuma transferência ativa.';list.replaceChildren(...rows);

@@ -39,10 +39,11 @@ def install_windows():
     if os.name!='nt': raise RuntimeError('Instalação automática disponível no Windows. Em Linux/macOS, instale Stockfish pelo sistema.')
     with INSTALL_LOCK:
         if binary(): return binary()
-        INSTALL_STATE.update(phase='download',message='Preparando download do Stockfish 19 oficial…')
+        INSTALL_STATE.update(phase='download',bytes=0,total=0,message='Preparando download do Stockfish 19 oficial…')
         try:
             name=windows_asset()
             size,digest=SF_WINDOWS_ASSETS[name]
+            INSTALL_STATE.update(bytes=0,total=size)
             url='https://github.com/official-stockfish/Stockfish/releases/download/'+SF_TAG+'/'+name
             if not 0<size<=MAX_ENGINE: raise ValueError('Tamanho inesperado do motor')
             folder=engine_dir();folder.mkdir(parents=True,exist_ok=True)
@@ -55,7 +56,7 @@ def install_windows():
                         n+=len(block)
                         if n>size: raise ValueError('Download excede tamanho declarado')
                         h.update(block);out.write(block)
-                        INSTALL_STATE.update(message=f'Baixando Stockfish 19: {100*n/size:.1f}% · {n/1048576:.1f}/{size/1048576:.1f} MiB')
+                        INSTALL_STATE.update(bytes=n,total=size,message=f'Baixando Stockfish 19: {100*n/size:.1f}% · {n/1048576:.1f}/{size/1048576:.1f} MiB')
                 if n!=size or h.hexdigest()!=digest: raise ValueError('SHA-256 ou tamanho do Stockfish incorreto')
                 INSTALL_STATE.update(phase='verify',message='Verificando executável oficial…')
                 with zipfile.ZipFile(archive) as z:

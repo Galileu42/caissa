@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 import chess
+import random
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -63,7 +64,41 @@ console.log('Coach audit: four real engine cases, mate, stalemate, and check pri
 """
     subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(cases),text=True,check=True)
 
+def audit_generated_positions():
+    # Deterministic independently legal positions, not annotated master games.
+    rng=random.Random(20261210)
+    positions=[]
+    for game in range(60):
+        board=chess.Board()
+        for ply in range(1,151):
+            if board.is_game_over():break
+            board.push(rng.choice(list(board.legal_moves)))
+            if ply%2 or len(positions)>=3000:continue
+            if not board.is_game_over():
+                positions.append({'fen':board.fen(),'moves':sorted(m.uci() for m in board.legal_moves),'check':board.is_check()})
+        if len(positions)>=3000:break
+    assert len(positions)==3000,len(positions)
+    script=r"""
+const C=require('./chess.js'),T=require('./training.js'),assert=require('node:assert/strict'),fs=require('node:fs');
+const positions=JSON.parse(fs.readFileSync(0,'utf8'));let exposed=0,outposts=0,checks=0;
+for(const row of positions){
+ const p=C.parse(row.fen);
+ assert.deepEqual(C.legal(p).map(C.key).sort(),row.moves,row.fen);
+ assert.equal(C.checked(p),row.check,row.fen);
+ const profile=T.positionalProfile(C,p),ideas=T.positionalIdeas(C,p);
+ assert(Array.isArray(ideas)&&ideas.every(x=>typeof x==='string'&&x.length>0),row.fen);
+ if(row.check){assert.equal(ideas.length,1);assert.match(ideas[0],/xeque/);checks++}
+ for(const sq of profile.outposts){assert(['n','b'].includes(p.b[C.idx(sq)].toLowerCase()));assert.equal(C.side(p.b[C.idx(sq)]),p.t);outposts++}
+ for(const x of profile.exposed){assert.equal(C.side(p.b[C.idx(x.square)]),p.t);exposed++}
+ const d=T.positionCoach(C,p,null);assert(d.headline&&d.message);
+}
+console.log(JSON.stringify({generated:positions.length,checks,outposts,exposed,scope:'Independent legal move parity and structural invariants; not master annotation quality'}));
+"""
+    subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(positions),text=True,check=True)
+
 if __name__=='__main__':
     if sys.platform=='win32':engine.install_windows()
-    try:audit()
+    try:
+        audit()
+        audit_generated_positions()
     finally:engine.close_session()

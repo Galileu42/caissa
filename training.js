@@ -427,7 +427,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    for(const q of item.attacks){const a=maps[color].get(q)||[];a.push(item);maps[color].set(q,a)}
   }
   const pawns=own.filter(x=>x.piece==='p'),op=enemy.filter(x=>x.piece==='p'),rank=i=>8-(i>>4),advance=i=>side===1?rank(i):9-rank(i);
-  const enemyPawnCanChallenge=i=>op.some(x=>Math.abs((i&7)-(x.i&7))===1&&((i>>4)-(x.i>>4))*side<=0);
+  const enemyPawnCanChallenge=i=>op.some(x=>Math.abs((i&7)-(x.i&7))===1&&((i>>4)-(x.i>>4))*side>0);
   const ownPawnDefends=i=>(maps[side].get(i)||[]).some(x=>x.piece==='p');
   const outposts=own.filter(x=>['n','b'].includes(x.piece)&&advance(x.i)>=4&&advance(x.i)<=6&&ownPawnDefends(x.i)&&!enemyPawnCanChallenge(x.i));
   const weakSquares=[];
@@ -517,9 +517,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   for(const x of T.strategicChanges(C,pos,next))facts.push(x);
   // A bad move's concrete refutation is more useful than a hypothetical plan
   // based on a position that the opponent is about to change.
-  if(!bad&&reply.steps.length>=2){
-   const future=reply.steps[1].next;
-   if(future.t===next.t&&!C.checked(future)){const last=reply.steps[0].next;if(last.t===pos.t&&!C.checked(last))for(const x of positionalIdeas(C,last).slice(0,3))facts.push('Após '+reply.steps[0].san+', investigue: '+x);}
+  if(!bad&&reply.steps.length){
+   const last=reply.steps[0].next;
+   if(last.t===pos.t&&!C.checked(last))for(const x of positionalIdeas(C,last).slice(0,3))facts.push('Após '+reply.steps[0].san+', investigue: '+x);
   }
   if(good&&equal>=2&&netActual<=material(C,pos,pos.t)-2&&1-T.expectedScore(after)>=.45)facts.push('A variante aceita déficit material, mas a avaliação estimada não é decisivamente desfavorável. Investigue compensação por atividade ou ameaças; não é prova de sacrifício correto.');
   if(bad&&response&&C.checked(response.next))facts.push('A resposta calculada '+response.san+' dá xeque. Examine primeiro as defesas legais.');
