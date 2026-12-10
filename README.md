@@ -931,3 +931,8 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.32.1 — verificação de fontes reais
 - A fonte mensal exibe o último arquivo importado e a data mais recente registrada localmente; isso não demonstra cobertura integral. O agrupamento de possíveis duplicatas é aplicado a pesquisas filtradas para evitar uma varredura global na abertura da biblioteca.
 - Workflow Library live sources verifica metadados históricos, manifesto mensal, download e importação repetida de uma pequena coleção real (abril de 2020), e descoberta de rodadas recentes. Não baixa o acervo histórico completo, não testa importação Lumbra real e não confirma todas as partidas até hoje.
+
+
+### CAISSA 1.32.2 — correção do retorno real do Figshare
+- O teste público identificou que a versão 1 retorna licença com valor, nome e URL nulos. A página oficial declara CC BY 4.0. Quando a licença está ausente, aceita exclusivamente o DOI, versão, ID, tamanho e MD5 da edição conferida (arquivo 6971717, 870.891.090 bytes, MD5 90bed9e33640e7eab354a40dfd1eddb8). Licenças explicitamente divergentes continuam bloqueadas.
+- Verificação de rede inclui leitura dos primeiros quatro bytes do ZIP para confirmar início do download; não transfere o arquivo integral. Reimportação de arquivo mensal real testada com 79 registros e zero novos na segunda importação; descoberta de rodadas recentes também passou no teste anterior.

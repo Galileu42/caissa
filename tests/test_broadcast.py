@@ -134,6 +134,18 @@ class BroadcastTests(unittest.TestCase):
         self.assertFalse(server.historic_license_ok('CC BY-NC 4.0'))
         self.assertTrue(server.historic_license_ok({'url':'https://creativecommons.org/licenses/by/4.0/'}))
 
+    def test_historic_null_license_pinned_release(self):
+        import json
+        fixture={'id':4276523,'doi':'10.6084/m9.figshare.4276523.v1','version':1,'license':{'value':None,'name':None,'url':None},'files':[{'name':'all.pgn.zip','id':6971717,'size':870891090,'computed_md5':'90bed9e33640e7eab354a40dfd1eddb8'}]}
+        def read(_):return io.BytesIO(json.dumps(fixture).encode())
+        with patch.object(server,'historic_open',side_effect=read):
+            self.assertEqual(server.historic_metadata()['size'],870891090)
+            fixture['files'][0]['computed_md5']='b'*32
+            with self.assertRaises(ValueError):server.historic_metadata()
+            fixture['files'][0]['computed_md5']='90bed9e33640e7eab354a40dfd1eddb8'
+            fixture['license']={'name':'CC BY-NC 4.0'}
+            with self.assertRaises(ValueError):server.historic_metadata()
+
     def test_display_duplicates(self):
         with patch.object(server,'broadcast_parser',return_value=chess.pgn):
             self.assertEqual(server.history_import({'pgn':PGN})['added'],1)

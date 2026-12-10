@@ -16,6 +16,11 @@ def main():
         try:
             meta=server.historic_metadata()
             results['figshare_metadata']={'ok':True,'bytes':meta['size'],'md5':meta['md5']}
+            try:
+                with server.historic_open(meta['url']) as response:header=response.read(4)
+                assert header==b'PK\x03\x04',repr(header)
+                results['figshare_download_start']={'ok':True,'zip_header':True}
+            except Exception as exc:results['figshare_download_start']={'ok':False,'error':str(exc)}
         except Exception as exc:
             results['figshare_metadata']={'ok':False,'error':str(exc)}
             for endpoint in (server.HIST_ARTICLE,server.HIST_LEGACY_ARTICLE):

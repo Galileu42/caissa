@@ -1204,17 +1204,21 @@ def historic_metadata():
             if not isinstance(d,dict):raise ValueError('Formato de metadados inesperado')
             if isinstance(d.get('data'),dict):d=d['data']
             license=d.get('license') or {}
-            if not historic_license_ok(license):
-                if license:raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
-                with historic_open('https://figshare.com/articles/dataset/Chess_Database/4276523/1') as response:page=response.read(4*1024*1024+1)
-                if len(page)>4*1024*1024 or not re.search(rb'https?://creativecommons\.org/licenses/by/4\.0(?:/|["\'])',page):
-                    raise ValueError('Licença CC BY 4.0 não confirmada na página oficial')
+            license_missing=not license or isinstance(license,dict) and all(license.get(k) in (None,'') for k in ('value','name','url'))
+            if not historic_license_ok(license) and not license_missing:
+                raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
             files=[x for x in d.get('files',[]) if isinstance(x,dict) and x.get('name')=='all.pgn.zip']
             if len(files)!=1:raise ValueError('Arquivo histórico não localizado')
             file=files[0];fid=file.get('id');size=file.get('size');digest=file.get('computed_md5') or file.get('supplied_md5')
             if type(fid) is not int or fid<=0 or type(size) is not int or not 0<size<=HIST_LIMIT or not isinstance(digest,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',digest):
                 raise ValueError('Metadados do arquivo histórico inválidos')
-            return {'url':'https://figshare.com/ndownloader/files/'+str(fid),'size':size,'md5':digest.lower()}
+            if not historic_license_ok(license):
+                # The publisher's version-1 landing page explicitly declares CC BY 4.0.
+                # Its API currently returns all-null licence fields. Only accept the
+                # exact reviewed public release, never an unknown or conflicting file.
+                pinned=(d.get('id')==4276523 and d.get('version')==1 and d.get('doi')=='10.6084/m9.figshare.4276523.v1' and fid==6971717 and size==870891090 and digest.lower()=='90bed9e33640e7eab354a40dfd1eddb8')
+                if not pinned:raise ValueError('Licença ausente e versão do arquivo não corresponde ao acervo CC BY 4.0 verificado')
+            return {'url':'https://ndownloader.figshare.com/files/'+str(fid),'size':size,'md5':digest.lower()}
         except (OSError,ValueError,TypeError,KeyError) as exc:errors.append(str(exc))
     raise ValueError('Figshare indisponível ou metadados não validados: '+' / '.join(errors)+'; confira a página oficial.')
 
