@@ -195,6 +195,20 @@ class BroadcastTests(unittest.TestCase):
         with self.assertRaises(ValueError):server.library_query({'export_count':['50001']},export=io.BytesIO())
         self.assertEqual(server.library_query({})['total'],2)
 
+    def test_player_preparation_by_color_and_year(self):
+        one=PGN.replace('[Event "Fixture"]','[Event "Fixture"]\n[ECO "C20"]\n[Opening "King Pawn"]')
+        two=one.replace('2026.12.01','2025.12.01').replace('[Result "1-0"]','[Result "0-1"]').replace('1-0','0-1')
+        server.broadcast_import_stream(io.StringIO(one),None,None,chess.pgn)
+        server.broadcast_import_stream(io.StringIO(two),None,None,chess.pgn)
+        while server.catalogue_batch(chess.pgn):pass
+        profile=server.catalogue_player({'exact':['Alice'],'color':['white'],'from':['2026'],'to':['2026']})
+        self.assertEqual(profile['results']['white']['wins'],1)
+        self.assertEqual(profile['results']['white']['losses'],0)
+        self.assertEqual(profile['opponents'][0]['opponent'],'Bob')
+        self.assertEqual(profile['repertoire'][0]['eco'],'C20')
+        self.assertEqual(profile['repertoire'][0]['score'],100)
+        self.assertEqual(server.catalogue_player({'exact':['Alice'],'from':['2025'],'to':['2025']})['results']['white']['losses'],1)
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

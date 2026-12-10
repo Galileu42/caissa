@@ -990,3 +990,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.45 — exportação PGN em massa
 - Em Biblioteca → Partidas → Exportar em massa, escolha intervalo e quantidade (até 50 mil por arquivo). Usa a última pesquisa concluída, incluindo ordenação e agrupamento de possíveis duplicatas. O servidor prepara o PGN em arquivo temporário com leitura em lotes e preserva os cabeçalhos originais, sem alterar o banco. Para acervos maiores, exporte intervalos sucessivos. Os resultados podem mudar entre exportações se o acervo for atualizado; pause a coleta para maior consistência. Respeite a licença de cada fonte.
+
+### CAISSA 1.46 — preparação de adversários
+- O perfil selecionado exibe pontuação por cor (vitória + metade de empate), resultados, aberturas ECO por cor, adversários frequentes e evolução do Elo registrado. Respeita fonte, torneio exato e período; outros filtros não integram o perfil. Botões aplicam filtros à lista de partidas. Estatísticas são por registros disponíveis, podendo incluir equivalências entre fontes; não representam um rating oficial ou probabilidade futura.

@@ -2163,24 +2163,44 @@ def catalogue_player(q):
     value=fide or exact or name
     source=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id WHERE '+('g.folder IN '+CAT_SQL)+' AND '
     result={'white':{'wins':0,'draws':0,'losses':0,'unknown':0},'black':{'wins':0,'draws':0,'losses':0,'unknown':0}}
-    opening_counts={};year_counts={};aliases=set()
+    constraints=[];filters=[]
+    folder=q.get('folder',[''])[0][:80]
+    if folder:constraints.append('g.folder=?');filters.append(folder)
+    for key,op in [('from','>='),('to','<=')]:
+        val=q.get(key,[''])[0]
+        if val:
+            if not re.fullmatch(r'[0-9]{4}',val):raise ValueError('Ano inválido')
+            constraints.append('substr(g.date,1,4)'+op+'?');filters.append(val)
+    event=q.get('event',[''])[0][:200]
+    if event:constraints.append('g.event=?');filters.append(event)
+    opening_counts={};year_counts={};aliases=set();repertoire=[];opponents=[]
     with closing(game_library_conn()) as c:
         catalogue_schema(c);library_fide_schema(c)
         for side in ('white','black'):
             if color not in ('all',side):continue
-            where=source+own[side]+'=?'
-            for r in c.execute('SELECT g.result,COUNT(*) n'+where+' GROUP BY g.result',(value,)):
+            where=source+own[side]+'=?'+(' AND '+' AND '.join(constraints) if constraints else '')
+            params=[value]+filters
+            for r in c.execute('SELECT g.result,COUNT(*) n'+where+' GROUP BY g.result',params):
                 outcome='draws' if r['result']=='1/2-1/2' else 'wins' if r['result']==('1-0' if side=='white' else '0-1') else 'losses' if r['result'] in ('1-0','0-1') else 'unknown'
                 result[side][outcome]+=r['n']
-            aliases.update(r[0] for r in c.execute('SELECT DISTINCT g.'+side+where+' LIMIT 100',(value,)))
-            for r in c.execute("SELECT m.eco,m.opening,COUNT(*) n"+where+" AND m.eco<>'' GROUP BY m.eco,m.opening",(value,)):
+            aliases.update(r[0] for r in c.execute('SELECT DISTINCT g.'+side+where+' LIMIT 100',params))
+            for r in c.execute("SELECT m.eco,m.opening,COUNT(*) n"+where+" AND m.eco<>'' GROUP BY m.eco,m.opening",params):
                 k=(r['eco'],r['opening']);opening_counts[k]=opening_counts.get(k,0)+r['n']
             col='m.wr' if side=='white' else 'm.br'
-            for r in c.execute('SELECT m.year,SUM('+col+') total,COUNT('+col+') rated'+where+' AND m.year IS NOT NULL GROUP BY m.year',(value,)):
+            for r in c.execute('SELECT m.year,SUM('+col+') total,COUNT('+col+') rated'+where+' AND m.year IS NOT NULL GROUP BY m.year',params):
                 n,total=year_counts.get(r['year'],(0,0));year_counts[r['year']]=(n+r['rated'],total+(r['total'] or 0))
+            win,loss=('1-0','0-1') if side=='white' else ('0-1','1-0')
+            other='black' if side=='white' else 'white'
+            stats="COUNT(*) games,SUM(g.result=?) wins,SUM(g.result='1/2-1/2') draws,SUM(g.result=?) losses"
+            for r in c.execute('SELECT m.eco,MIN(m.opening) opening,'+stats+where+" AND m.eco<>'' GROUP BY m.eco ORDER BY games DESC,m.eco LIMIT 20",[win,loss]+params):
+                item=dict(r);n=item['wins']+item['draws']+item['losses']
+                item.update(color=side,score=round(100*(item['wins']+.5*item['draws'])/n,1) if n else None)
+                repertoire.append(item)
+            for r in c.execute('SELECT g.'+other+' opponent,'+stats+where+' GROUP BY g.'+other+' ORDER BY games DESC,opponent LIMIT 15',[win,loss]+params):
+                item=dict(r);item['color']=side;opponents.append(item)
     openings=[{'eco':k[0],'opening':k[1],'n':n} for k,n in sorted(opening_counts.items(),key=lambda item:(-item[1],item[0]))[:20]]
     years=[{'year':y,'rating':round(total/n,1) if n else None,'rated':n} for y,(n,total) in sorted(year_counts.items())]
-    return {'name':value,'aliases':sorted(aliases),'results':result,'openings':openings,'years':years,'scope':'Acervo local; aberturas e ratings dependem dos metadados indexados. IDs são declarações dos PGNs, não certificação FIDE.'}
+    return {'name':value,'aliases':sorted(aliases),'results':result,'openings':openings,'years':years,'repertoire':repertoire,'opponents':opponents,'scope':'Acervo local: estatísticas por registro (possíveis duplicatas incluídas); aberturas e ratings dependem dos metadados indexados. IDs são declarações dos PGNs, não certificação FIDE.'}
 
 def catalogue_board(fen):
     if not isinstance(fen,str) or len(fen)>150:raise ValueError('FEN inválida')
