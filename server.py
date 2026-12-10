@@ -1752,9 +1752,18 @@ def catalogue_watch_news():
 def catalogue_duplicates():
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=[dict(r) for r in c.execute("SELECT MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
+        rows=[dict(r) for r in c.execute("SELECT m.signature,MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,MIN(g.date) date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 GROUP BY m.signature HAVING COUNT(*)>1 ORDER BY n DESC LIMIT 100")]
     return {'rows':rows,'scope':'Possíveis duplicatas entre fontes; nenhuma partida ou estudo é removido.'}
 
+
+def catalogue_duplicate_group(q):
+    signature=q.get('signature',[''])[0]
+    if not re.fullmatch('[0-9a-f]{64}',signature):raise ValueError('Grupo inválido')
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c);catalogue_analysis_schema(c)
+        c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? ORDER BY g.id LIMIT 201",(signature,))]
+    return {'rows':rows[:200],'more':len(rows)>200,'scope':'Possíveis equivalências; nenhuma partida será removida ou mesclada automaticamente.'}
 
 def catalogue_analysis_identity():
     path=engine.binary()
@@ -1995,6 +2004,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
             if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
             if u.path=='/api/catalogue/news':return self.reply(catalogue_watch_news())
+            if u.path=='/api/catalogue/duplicate-group':return self.reply(catalogue_duplicate_group(parse_qs(u.query)))
             if u.path=='/api/catalogue/duplicates':return self.reply(catalogue_duplicates())
             if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
             if u.path=='/api/broadcast/startup':

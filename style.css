@@ -656,3 +656,11 @@ body.lab-focus .shell>main{max-width:1400px}
 #repertoireTreeBoard{max-width:320px;margin:10px 0}
 #reviewPositionFeatures{margin:8px 0}
 #academyDailyChecklist .check{display:flex;gap:8px;align-items:center}
+
+.review-compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding-top:8px}
+.review-compare-grid .board{width:100%;max-width:240px;aspect-ratio:1;margin-top:6px}
+.review-compare-grid>button{grid-column:1/-1}
+.ending-lesson{display:flex;gap:8px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.ending-lesson>div{display:grid;gap:4px;flex:1;min-width:0}
+.ending-lesson button{flex:none}
+@media(max-width:550px){.ending-lesson{flex-wrap:wrap}.ending-lesson>div{flex-basis:100%}}

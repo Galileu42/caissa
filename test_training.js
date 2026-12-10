@@ -116,3 +116,7 @@ console.log('Nested PGN import/export and strategic features OK');}
  a.deepEqual(T.repertoireContinuations(C,start,lines,1,start)[0].names,['A','B']);
  a.equal(T.openingSchedule({},false,0).due,600000);a.equal(T.openingSchedule({},true,0).due,86400000);
 }
+
+{const T=require('./training.js'),C=require('./chess.js'),a=require('node:assert/strict');
+ for(const lesson of T.endingLessons){const p=C.parse(lesson.fen);a.equal(C.checked(p,-p.t),false,lesson.name);a.ok(C.legal(p).length>0,lesson.name)}
+}

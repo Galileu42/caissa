@@ -291,7 +291,11 @@ class BroadcastTests(unittest.TestCase):
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
         server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','Other source')),None,None,chess.pgn,server.HIST_FOLDER)
         server.catalogue_batch(chess.pgn,False)
-        self.assertEqual(server.catalogue_duplicates()['rows'][0]['n'],2)
+        group=server.catalogue_duplicates()['rows'][0]
+        self.assertEqual(group['n'],2)
+        detail=server.catalogue_duplicate_group({'signature':[group['signature']]})
+        self.assertEqual(len(detail['rows']),2)
+        self.assertEqual(len({r['id'] for r in detail['rows']}),2)
         self.assertEqual(server.library_query({})['total'],2)
 
     def test_catalogue_coverage_and_batch_exercises(self):

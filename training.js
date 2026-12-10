@@ -882,3 +882,32 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  function dayRender(){const a=academyData(),d=new Date(),key=[d.getFullYear(),d.getMonth()+1,d.getDate()].join('-');if(a.dailyChecklist?.date!==key)a.dailyChecklist={date:key,done:[]};const items=[...plan.children].map((x,i)=>({i,label:x.textContent,minutes:Number(x.textContent.match(/(\d+) min/)?.[1]||0)}));const checked=new Set(a.dailyChecklist.done);dayPanel.replaceChildren(el('h3','Plano de hoje · registro manual'),el('p',items.filter(x=>checked.has(x.i)).reduce((n,x)=>n+x.minutes,0)+' / '+a.minutes+' min planejados concluídos','muted'));for(const item of items){const label=el('label','','check'),input=el('input');input.type='checkbox';input.checked=checked.has(item.i);input.onchange=()=>{if(input.checked)checked.add(item.i);else checked.delete(item.i);a.dailyChecklist.done=[...checked];save();dayRender()};label.append(input,document.createTextNode(' '+item.label));dayPanel.append(label)}}
  const old=academyRender;academyRender=function(){old();dayRender()};dayRender();
 });
+
+// Guided endgames and side-by-side move comparison.
+(function(root){
+ root.Training.endingLessons=[
+  {name:'Oposição direta',level:'Básico',fen:'8/4k3/8/4K3/4P3/8/8/8 w - - 0 1',side:1,goal:'Use o rei para conquistar casas-chave antes de empurrar o peão. Observe a oposição.'},
+  {name:'Peão de torre',level:'Básico',fen:'k7/P7/2K5/8/8/8/8/8 w - - 0 1',side:1,goal:'Investigue a dificuldade de expulsar o rei defensor do canto de promoção.'},
+  {name:'Ponte de Lucena (exercício inspirado)',level:'Intermediário',fen:'1K6/1P1k4/8/8/8/8/r7/5R2 w - - 0 1',side:1,goal:'Procure proteger seu rei dos xeques laterais e liberar a casa de promoção. Verifique o resultado exato no Syzygy.'},
+  {name:'Defesa de Philidor (exercício inspirado)',level:'Intermediário',fen:'4k3/R7/7r/4K3/4P3/8/8/8 b - - 0 1',side:-1,goal:'Explore a defesa pela sexta fileira e os xeques por trás quando o peão avançar.'},
+  {name:'Manobra de Réti',level:'Avançado',fen:'7K/8/k1P5/7p/8/8/8/8 w - - 0 1',side:1,goal:'Use a marcha diagonal do rei para aproximar-se simultaneamente dos dois peões.'},
+  {name:'Mate de bispo e cavalo',level:'Avançado',fen:'7k/8/5K2/8/8/8/2BN4/8 w - - 0 1',side:1,goal:'Conduza o rei adversário ao canto da cor do bispo, coordenando as três peças.'}
+ ];
+})(typeof window!=='undefined'?window:globalThis);
+if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
+ const compare=el('details','','storage-location');compare.id='reviewMoveComparison';compare.append(el('summary','Comparar lance jogado e alternativa'));
+ const body=el('div','','review-compare-grid');compare.append(body);$('reviewBoardHint').after(compare);
+ function renderCompare(){
+  body.replaceChildren();if($('page-review').hidden||reviewVariation||!reviewIndex){body.append(el('p','Escolha um lance da partida principal.','muted'));return}
+  const p=reviewGame.positions[reviewIndex-1],played=reviewGame.moves[reviewIndex-1],line=reviewScores[reviewIndex-1]?.lines?.[0],best=line&&C.legal(p).find(x=>C.key(x)===line.pv?.[0]);if(!best){body.append(el('p','Analise a posição anterior para comparar com a alternativa do motor.','muted'));return}
+  for(const [name,move,pos] of [['Lance jogado',played.san,reviewGame.positions[reviewIndex]],['Alternativa do motor',C.san(p,best),C.apply(p,best)]]){
+   const card=el('div'),board=el('div','','board');card.append(el('strong',name+' · '+move),board);academyBoard(board,pos);body.append(card)
+  }
+  const play=el('button','Explorar alternativa');play.onclick=()=>{reviewGo(reviewIndex-1);academyLoadBranch({fen:C.fen(p),moves:line.pv});};body.append(play);
+ }
+ let lastKey='';const original=renderGameReview;renderGameReview=function(){original();if(!compare.open)return;const k=reviewIndex+'|'+C.fen(reviewGame.positions[Math.max(0,reviewIndex-1)])+'|'+(reviewScores[reviewIndex-1]?.lines?.[0]?.pv||[]).join(' ')+'|'+!!reviewVariation;if(k!==lastKey){lastKey=k;renderCompare()}};
+ compare.ontoggle=()=>{if(compare.open){lastKey='';renderCompare()}};
+ const list=$('academyEndingList');if(!list)return;const panel=el('div','','storage-location');panel.id='academyEndingCourse';panel.append(el('h3','Finais guiados'),el('p','Estude a ideia e teste contra o Stockfish. Marque manualmente as posições dominadas; não são notas oficiais.','muted'));list.before(panel);
+ function renderCourse(){const a=academyData();if(!a.endingMastery||typeof a.endingMastery!=='object')a.endingMastery={};panel.querySelectorAll('.ending-lesson').forEach(x=>x.remove());for(const lesson of Training.endingLessons){const row=el('div','','ending-lesson'),info=el('div');info.append(el('strong',lesson.name),el('small',lesson.level+' · '+lesson.goal,'muted'));const play=el('button','Praticar'),mark=el('button',a.endingMastery[lesson.name]?'Dominado ✓':'Marcar dominado');play.onclick=()=>{try{academyPlayFen(lesson.fen,lesson.side)}catch(e){$('academyEditorStatus').textContent=e.message}};mark.onclick=()=>{a.endingMastery[lesson.name]=!a.endingMastery[lesson.name];save();renderCourse()};row.append(info,play,mark);panel.append(row)}}
+ const old=academyRender;academyRender=function(){old();renderCourse()};renderCourse();
+});

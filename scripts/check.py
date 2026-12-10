@@ -57,5 +57,6 @@ for cmd in (
     [sys.executable, "tests/test_auto_import.py"],
     [sys.executable, "tests/test_launcher.py"],
     [sys.executable, "tests/test_profile.py"],
+    [sys.executable, "scripts/benchmark_database.py", "--rows", "10000"],
 ):
     subprocess.run(cmd, cwd=ROOT, check=True)
