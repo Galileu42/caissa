@@ -12,24 +12,29 @@ import server
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--rows',type=int,default=1000000)
+    parser.add_argument('--directory',type=Path,help='Existing directory on the disk to benchmark; temporary database only')
     args=parser.parse_args()
-    if not 100<=args.rows<=5000000:parser.error('rows must be 100..5000000')
+    if not 100<=args.rows<=13000000:parser.error('rows must be 100..13000000')
     original=server.DATA
-    with tempfile.TemporaryDirectory(prefix='caissa-benchmark-') as directory:
+    with tempfile.TemporaryDirectory(prefix='caissa-benchmark-',dir=args.directory) as directory:
         server.DATA=Path(directory)
         try:
             start=time.perf_counter()
             with closing(server.game_library_conn()) as c:
                 with c:
-                    c.executemany('INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',((str(i),'Histórico · PGN','Player '+str(i%1000),'Opponent '+str(i%317),'Synthetic','2020.01.01','1-0','') for i in range(args.rows)))
+                    c.executemany('INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',((str(i),'Histórico · PGN','Player '+str(i%1000),'Opponent '+str(i%317),'Tournament '+str(i%257),f'{1900+i%127:04d}.{1+i%12:02d}.{1+i%28:02d}','1-0','') for i in range(args.rows)))
             print(f'{args.rows:,} synthetic rows loaded in {time.perf_counter()-start:.3f}s',flush=True)
-            for label,query in [('name discovery',lambda:server.library_players({'q':['Player 42']})),('exact player',lambda:server.library_query({'player_exact':['Player 42'],'sort':['recent']})),('unfiltered page',lambda:server.library_query({'sort':['recent']}))]:
+            start=time.perf_counter()
+            with closing(server.game_library_conn()) as c:server.library_search_indexes(c)
+            print(f'Search indexes built in {time.perf_counter()-start:.3f}s',flush=True)
+            for label,query in [('event discovery',lambda:server.library_events({'q':['Tournament 42']})),('event/year',lambda:server.library_query({'event':['Tournament 42'],'year':['2020'],'sort':['recent']})),('name discovery',lambda:server.library_players({'q':['Player 42']})),('exact player',lambda:server.library_query({'player_exact':['Player 42'],'sort':['recent']})),('unfiltered page',lambda:server.library_query({'sort':['recent']}))]:
                 start=time.perf_counter()
                 result=query()
                 elapsed=time.perf_counter()-start
                 if label=='exact player':assert result['total']==sum(1 for i in range(args.rows) if i%1000==42)
                 if label=='unfiltered page':assert result['total']==args.rows
                 print(f'{label}: {elapsed:.3f}s; {len(result["rows"])} returned',flush=True)
+            print(f'SQLite main file: {server.game_library_path().stat().st_size:,} bytes',flush=True)
             print('Synthetic metadata only: does not benchmark PGN parsing, position indexing, Stockfish or device RAM.',flush=True)
         finally:server.DATA=original
 

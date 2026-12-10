@@ -863,7 +863,7 @@ def library_events(q):
 
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
-    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
+    limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(100000000,int(q.get('offset',['0'])[0])))
     where=[];args=[]
     if folder:where.append('g.folder=?');args.append(folder)
     if search:
@@ -1979,12 +1979,23 @@ def catalogue_batch(parser,positions=False,limit=100):
                 c.executemany('INSERT OR IGNORE INTO catalogue_indexed VALUES(?)',done)
     return len(rows)
 
+def library_search_indexes(c):
+    # Build once in the catalogue worker, not in the UI request path.
+    c.execute('CREATE INDEX IF NOT EXISTS games_event_date ON games(event,date DESC,id DESC)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_date_id ON games(date DESC,id DESC)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_folder_date ON games(folder,date DESC,id DESC)')
+
 def catalogue_loop():
+    indexed_path=None
     while True:
         CAT_WAKE.clear()
         try:
             library_require_space(minimum=2*1024**3)
             with closing(game_library_conn()) as c:
+                if indexed_path!=game_library_path():
+                    with CAT_LOCK:CAT_STATE.update(phase='running',message='Preparando índices de torneios e datas; pode demorar na primeira vez.')
+                    library_search_indexes(c)
+                    indexed_path=game_library_path()
                 catalogue_schema(c)
                 library_fide_schema(c)
                 pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()

@@ -97,6 +97,17 @@ class BroadcastTests(unittest.TestCase):
             with self.assertRaises(ValueError):server.broadcast_cached_download(NAME,digest)
         self.assertEqual(path.read_bytes(),payload[:100])
 
+    def test_search_indexes_and_large_offset(self):
+        from contextlib import closing
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        with closing(server.game_library_conn()) as c:
+            server.library_search_indexes(c)
+            server.library_search_indexes(c)
+            names={r[1] for r in c.execute('PRAGMA index_list(games)')}
+            self.assertTrue({'games_event_date','games_date_id','games_folder_date'}<=names)
+        self.assertEqual(server.library_query({'event':['Fixture'],'year':['2026'],'sort':['recent']})['total'],1)
+        self.assertEqual(server.library_query({'offset':['13000000']})['rows'],[])
+
     def test_manifest(self):
         self.assertEqual(server.broadcast_manifest('a'*64+'  '+NAME), {NAME:'a'*64})
         with self.assertRaises(ValueError):

@@ -972,3 +972,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 
 ### CAISSA 1.39 — retomada de arquivos mensais
 - Downloads mensais do Lichess usam cache parcial identificado pelo SHA-256 do manifesto. Quando a fonte aceita HTTP Range, retomam do byte salvo; caso contrário reiniciam o arquivo. SHA-256 integral continua obrigatório antes da importação. Arquivos completos verificados são reaproveitados se a importação falhar; após sucesso são descartados. A interface informa bytes do arquivo atual. Esta versão não implementa retomada byte a byte para Figshare ou Lumbra.
+
+### CAISSA 1.40 — preparação para grandes bibliotecas
+- O indexador em segundo plano cria índices de torneio/data, data e fonte/data para acelerar consultas seletivas. A primeira construção pode ser demorada e ocupar espaço adicional. A paginação permite consultar além de 10 milhões de registros. O script de benchmark sintético aceita até 13 milhões de registros e um disco de teste (`python scripts/benchmark_database.py --rows 13000000 --directory CAMINHO`). Não mede a importação real de PGNs, indexação de posições ou uso do motor, e não comprova desempenho com o acervo Lumbra completo.
