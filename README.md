@@ -920,3 +920,9 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 - A página inicial deixa de exibir preparação de exercícios após a instalação. Stockfish e Syzygy exibem disponibilidade e recolhem manutenção quando prontos; a atualização da base continua acessível em detalhes.
 - Biblioteca: fontes e manutenção ficam em seções recolhíveis com contadores e estados visíveis. Figshare concluído deixa de oferecer download; Lumbra continua importável para novas coleções sem inferir cobertura completa.
 - Nenhum banco ou configuração de sincronização é alterado. Testes de navegador simulam componentes instalados, download e falha.
+
+
+### CAISSA 1.32 — escolha de acervo e temas
+- Figshare: tenta API v3 e v2 da versão 1, aceita formatos de licença CC BY 4.0 explícitos; quando ausente, consulta o registro oficial. Mantém validação de arquivo, tamanho e MD5. Download completo depende da fonte.
+- Pesquisa agrupa possíveis duplicatas por assinatura indexada e data completa, dentro dos filtros ativos, priorizando anotações e análise. Desative em filtros avançados para ver todos os registros. Nenhuma exclusão automática; não garante ausência de duplicatas.
+- Guia de acervo por etapas e link oficial. Categorias de exercícios filtram a lista sem selecionar todos os temas; cartões mostram descrições exclusivamente no Treinamento.

@@ -888,10 +888,19 @@ def library_query(q):
         library_pace_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
-        total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-        rows=[dict(x) for x in c.execute('SELECT g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        distinct=q.get('distinct',['0'])[0]=='1'
+        fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
+        if distinct:
+            grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]' THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
+            matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL) DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
+            total=c.execute('SELECT COUNT(*) FROM ('+matched+') WHERE rn=1',args).fetchone()[0]
+            sort={'recent':'date DESC,id DESC','oldest':'date ASC,id ASC','rating':'MIN(wr,br) DESC,date DESC,id DESC','imported':'id DESC'}[q.get('sort',['imported'])[0]]
+            rows=[dict(x) for x in c.execute('SELECT * FROM ('+matched+') WHERE rn=1 ORDER BY '+sort+' LIMIT ? OFFSET ?',args+[limit,offset])]
+        else:
+            total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
+            rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
-        return {'rows':rows,'total':total,'folders':folders}
+        return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
 
 def library_game(id):
     with closing(game_library_conn()) as c:
@@ -1155,7 +1164,8 @@ def history_import(body):
 
 # Open historic corpus: fetch pinned dataset version metadata, verify publisher MD5,
 # retain the downloaded archive until a successful import and keep source attribution.
-HIST_ARTICLE='https://api.figshare.com/v2/articles/4276523/versions/1'
+HIST_ARTICLE='https://api.figshare.com/v3/articles/4276523/versions/1'
+HIST_LEGACY_ARTICLE='https://api.figshare.com/v2/articles/4276523/versions/1'
 HIST_FOLDER='Histórico · Figshare'
 HIST_SOURCE='Schaigorodsky, Perotti & Billoni (2016), Chess Database, doi:10.6084/m9.figshare.4276523.v1; linha principal adaptada'
 HIST_LICENSE='CC BY 4.0 https://creativecommons.org/licenses/by/4.0/'
@@ -1175,18 +1185,36 @@ def historic_open(url):
     opener=urllib.request.build_opener(HistoricRedirect())
     return opener.open(urllib.request.Request(url,headers={'User-Agent':'CAISSA/'+updates.version()}),timeout=60)
 
+def historic_license_ok(value):
+    if isinstance(value,str):value={'name':value,'url':value}
+    if not isinstance(value,dict):return False
+    name=re.sub(r'[\s_-]+',' ',str(value.get('name','')).strip().lower())
+    url=str(value.get('url',''))
+    return name in ('cc by 4.0','creative commons attribution 4.0 international') or bool(re.fullmatch(r'https?://creativecommons\.org/licenses/by/4\.0/?',url))
+
 def historic_metadata():
-    with historic_open(HIST_ARTICLE) as response:raw=response.read(512*1024+1)
-    if len(raw)>512*1024:raise ValueError('Metadados excedem limite')
-    d=json.loads(raw);license=d.get('license') or {}
-    if not isinstance(license,dict) or not ('creativecommons.org/licenses/by/4.0' in str(license.get('url','')) or license.get('name')=='CC BY 4.0'):
-        raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
-    files=[x for x in d.get('files',[]) if isinstance(x,dict) and x.get('name')=='all.pgn.zip']
-    if len(files)!=1:raise ValueError('Arquivo histórico não localizado')
-    file=files[0];fid=file.get('id');size=file.get('size');digest=file.get('computed_md5') or file.get('supplied_md5')
-    if type(fid) is not int or fid<=0 or type(size) is not int or not 0<size<=HIST_LIMIT or not isinstance(digest,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',digest):
-        raise ValueError('Metadados do arquivo histórico inválidos')
-    return {'url':'https://figshare.com/ndownloader/files/'+str(fid),'size':size,'md5':digest.lower()}
+    errors=[]
+    for endpoint in (HIST_ARTICLE,HIST_LEGACY_ARTICLE):
+        try:
+            with historic_open(endpoint) as response:raw=response.read(512*1024+1)
+            if len(raw)>512*1024:raise ValueError('Metadados excedem limite')
+            d=json.loads(raw)
+            if not isinstance(d,dict):raise ValueError('Formato de metadados inesperado')
+            if isinstance(d.get('data'),dict):d=d['data']
+            license=d.get('license') or {}
+            if not historic_license_ok(license):
+                if license:raise ValueError('Licença CC BY 4.0 não confirmada pela fonte')
+                with historic_open('https://figshare.com/articles/dataset/Chess_Database/4276523/1') as response:page=response.read(4*1024*1024+1)
+                if len(page)>4*1024*1024 or not re.search(rb'https?://creativecommons\.org/licenses/by/4\.0(?:/|["\'])',page):
+                    raise ValueError('Licença CC BY 4.0 não confirmada na página oficial')
+            files=[x for x in d.get('files',[]) if isinstance(x,dict) and x.get('name')=='all.pgn.zip']
+            if len(files)!=1:raise ValueError('Arquivo histórico não localizado')
+            file=files[0];fid=file.get('id');size=file.get('size');digest=file.get('computed_md5') or file.get('supplied_md5')
+            if type(fid) is not int or fid<=0 or type(size) is not int or not 0<size<=HIST_LIMIT or not isinstance(digest,str) or not re.fullmatch(r'[a-fA-F0-9]{32}',digest):
+                raise ValueError('Metadados do arquivo histórico inválidos')
+            return {'url':'https://figshare.com/ndownloader/files/'+str(fid),'size':size,'md5':digest.lower()}
+        except (OSError,ValueError,TypeError,KeyError) as exc:errors.append(str(exc))
+    raise ValueError('Figshare indisponível ou metadados não validados: '+' / '.join(errors)+'; confira a página oficial.')
 
 def historic_progress(**changes):
     with HIST_LOCK:HIST_STATE.update(changes)

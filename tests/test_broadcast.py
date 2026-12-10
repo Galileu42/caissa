@@ -126,6 +126,23 @@ class BroadcastTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 server.historic_metadata()
 
+    def test_historic_api_fallback(self):
+        import json
+        fixture={'data':{'license':'CC BY 4.0','files':[{'name':'all.pgn.zip','id':123,'size':1024,'computed_md5':'a'*32}]}}
+        with patch.object(server,'historic_open',side_effect=[OSError('old endpoint'),io.BytesIO(json.dumps(fixture).encode())]):
+            self.assertEqual(server.historic_metadata()['md5'],'a'*32)
+        self.assertFalse(server.historic_license_ok('CC BY-NC 4.0'))
+        self.assertTrue(server.historic_license_ok({'url':'https://creativecommons.org/licenses/by/4.0/'}))
+
+    def test_display_duplicates(self):
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            self.assertEqual(server.history_import({'pgn':PGN})['added'],1)
+            self.assertEqual(server.history_import({'pgn':PGN.replace('[Site "Test"]','[Site "Other"]')})['added'],1)
+            self.assertEqual(server.history_import({'pgn':PGN.replace('2026.12.01','2026.12.02')})['added'],1)
+            server.catalogue_batch(chess.pgn,False)
+            self.assertEqual(server.library_query({})['total'],3)
+            self.assertEqual(server.library_query({'distinct':['1']})['total'],2)
+
     def test_lumbra_large_import_session_and_license(self):
         old=PGN.replace('2026.12.01','2017.12.01')
         data=old.encode('utf-8')
