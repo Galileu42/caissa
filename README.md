@@ -1019,3 +1019,11 @@ A 1.48.1 mantém o rótulo junto do campo de pesquisa e coloca os comandos da se
 - Exporte o PGN original de uma partida pela lista de resultados ou pelo cabeçalho da análise. Atribuições e cabeçalhos da fonte são preservados.
 - Ao abrir uma partida, os controles de profundidade, análise completa e Stockfish ao vivo ficam acima do tabuleiro. As configurações de memória e threads, a importação de outra partida e o resumo com gráfico ficam recolhidos. Voltar à biblioteca mantém resultados, seleção e ponto de rolagem.
 - Um PGN aberto por arquivo carrega imediatamente no tabuleiro. Com o acervo vazio, a Biblioteca oferece uma partida curta de exemplo para explorar a análise sem importar uma coleção.
+
+
+### CAISSA 1.50 — navegação e treino
+
+- O início coloca treino, análise, biblioteca e Academia antes das métricas. Modos complementares e recomendações podem ser abertos quando forem necessários.
+- Em telas pequenas, os destinos mais usados ficam em uma linha. **Mais** abre Academia, Progresso e Configurações, com fechamento por Escape.
+- A configuração do treino fica acessível antes do tabuleiro no celular. Ao abrir os filtros, o formulário ocupa a área principal.
+- No tabuleiro de treino, use Tab para entrar, as setas para navegar nas casas e Enter ou Espaço para selecionar e mover. Escape cancela a seleção.

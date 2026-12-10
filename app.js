@@ -144,11 +144,12 @@ function dragMove(e){if(!drag||drag.id!==e.pointerId)return;if(!drag.node&&Math.
 function dragEnd(e){if(!drag||drag.id!==e.pointerId)return;const d=drag,active=!!d.node;const dest=active?document.elementFromPoint(e.clientX,e.clientY)?.closest('#board .square'):null;clearDrag();if(!active)return;suppressClickUntil=performance.now()+250;if(d.token!==sessionToken)return;if(dest&&+dest.dataset.sq!==d.from){selection=d.from;dragDrop=true;try{click(+dest.dataset.sq)}finally{dragDrop=false}}else draw();e.preventDefault()}
 $('board').addEventListener('pointerdown',dragStart);window.addEventListener('pointermove',dragMove,{passive:false});window.addEventListener('pointerup',dragEnd);window.addEventListener('pointercancel',clearDrag);window.addEventListener('blur',clearDrag);
 function draw(){
- const b=$('board'),view=flipped?-orientation:orientation,set=(document.body.dataset.pieceSet||DEFAULT_PIECE_SET)+(document.body.dataset.pieceSet==='custom'?'#'+customRevision:'');if(!b.children.length){for(let j=0;j<64;j++)b.append(el('button','','square'))}
+ const b=$('board'),view=flipped?-orientation:orientation,set=(document.body.dataset.pieceSet||DEFAULT_PIECE_SET)+(document.body.dataset.pieceSet==='custom'?'#'+customRevision:'');if(!b.children.length){for(let j=0;j<64;j++){const cell=el('button','','square');cell.type='button';cell.tabIndex=j===0?0:-1;b.append(cell)}}
  const legal=state&&(!done||analysisMode)&&!busy?C.legal(state):[],targets=new Set(legal.filter(m=>m[0]===selection).map(m=>m[1])),sources=new Set(legal.map(m=>m[0])),checked=state&&C.checked(state);
  for(let j=0;j<64;j++){
   const k=view===1?j:63-j,i=(k>>3)*16+(k&7),p=state?state.b[i]:'.',cell=b.children[j],changed=cell.dataset.p!==p||cell.dataset.sq!==String(i)||cell.dataset.set!==set;
   cell.dataset.sq=i;cell.dataset.p=p;cell.dataset.set=set;cell.className='square '+(((i>>4)+(i&7))%2?'dark':'light')+(p==='.'?' empty':C.side(p)===1?' white':' black')+(selection===i?' selected':'')+(targets.has(i)?' target':'')+(lastMove&&lastMove.includes(i)?' last-move':'')+(mark&&mark.to===i?' mark-'+mark.kind:'')+(state&&p===(state.t===1?'K':'k')&&checked?' in-check':'');
+  cell.setAttribute('aria-pressed',String(selection===i));
   cell.setAttribute('aria-label',C.sq(i)+(p==='.'?'':' '+pieceNames[p.toLowerCase()]+' '+(C.side(p)===1?'branco':'preto')));
   if(changed){cell.replaceChildren();if(p!=='.')cell.append(piece(p));if(j%8===0)cell.append(el('span',C.sq(i)[1],'coord'));if(j>=56)cell.append(el('span',C.sq(i)[0],'coord file'))}
   cell.querySelector('.move-badge')?.remove();if(mark&&mark.to===i){const badge=el('span',mark.kind==='correct'?(mark.mate?'✓':'★'):'?','move-badge');const meaning=mark.kind==='correct'?(mark.mate?'Xeque-mate':'Lance da solução'):'Fora da solução';badge.title=meaning;badge.setAttribute('aria-hidden','true');cell.setAttribute('aria-label',cell.getAttribute('aria-label')+' · '+meaning);cell.append(badge)}
@@ -157,6 +158,24 @@ function draw(){
  if(animation){const {from,to}=animation;animation=null;const node=[...b.children].find(x=>+x.dataset.sq===to)?.querySelector('.piece');if(node&&node.animate&&document.body.dataset.academyAnimations!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const sign=view===1?1:-1;node.animate([{transform:'translate('+((from%16-to%16)*100*sign)+'%,'+(((from>>4)-(to>>4))*100*sign)+'%)'},{transform:'translate(0,0)'}],{duration:130,easing:'cubic-bezier(.2,.75,.3,1)'})}}
  drawArrow();if(currentEval)setEvaluation(currentEval,state);
 }
+const keyboardBoard=$('board');
+keyboardBoard.addEventListener('focusin',event=>{
+ const cell=event.target.closest('.square');
+ if(!cell||cell.parentElement!==keyboardBoard)return;
+ for(const square of keyboardBoard.children)square.tabIndex=square===cell?0:-1;
+});
+keyboardBoard.addEventListener('keydown',event=>{
+ const cell=event.target.closest('.square');
+ if(!cell||cell.parentElement!==keyboardBoard||event.altKey||event.ctrlKey||event.metaKey)return;
+ const index=Array.prototype.indexOf.call(keyboardBoard.children,cell);
+ const step={ArrowUp:-8,ArrowDown:8,ArrowLeft:index%8===0?0:-1,ArrowRight:index%8===7?0:1}[event.key];
+ if(step!==undefined){
+  event.preventDefault();
+  keyboardBoard.children[index+step]?.focus({preventScroll:true});
+ }else if(event.key==='Escape'&&selection!==-1){
+  event.preventDefault();selection=-1;draw();
+ }
+});
 function moved(m,kind){sound(kind||'move');lastMove=[m[0],m[1]];animation=dragDrop?null:{from:m[0],to:m[1]};if(kind)mark={kind,to:m[1],mate:kind==='correct'&&C.mate(C.apply(state,m))}}
 function resetMarks(){lastMove=null;mark=null;animation=null;currentEval=null;resetEvaluation()}
 function controls(){$('favorite').disabled=!puzzle;$('favorite').textContent=puzzle&&stats.favorites[puzzle.id]?'★ Favoritado':'☆ Favoritar';$('analyze').disabled=!done||busy||analysisMode||sessionMode==='rush';$('analyze').textContent=puzzle?'Análise livre':'Explorar tabuleiro';$('idleHelp').hidden=!!puzzle||analysisMode;$('skip').disabled=done||busy;$('hint').disabled=done||busy||sessionMode==='rush';$('solve').disabled=done||busy||sessionMode==='rush';$('retryPuzzle').disabled=!puzzle||!done||sessionMode==='rush';$('reviewPosition').disabled=!puzzle||!done||sessionMode==='rush';$('reviewPosition').textContent=mistakes.length?'Rever lance errado':'Rever solução';$('next').disabled=!puzzle||!done||fetchingNext||(!unlimited&&index>=items.length-1)||sessionMode==='rush';$('next').textContent=fetchingNext?'Carregando…':'Próximo →';$('endSession').hidden=!unlimited;$('turn').textContent=analysisMode?(state.t===1?'Análise · brancas jogam':'Análise · pretas jogam'):done?(puzzle?'Exercício concluído':'Escolha uma sessão'):(orientation===1?'Brancas jogam':'Pretas jogam');$('moves').textContent=played.join('  ');$('sessionLabel').textContent=items.length?`EXERCÍCIO ${index+1} / ${unlimited?'∞':items.length}`:'TREINAMENTO';$('pRating').textContent=puzzle?'Rating '+puzzle.rating:'—';$('sessionStats').textContent=items.length?`${results.length}/${unlimited?'∞':items.length} concluídos · ${results.filter(x=>x).length} sem ajuda`:'Nenhuma sessão iniciada.';$('sessionSummary').textContent=$('sessionStats').textContent;$('trainingProgress').textContent=items.length?results.filter(Boolean).length+' acertos / '+results.length+' concluídos':'Escolha um modo para começar';$('trainingBar').style.width=(unlimited?(results.length?100*results.filter(Boolean).length/results.length:0):items.length?Math.min(100,results.length/items.length*100):0)+'%';$('sessionDots').replaceChildren(...results.slice(-24).map(x=>el('span',x?'✓':'×','session-dot '+(x?'win':'loss'))));$('bar').style.width=(unlimited?(results.length?100*results.filter(Boolean).length/results.length:0):items.length?results.length/items.length*100:0)+'%';$('liveRating').textContent=Math.round(stats.rating);$('ratingDelta').textContent=lastRated?(lastRated.rated?((lastRated.ratingAfter-lastRated.ratingBefore)>=0?'+':'')+Math.round(lastRated.ratingAfter-lastRated.ratingBefore)+' rating':'Sem alteração (revisão)'):'Rating tático local';$('liveErrors').textContent=moveCounts.wrong;$('liveCorrect').textContent=moveCounts.correct;$('details').replaceChildren();if(puzzle&&(done||!$('blind').checked)){$('details').append(document.createTextNode(puzzle.themes.split(' ').map(themeName).join(' · ')));if(puzzle.game&&/^https:\/\/lichess\.org\//.test(puzzle.game)){let a=el('a','Partida original');a.href=puzzle.game;a.target='_blank';a.rel='noreferrer';$('details').append(document.createElement('br'),a)}}draw()}
@@ -248,12 +267,21 @@ $('downloadUpdate').onclick=async()=>{if(updateBusy||restartBusy)return;if(updat
 $('stageLocal').onclick=async()=>{let f=$('localUpdate').files[0];if(!f||updateBusy||updatePending||!confirm('Instalar código deste ZIP? Use apenas arquivos de fonte confiável.'))return;updateBusy=true;renderUpdateButtons();try{markPending(await api('/api/update/local',f));await restartAfterUpdate()}catch(e){$('updateStatus').textContent=e.message}finally{updateBusy=false;renderUpdateButtons()}};
 const pageNames={home:'Início',train:'Treinar',review:'Análise',progress:'Progresso',settings:'Configurações'};
 $('flipBoard').onclick=()=>{flipped=!flipped;animation=null;draw()};
-function selectTrainingTab(tab){const config=tab==='filters';$('sessionPane').hidden=config;$('filterPane').hidden=!config;$('tabSession').setAttribute('aria-pressed',String(!config));$('tabFilters').setAttribute('aria-pressed',String(config));$(config?'filterPane':'sessionPane').scrollTop=0;if(!config)document.querySelector('.session-extra').scrollTop=0;}
+function selectTrainingTab(tab){const config=tab==='filters';$('page-train').dataset.trainingTab=tab;$('sessionPane').hidden=config;$('filterPane').hidden=!config;$('tabSession').setAttribute('aria-pressed',String(!config));$('tabFilters').setAttribute('aria-pressed',String(config));$(config?'filterPane':'sessionPane').scrollTop=0;if(!config)document.querySelector('.session-extra').scrollTop=0;}
 $('tabSession').onclick=()=>selectTrainingTab('session');$('tabFilters').onclick=()=>selectTrainingTab('filters');$('toggleFilters').onclick=()=>selectTrainingTab('session');
-function showPage(name){if(!pageNames[name])name='home';document.documentElement.classList.toggle('training-view',name==='train');document.querySelectorAll('.page').forEach(x=>x.hidden=x.id!=='page-'+name);document.querySelectorAll('nav [data-nav]').forEach(x=>{if(x.dataset.nav===name)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});$('breadcrumb').textContent='Estúdio / '+pageNames[name];if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);window.scrollTo(0,0);if(name==='review')renderGameReview()}
+function showPage(name){if(!pageNames[name])name='home';document.documentElement.classList.toggle('training-view',name==='train');document.querySelectorAll('.page').forEach(x=>x.hidden=x.id!=='page-'+name);document.querySelectorAll('nav [data-nav]').forEach(x=>{if(x.dataset.nav===name)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current')});$('breadcrumb').textContent=pageNames[name];if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);window.scrollTo(0,0);if(name==='review')renderGameReview()}
 function selectSectionTab(group,id){const bar=document.querySelector('[data-tab-group="'+group+'"]');if(!bar||!Array.from(bar.children).some(b=>b.dataset.tab===id))return;for(const b of bar.children)b.setAttribute('aria-pressed',String(b.dataset.tab===id));document.querySelectorAll('[data-tab-pane="'+group+'"]').forEach(p=>p.hidden=p.id!==id);if(group!=='gallery')window.scrollTo(0,0);}
 document.querySelectorAll('[data-tab-group] button').forEach(b=>b.addEventListener('click',()=>selectSectionTab(b.parentElement.dataset.tabGroup,b.dataset.tab)));
-document.querySelectorAll('[data-nav]').forEach(x=>x.onclick=()=>{showPage(x.dataset.nav);if(x.dataset.settingsTab)selectSectionTab('settings',x.dataset.settingsTab)});window.addEventListener('hashchange',()=>showPage(location.hash.slice(1)));
+function navigatePage(name){
+ if(location.hash!=='#'+name)history.pushState(null,'','#'+name);
+ showPage(name);
+}
+document.querySelectorAll('[data-nav]').forEach(x=>x.onclick=()=>{
+ navigatePage(x.dataset.nav);
+ if(x.dataset.settingsTab)selectSectionTab('settings',x.dataset.settingsTab);
+ if(x.dataset.trainingTab)selectTrainingTab(x.dataset.trainingTab);
+});
+window.addEventListener('hashchange',()=>showPage(location.hash.slice(1)));
 document.querySelectorAll('[data-quick]').forEach(x=>x.onclick=()=>{const q=x.dataset.quick;showPage('train');selectTrainingTab('filters');if(q==='rush'){$('sessionKind').value='rush';$('sessionKind').onchange();selected.clear();renderThemes();$('configMsg').textContent='Escolha o tempo e inicie seu desafio.';$('start').focus();return}$('sessionKind').value=q==='unlimited'?'unlimited':'normal';$('sessionKind').onchange();if(q==='review')return $('due').click();if(q==='errors')return $('review').click();if(q==='favorites')return $('favorites').click();selected.clear();$('search').value='';$('mode').value='any';if(q==='mate')selected.add('mate');if(q==='mate1')selected.add('mateIn1');if(q==='mate2')selected.add('mateIn2');if(q==='fork')for(const t of ['fork','pin','discoveredAttack'])selected.add(t);if(q==='endgame')selected.add('endgame');renderThemes();if(q==='mixed'||q==='unlimited'){$('adaptive').click();$('start').click()}else{$('configMsg').textContent='Tema preselecionado. Ajuste a dificuldade e comece quando quiser.';$('start').focus()}});
 const boardCatalog=[["green","Verde clássico","#ebecd0","#779556"],["classic","Madeira clássica","#e5d1ae","#a77b54"],["medievalWood","Madeira medieval","#d9bd87","#916d49","wood"],["blue","Azul ardósia","#e1e8ed","#7190a6"],["walnut","Nogueira","#dfc5a3","#765035","wood"],["maple","Bordo","#f1d9a9","#ad7950","wood"],["ebony","Ébano","#d5c7b6","#514038","wood"],["marble","Mármore","#e7e6e2","#777a80","marble"],["sand","Areia","#f1e1c3","#bf9972"],["olive","Oliva","#e3e2bd","#727d48"],["forest","Floresta","#d6e2cc","#416950"],["ocean","Oceano","#d3eaf0","#477d99"],["slate","Grafite","#d5d7da","#626971"],["purple","Ametista","#e8dfef","#8b719e"],["rose","Rosa antigo","#f5e2d9","#b77d78"],["coffee","Café","#e9d8c2","#8e6a53"],["paper","Papel","#f5f2e8","#a8aba3"],["night","Noite","#b6c4ce","#374a60"]],pieceCatalog=[["medievalHD","Medieval HD","Padrão · marfim e carvão · 256 px","art"],["medievalIvory","Medieval HD · Marfim e Ônix","Marfim claro e ônix neutro · 256 px","art"],["medievalRoyal","Medieval HD · Royal","Ouro antigo e bronze · 256 px","art"],["medievalFrost","Medieval HD · Frost","Prata e aço azulado · 256 px","art"],["medievalHeritage","Medieval HD · Heritage","Madeira clara e nogueira · 256 px","art"],["medievalJade","Medieval HD · Jade","Alabastro e jade escuro · 256 px","art"],["chessnut","Chessnut","Moderno","classic"],["classic","Cburnett","Clássico","classic"],["medieval","Medieval","Marfim e carvão","art"],["merida","Merida","Tradicional","classic"],["fantasy","Fantasy","Fantasia","art"],["celtic","Celtic","Celta","art"],["spatial","Spatial","Geométrico","minimal"],["shapes","Shapes","Formas geométricas","minimal"],["rhosgfx","RhosGFX","Ilustração","art"],["kiwen-suwi","Kiwen Suwi","Estilizado","art"],["papercut","Papercut","Papel recortado","art"],["totoy","Totoy","Ilustrado","art"],["staunty","Staunty","Staunton moderno","classic"],["maestro","Maestro","Tradicional","classic"],["california","California","Estilo contemporâneo","classic"],["tatiana","Tatiana","Clássico estilizado","classic"],["cardinal","Cardinal","Tradicional","classic"],["anarcandy","Anarcandy","Ilustração colorida","art"],["fresca","Fresca","Contemporâneo","classic"],["gioco","Gioco","Estilizado","classic"],["dubrovny","Dubrovny","Tradicional","classic"],["caliente","Caliente","Expressivo","art"]];
 let draftPalette='green',draftPiece=DEFAULT_PIECE_SET;
@@ -505,7 +533,7 @@ for(const [i,name] of ['Plano','Prática','Aberturas','Finais'].entries()){const
 document.querySelector('.appearance-advanced').append(academyAudioSettings);
 for(const key of ['academySoundStyle','academySoundVolume','academyKey1','academyKey2','academyKey3','academyKey4'])$(key).onchange=()=>{const input=$(key),value=input.value;if(key.startsWith('academyKey')&&['academyKey1','academyKey2','academyKey3','academyKey4'].some(k=>k!==key&&$(k).value===value)){input.value=stats.preferences[key]||key.slice(-1);input.setCustomValidity('Tecla já atribuída');input.reportValidity();input.setCustomValidity('');return}stats.preferences[key]=value;document.body.dataset[key]=value;save()};
 $('academySoundPreview').onclick=()=>sound('correct');
-const academyNav=el('button');academyNav.dataset.nav='academy';academyNav.append(el('span','♛'),document.createTextNode('Academia'));document.querySelector('nav').insertBefore(academyNav,document.querySelector('nav [data-nav=progress]'));pageNames.academy='Academia';academyNav.onclick=()=>showPage('academy');
+const academyNav=el('button');academyNav.dataset.nav='academy';academyNav.append(el('span','♛'),document.createTextNode('Academia'));document.querySelector('nav').insertBefore(academyNav,document.querySelector('nav [data-nav=progress]'));pageNames.academy='Academia';academyNav.onclick=()=>navigatePage('academy');
 const academyPage=el('section','','page');academyPage.id='page-academy';academyPage.hidden=true;
 academyPage.innerHTML='<div class="page-head"><p class="eyebrow">ESTUDO PERSONALIZADO · OFFLINE</p><h1>Academia</h1><p>Treine seus pontos fracos, calcule sem mover peças e construa seu repertório.</p></div><div class="section-tabs" id="academyTabs" role="group" aria-label="Módulos da academia"></div><div id="academyOverview" class="panel"><h2>Plano de estudo</h2><label for="academyMinutes">Tempo diário disponível</label><select id="academyMinutes"><option>30</option><option>60</option><option>120</option><option>180</option></select><div id="academyPlan"></div><h2>Diagnóstico de habilidades</h2><p class="muted">Acertos observados por tema; não equivalem a Elo de partidas. Amostras pequenas são sinalizadas.</p><div id="academySkills"></div><button id="academyAdaptive" class="primary">Treinar ponto fraco</button><button id="academyReport">Exportar diagnóstico JSON</button><div class="tools"><button id="academyBackups">Ver backups diários</button><select id="academyBackupDate" aria-label="Data do backup"></select><button id="academyBackupExport">Baixar backup</button></div><p id="academyBackupStatus" class="muted" role="status"></p><button id="academyFullscreen">Alternar tela cheia</button><p id="academyStatus" role="status" class="muted"></p></div><div id="academyPractice" class="panel" hidden><h2>Repetição e cálculo</h2><label for="academyWoodSize">Tamanho do conjunto Woodpecker</label><select id="academyWoodSize"><option>20</option><option>50</option><option>100</option></select><div class="tools"><button id="academyWoodNew">Criar conjunto fixo</button><button id="academyWoodStart">Repetir conjunto</button></div><p id="academyWoodStatus" class="muted"></p><div id="academyWoodHistory"></div><hr><h3>Exercícios dos meus erros</h3><p class="muted">Salve posições críticas pela revisão de uma partida concluída.</p><div id="academyErrors"></div><hr><h3>Cálculo e visualização</h3><label for="academyCalcVisibility">Visualização do tabuleiro</label><select id="academyCalcVisibility"><option value="all">Todas as peças</option><option value="own">Somente minhas peças</option><option value="none">Nenhuma peça</option></select><button id="academyCalcNew" class="primary">Novo problema de cálculo</button><button id="academyPattern">Reconhecer motivo tático</button><button id="academyStrategy">Treinar conceitos posicionais</button><div id="academyConceptChoices" class="tools"></div><div id="academyDrill" hidden><p id="academyDrillPrompt"></p><div id="academyCalcBoard" class="board" style="max-width:400px"></div><label for="academyAnswer">Resposta (SAN ou UCI, separados por espaço)</label><input id="academyAnswer" autocomplete="off"><div class="tools"><button id="academyCheck" class="primary">Conferir resposta</button><button id="academyReveal">Mostrar solução</button></div><p id="academyDrillResult" role="status"></p></div></div><div id="academyOpenings" class="panel" hidden><h2>Repertório e explorador local</h2><label for="academyOpeningName">Nome da linha</label><input id="academyOpeningName" maxlength="80" placeholder="Ex.: Defesa Siciliana"><label for="academyOpeningSide">Cor a memorizar</label><select id="academyOpeningSide"><option value="1">Brancas</option><option value="-1">Pretas</option></select><label for="academyOpeningPGN">Linha PGN/SAN/UCI a partir da posição inicial</label><textarea id="academyOpeningPGN" rows="3"></textarea><button id="academyOpeningSave" class="primary">Salvar linha</button><div id="academyOpeningList"></div><p id="academyOpeningStatus" role="status"></p><hr><h3>Estatísticas das partidas salvas</h3><p class="muted">Frequências e resultados apenas da sua biblioteca local, não de partidas de mestres.</p><label for="academyExplorerLine">Explorar a partir desta linha (SAN/UCI)</label><input id="academyExplorerLine" placeholder="Ex.: e4 e5 Nf3"><div class="tools"><button id="academyExplorerRun">Explorar biblioteca local</button><button id="academyMasters">Consultar mestres online</button></div><p class="muted">A consulta online envia somente a posição atual ao Lichess.</p><div id="academyOpeningStats"></div><div id="academyMastersResult"></div><div id="academyGameList"></div></div><div id="academyEndings" class="panel" hidden><h2>Finais, defesa e conversão</h2><p class="muted">Posições de estudo legais. Jogue contra o Stockfish em treino livre, sem alterar o rating tático.</p><div id="academyEndingList" class="mode-grid"></div><hr><h3>Simulação de partida cronometrada</h3><label for="academyTimeControl">Ritmo</label><select id="academyTimeControl"><option value="180,2">3 + 2</option><option value="300,0">5 + 0</option><option value="600,5" selected>10 + 5</option><option value="900,10">15 + 10</option><option value="1800,0">30 + 0</option></select><label for="academyTournamentSide">Cor</label><select id="academyTournamentSide"><option value="1">Brancas</option><option value="-1">Pretas</option></select><button id="academyTournamentStart" class="primary">Jogar partida cronometrada</button><label for="academyTournamentRounds">Rodadas do torneio de treino</label><select id="academyTournamentRounds"><option>3</option><option selected>5</option><option>7</option><option>9</option></select><button id="academyTournamentSeries">Iniciar torneio contra o motor</button><button id="academyTournamentNext" disabled>Próxima rodada</button><button id="academyTournamentEnd" disabled>Encerrar torneio</button><p id="academyTournamentStanding" role="status"></p><p id="academyTournamentStatus" role="status"></p><hr><h2>Editor de posição</h2><label for="academyEditorSide">Lado a jogar</label><select id="academyEditorSide"><option value="1">Brancas</option><option value="-1">Pretas</option></select><div id="academyEditorPalette" class="tools"></div><div id="academyEditorBoard" class="board" style="max-width:440px"></div><div class="tools"><button id="academyEditorStart">Posição inicial</button><button id="academyEditorClear">Limpar tabuleiro</button><button id="academyEditorCurrent">Importar FEN abaixo</button></div><label for="academyEditorFEN">FEN</label><textarea id="academyEditorFEN" rows="2"></textarea><div class="tools"><button id="academyEditorAnalyze" class="primary">Analisar posição</button><button id="academyEditorPlay">Treinar contra motor</button><button id="academySyzygyLocal">Syzygy offline</button><button id="academySyzygyOnline">Syzygy online</button></div><div id="academySyzygyResult"></div><p class="muted">Até sete peças, sem direito de roque. O modo online envia somente a posição ao Lichess; o offline exige as tabelas locais e python-chess.</p><p id="academyEditorStatus" role="status"></p></div>';
 document.querySelector('main').insertBefore(academyPage,document.querySelector('footer'));
@@ -780,8 +808,8 @@ CaissaLab();
  let folder='';const page=el('section','','page');page.id='page-database';page.hidden=true;
  page.innerHTML='<div class="page-head"><h1>Biblioteca de partidas</h1><p>Encontre uma partida para analisar no tabuleiro.</p></div><div class="storage-location"><h3>Sincronização do acervo</h3><p class="muted">Lichess Broadcast · CC BY-SA 4.0. Importação mensal incremental; pode usar vários GB. Fonte: https://database.lichess.org/#broadcasts.</p><div class="tools"><button id="officialSync" class="primary">Ativar / atualizar agora</button><button id="officialPause">Pausar sincronização</button></div><progress id="officialProgress" hidden style="width:100%"></progress><p id="officialStatus" role="status">Consultando biblioteca…</p></div><div class="storage-location"><h3>Partidas oficiais</h3><label for="officialSearch">Jogador ou torneio</label><input id="officialSearch" type="search" placeholder="Ex.: Mundial, Carlsen, Candidatos"><div class="tools"><button id="officialFind">Pesquisar</button><button id="officialPrev">Anterior</button><button id="officialNext">Próxima</button></div><p id="officialCount" role="status"></p><div id="officialGames"></div></div>';
  document.querySelector('main > footer').before(page);pageNames.database='Database';
- const nav=el('button');nav.dataset.nav='database';nav.append(el('span','♜'),document.createTextNode('Database'));nav.onclick=()=>showPage('database');document.querySelector('nav').append(nav);
- let offset=0,serial=0,syncBusy=false,active=null,lastCount=-1,writeQueue=Promise.resolve(),selectedPlayer='',selectedFide='',playerTimer=null,searchMode='player',awaitingPlayer=false,openingGame=false,returningToResults=false;
+ const nav=el('button');nav.dataset.nav='database';nav.append(el('span','♜'),document.createTextNode('Database'));nav.onclick=()=>navigatePage('database');document.querySelector('nav').append(nav);
+ let offset=0,serial=0,syncBusy=false,active=null,lastCount=-1,writeQueue=Promise.resolve(),localGameCount=null,selectedPlayer='',selectedFide='',playerTimer=null,searchMode='player',awaitingPlayer=false,openingGame=false,returningToResults=false;
  const note=el('div','','storage-location');note.hidden=true;note.append(el('h3','Estudo da partida oficial'),el('p','Os comentários e variantes da árvore PGN são guardados somente no seu acervo pessoal.','muted'));const noteStatus=el('p','','muted');noteStatus.setAttribute('role','status');note.append(noteStatus);$('reviewResults').after(note);
  const tb=el('div','','storage-location');tb.hidden=true;tb.innerHTML='<h3>Syzygy · final exato</h3><label><input type="checkbox" id="officialTbOnline"> Permitir consulta online quando a tabela local faltar</label><p id="officialTbStatus" role="status"></p><div id="officialTbMoves" class="tools"></div>';$('reviewResults').after(tb);
  let tbSignature='',tbEpoch=0,tbTimer=null;const categories={win:'Vitória',loss:'Derrota',draw:'Empate','cursed-win':'Vitória sem a regra dos 50 lances','blessed-loss':'Derrota sem a regra dos 50 lances',unknown:'Desconhecido'};
@@ -870,7 +898,16 @@ CaissaLab();
    const list=$('officialGames');list.replaceChildren();selectedExport.clear();refreshExport();
    for(const g of d.rows)list.append(gameResult(g,{selectable:true}));
    $('officialCount').textContent=d.total.toLocaleString('pt-BR')+(d.distinct?' resultados agrupados':' partidas')+' · página '+(Math.floor(offset/30)+1)+' de '+Math.max(1,Math.ceil(d.total/30));
-   $('officialPrev').disabled=offset===0;$('officialNext').disabled=offset+30>=d.total;if(!d.rows.length)list.append(el('p','Nenhuma partida corresponde aos filtros no acervo local. Tente outra busca ou consulte Acervo e backups.','muted'))
+   $('officialPrev').disabled=offset===0;$('officialNext').disabled=offset+30>=d.total;
+   if(!d.rows.length){
+    const missing=localGameCount===0;
+    const empty=el('div','','app-empty-state');
+    empty.append(el('strong',missing?'Sua biblioteca está vazia':'Nenhuma partida encontrada'));
+    empty.append(el('p',missing?'Baixe uma coleção ou importe um arquivo PGN para começar.':'Ajuste os filtros para ampliar a busca.','muted'));
+    const action=el('button',missing?'Escolher uma fonte':'Limpar filtros');
+    action.type='button';action.onclick=()=>missing?coverageButton.click():reset.click();
+    empty.append(action);list.append(empty);
+   }
   }catch(e){if(token===serial)$('officialCount').textContent=e.message}
  }
  $('officialFind').onclick=()=>{clearTimeout(playerTimer);offset=0;search()};$('officialSearch').addEventListener('keydown',e=>{if(e.key==='Enter'){clearTimeout(playerTimer);offset=0;search()}});$('officialPrev').onclick=()=>{offset=Math.max(0,offset-30);search()};$('officialNext').onclick=()=>{offset+=30;search()};
@@ -1148,7 +1185,7 @@ CaissaLab();
   root.append(el('h4','Elo médio registrado por ano'));for(const x of d.years.filter(x=>x.rated))root.append(el('p',x.year+' · '+x.rating+' ('+x.rated+' partidas)'));$('catStatus').textContent=d.scope});
  $('catCollections').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/collections');$('catRows').replaceChildren(...d.rows.map(x=>{const b=el('button',x.name+' · '+x.games);b.onclick=()=>{$('catCollection').value=x.name;folder='';$('dbCollection').value='';offset=0;search()};return b}));$('catStatus').textContent=d.rows.length+' coleções'});
  $('catDuplicates').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/duplicates');$('catRows').replaceChildren(...d.rows.map(x=>{const group=el('details','','db-fold'),summary=el('summary',x.white+' × '+x.black+' · '+x.date+' · '+x.n+' registros'),content=el('div');group.append(summary,content);group.ontoggle=()=>{if(!group.open||content.dataset.loaded)return;content.textContent='Consultando fontes…';void api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:x.signature,date:x.date})).then(d=>{content.replaceChildren();for(const g of d.rows){const b=el('button',g.folder+' · '+g.event+' · '+g.date+(g.annotated?' · anotações':'')+(g.analyzed?' · análise salva':''));b.onclick=()=>openGame(g.id);content.append(b)}if(d.more)content.append(el('p','Primeiros 200 registros.','muted'));content.dataset.loaded='1'},e=>{content.textContent=e.message})};return group}));$('catStatus').textContent=d.scope});
- let catPolling=false;async function catRefresh(){if(page.hidden||catPolling)return;catPolling=true;try{const d=await api('/api/catalogue/status');$('catEnable').checked=d.positions;$('catIndexStatus').textContent=d.metadata.toLocaleString('pt-BR')+' / '+d.total.toLocaleString('pt-BR')+' metadados · '+d.indexed.toLocaleString('pt-BR')+' partidas indexadas · '+(d.free/1024**3).toFixed(1)+' GiB livres · '+d.message;const cover=$('dbCoverage');cover.replaceChildren(el('strong',d.total.toLocaleString('pt-BR')+' partidas no acervo local'),el('small',d.indexed.toLocaleString('pt-BR')+' com índice de posições · '+d.metadata.toLocaleString('pt-BR')+' com metadados','muted'));const breakdown=el('details','','db-cover-details');breakdown.append(el('summary','Ver fontes e períodos'));for(const source of d.sources||[])breakdown.append(el('small',source.folder+' · '+source.games.toLocaleString('pt-BR')+' registros · '+source.first.slice(0,4)+'–'+source.last.slice(0,4),'muted'));if(d.sources?.length){breakdown.open=cover.dataset.sourcesOpen==='true';breakdown.ontoggle=()=>{if(breakdown.isConnected)cover.dataset.sourcesOpen=String(breakdown.open)};cover.append(breakdown)}if(!d.total){
+ let catPolling=false;async function catRefresh(){if(page.hidden||catPolling)return;catPolling=true;try{const d=await api('/api/catalogue/status');const wasUnknown=localGameCount===null;localGameCount=d.total;if(wasUnknown&&!d.total&&!panes.games.hidden&&!$('officialSearch').value.trim())void search();$('catEnable').checked=d.positions;$('catIndexStatus').textContent=d.metadata.toLocaleString('pt-BR')+' / '+d.total.toLocaleString('pt-BR')+' metadados · '+d.indexed.toLocaleString('pt-BR')+' partidas indexadas · '+(d.free/1024**3).toFixed(1)+' GiB livres · '+d.message;const cover=$('dbCoverage');cover.replaceChildren(el('strong',d.total.toLocaleString('pt-BR')+' partidas no acervo local'),el('small',d.indexed.toLocaleString('pt-BR')+' com índice de posições · '+d.metadata.toLocaleString('pt-BR')+' com metadados','muted'));const breakdown=el('details','','db-cover-details');breakdown.append(el('summary','Ver fontes e períodos'));for(const source of d.sources||[])breakdown.append(el('small',source.folder+' · '+source.games.toLocaleString('pt-BR')+' registros · '+source.first.slice(0,4)+'–'+source.last.slice(0,4),'muted'));if(d.sources?.length){breakdown.open=cover.dataset.sourcesOpen==='true';breakdown.ontoggle=()=>{if(breakdown.isConnected)cover.dataset.sourcesOpen=String(breakdown.open)};cover.append(breakdown)}if(!d.total){
  const demo=el('button','Experimentar análise');demo.id='dbTryDemo';demo.type='button';
  demo.onclick=()=>{try{
   previewReviewPGN('[Event "Partida de exemplo"]\n[White "Brancas"]\n[Black "Pretas"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *');
@@ -1272,6 +1309,17 @@ CaissaLab();
  const inputTabs=$('reviewTabGame').parentElement;
  inputTabs.before(importPanel);importPanel.append(inputTabs,$('reviewGameInput'),$('reviewPositionInput'));
  importPanel.open=true;
+ const reviewEntry=el('div','','review-entry tools');
+ const pickFile=el('button','Abrir arquivo PGN','primary'),paste=el('button','Colar lances'),pickPosition=el('button','Informar posição (FEN)');
+ for(const button of [pickFile,paste,pickPosition])button.type='button';
+ pickFile.onclick=()=>$('reviewFile').click();
+ function focusReviewInput(mode,id){
+  importPanel.open=true;reviewModeSet(mode);
+  $(id).focus({preventScroll:true});$(id).scrollIntoView({block:'nearest'});
+ }
+ paste.onclick=()=>focusReviewInput('game','reviewPGN');
+ pickPosition.onclick=()=>focusReviewInput('position','reviewFEN');
+ reviewEntry.append(pickFile,paste,pickPosition);reviewHead.append(reviewEntry);
  $('chesscomUser').closest('details').open=false;
 
  const actionRow=$('reviewRun').parentElement,settingsPanel=reviewSide.querySelector('.review-settings:not(.review-import-options)');
@@ -1360,7 +1408,7 @@ CaissaLab();
  const extraFilters=el('div','','db-game-controls');extraFilters.innerHTML='<label for="dbMonth">Mês e ano</label><input id="dbMonth" type="month"><label for="dbRound">Rodada exata</label><input id="dbRound" placeholder="Ex.: 7 ou 7.1" maxlength="100"><label for="dbOpeningName">Nome da abertura (quando indexado)</label><input id="dbOpeningName" placeholder="Ex.: Sicilian" maxlength="200">';
  filters.append(extraFilters);
  const quick=el('div','','db-quick');quick.append($('catFilter'),$('catStats'),$('catCollections'));
- const reset=el('button','Limpar filtros');reset.onclick=()=>{clearPlayer();$('dbStudyFilter').value='';paceSelect.value='';for(const k of ['catFrom','catTo','catRating','catEco','catPlayer','catCollection','officialSearch','dbEventText','dbYear','dbMonth','dbRound','dbOpeningName'])$(k).value='';clearEvent();$('catColor').value='all';$('catResult').value='';offset=0;search()};quick.append(reset);
+ const reset=el('button','Limpar filtros');reset.onclick=()=>{clearPlayer();folder='';$('dbCollection').value='';$('dbGameSort').value='recent';$('dbStudyFilter').value='';paceSelect.value='';for(const k of ['catFrom','catTo','catRating','catEco','catPlayer','catCollection','officialSearch','dbEventText','dbYear','dbMonth','dbRound','dbOpeningName'])$(k).value='';clearEvent();$('catColor').value='all';$('catResult').value='';offset=0;search()};quick.append(reset);
  results.insertBefore(filters,resultBar);results.insertBefore(eventPanel,filters);filters.append(quick);
  results.querySelector('h3').textContent='Pesquisar partidas';
  const cover=el('div','','db-coverage');cover.id='dbCoverage';cover.append(el('small','Consultando cobertura local…','muted'));const coverageButton=el('button','Baixar partidas','primary');coverageButton.type='button';coverageButton.onclick=()=>{dbSelect('storage');$('dbDownloadGuide').querySelector('button').focus({preventScroll:true})};const coverageWrap=el('div','','db-coverage-wrap');coverageWrap.append(cover,coverageButton);results.prepend(coverageWrap);
@@ -1471,7 +1519,7 @@ CaissaLab();
  dbSelect('games',false);
  const oldFind=findPos.onclick;findPos.onclick=()=>{dbSelect('positions',false);oldFind()};
  const oldAdaptive=$('catAdaptive').onclick;$('catAdaptive').onclick=()=>{dbSelect('positions',false);oldAdaptive()};
- const home=el('button','','mode-card');home.append(el('span','♜','mode-icon'),el('strong','Biblioteca de partidas'),el('small','Encontre partidas de mestres e estude suas posições'),el('span','→','arrow'));home.onclick=()=>{dbSelect('games',false);showPage('database')};$('page-home').querySelector('.mode-grid').prepend(home);
+ $('homeLibrary').onclick=()=>{dbSelect('games',false);navigatePage('database')};
  document.querySelector('nav').insertBefore(nav,document.querySelector('nav [data-nav=academy]'));nav.lastChild.textContent='Biblioteca';pageNames.database='Biblioteca';
  for(const item of [personal,bulkBox]){const d=el('details','','db-fold db-review-fold');d.append(el('summary',item.querySelector('h3').textContent));item.before(d);d.append(item);item.querySelector('h3').remove()}
  const originalDbShow=showPage;showPage=function(name){originalDbShow(name);if(name==='database'&&Object.values(panes).every(p=>p.hidden))dbSelect('games',false)};
@@ -1483,5 +1531,92 @@ CaissaLab();
   if(monthlyIdleTicks>=6||(!panes.storage.hidden&&previousMonthly?.phase==='running')){monthlyIdleTicks=0;void syncStatus()}
  },2500);
 })();
+
+// Keep frequent destinations in view and put the remaining navigation in one disclosure.
+const mainNav=document.querySelector('.sidebar nav'),compactNav=matchMedia('(max-width:850px)');
+const moreNav=el('div','','nav-more'),moreNavPanel=el('div','','nav-more-panel'),moreNavButton=el('button','','nav-more-button');
+moreNavPanel.id='moreNavigation';moreNavButton.id='moreNavButton';moreNavButton.type='button';
+const moreNavIcon=el('span','⋯');moreNavIcon.setAttribute('aria-hidden','true');
+moreNavButton.append(moreNavIcon,document.createTextNode('Mais'));
+moreNavButton.setAttribute('aria-controls',moreNavPanel.id);
+for(const destination of ['academy','progress','settings'])moreNavPanel.append(mainNav.querySelector('[data-nav='+destination+']'));
+moreNav.append(moreNavButton,moreNavPanel);mainNav.append(moreNav);
+let moreNavOpen=false;
+function setMoreNav(open,restoreFocus=false){
+ moreNavOpen=open&&compactNav.matches;
+ moreNavButton.setAttribute('aria-expanded',String(moreNavOpen));
+ moreNavPanel.hidden=compactNav.matches&&!moreNavOpen;
+ if(restoreFocus&&compactNav.matches)moreNavButton.focus({preventScroll:true});
+}
+moreNavButton.onclick=()=>{
+ setMoreNav(!moreNavOpen);
+ if(moreNavOpen)(moreNavPanel.querySelector('[aria-current=page]')||moreNavPanel.querySelector('button'))?.focus({preventScroll:true});
+};
+mainNav.addEventListener('click',event=>{
+ if(moreNavOpen&&event.target.closest('[data-nav]'))setMoreNav(false,moreNavPanel.contains(event.target));
+});
+document.addEventListener('pointerdown',event=>{if(moreNavOpen&&!moreNav.contains(event.target))setMoreNav(false)});
+document.addEventListener('keydown',event=>{
+ if(moreNavOpen&&event.key==='Escape'){event.preventDefault();setMoreNav(false,true)}
+});
+compactNav.addEventListener('change',()=>setMoreNav(false,moreNavPanel.contains(document.activeElement)));
+setMoreNav(false);
+
+const compactTraining=matchMedia('(max-width:620px), (max-width:850px) and (orientation:portrait)');
+const trainingTabs=$('tabSession').parentElement,trainingTabsHome=document.createComment('training tabs');
+const trainingBoard=$('board').closest('.trainer');
+const startButton=$('start'),configStatus=$('configMsg'),startHome=document.createComment('start training'),statusHome=document.createComment('training status');
+const trainingLaunch=el('div','','training-launch');
+trainingLaunch.hidden=true;$('filterBody').after(trainingLaunch);
+trainingTabs.before(trainingTabsHome);startButton.before(startHome);configStatus.before(statusHome);
+function placeTrainingTabs(){
+ const compact=compactTraining.matches;
+ if(compact){
+  trainingBoard.before(trainingTabs);
+  trainingLaunch.append(startButton,configStatus);
+ }else{
+  trainingTabsHome.after(trainingTabs);
+  startHome.after(startButton);statusHome.after(configStatus);
+ }
+ trainingLaunch.hidden=!compact;
+}
+compactTraining.addEventListener('change',placeTrainingTabs);
+placeTrainingTabs();
+const setTrainingView=selectTrainingTab;
+selectTrainingTab=function(tab){
+ setTrainingView(tab);
+ if(compactTraining.matches&&!$('page-train').hidden){
+  const top=Math.max(0,$('content').scrollTop+trainingTabs.getBoundingClientRect().top-$('content').getBoundingClientRect().top-6);
+  if($('content').scrollTop>top)$('content').scrollTop=top;
+ }
+};
+for(const group of document.querySelectorAll('.section-tabs,.training-tabs,.db-tabs')){
+ group.addEventListener('keydown',event=>{
+  const button=event.target.closest('button');
+  if(!button||button.parentElement!==group||event.altKey||event.ctrlKey||event.metaKey)return;
+  const buttons=[...group.querySelectorAll(':scope > button:not(:disabled):not([hidden])')],index=buttons.indexOf(button);
+  const last=buttons.length-1;
+  const next={ArrowLeft:(index+last)%(last+1),ArrowRight:(index+1)%(last+1),Home:0,End:last}[event.key];
+  if(next===undefined||!buttons[next])return;
+  event.preventDefault();buttons[next].focus({preventScroll:true});buttons[next].click();
+ });
+}
+
+const updateHomePreview=()=>{
+ const palette=document.body.dataset.palette||'green',pieces=document.body.dataset.pieceSet||DEFAULT_PIECE_SET;
+ miniBoard($('homeBoard'),palette,pieces,true);
+};
+const originalHomePreferences=applyPreferences;
+applyPreferences=function(){originalHomePreferences();updateHomePreview()};
+const progressEmpty=$('progressEmpty'),renderProgressHome=updateStats;
+updateStats=function(){renderProgressHome();progressEmpty.hidden=stats.history.length>0};
+updateHomePreview();
+
+document.addEventListener('DOMContentLoaded',()=>{
+ const progress=document.querySelector('.home-progress');
+ const detail=el('details','','home-study panel');detail.append(el('summary','Plano e recomendações'));
+ for(const id of ['coachOverview','labHome']){const section=$(id);if(section)detail.append(section)}
+ progress.after(detail);
+});
 
 showPage(location.hash.slice(1));bootProfile();status();setInterval(status,3000);setInterval(updateStats,60000);setInterval(flushProfile,4000);

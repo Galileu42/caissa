@@ -810,3 +810,74 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 }
 .review-library-game .review-board-panel>.review-player{width:100%;gap:12px}
 .review-library-game .review-board-frame{width:100%}
+
+
+.visually-hidden{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.nav-more,.nav-more-panel{display:contents}
+.shell>.sidebar nav .nav-more-button{display:none}
+.topbar{flex-wrap:wrap}
+.topbar #breadcrumb{margin-right:auto}
+.topbar #saveIndicator{white-space:nowrap}
+#page-home .home-hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(160px,.65fr);gap:24px;align-items:center;padding:clamp(20px,4vw,46px);background:radial-gradient(ellipse at 85% 30%,color-mix(in srgb,var(--accent) 15%,transparent),transparent 65%),var(--panel)}
+#page-home .home-hero h1{font-size:clamp(32px,4vw,58px);margin:0;max-width:13ch;line-height:1.05;letter-spacing:-.045em}
+#page-home .home-hero p{max-width:36ch;font-size:clamp(14px,1.35vw,17px);margin:14px 0 18px}
+.home-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#page-home .home-actions button{margin:0;min-height:44px}
+.home-board-display{padding:10px;max-width:300px;width:100%;justify-self:end;background:var(--panel2);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow)}
+#homeBoard{width:100%;max-width:none;aspect-ratio:1;margin:0;pointer-events:none}
+.home-entry,.home-progress{margin-top:24px}
+.home-entry h2,.home-progress h2{font-size:20px;margin:0 0 10px}
+.home-entry-grid{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr))}
+#page-home .home-entry-grid .mode-card{padding:14px 34px 14px 13px;min-height:90px;grid-template-columns:42px minmax(0,1fr);gap:3px 10px}
+.home-entry-grid .mode-icon{font-size:25px;color:var(--accent);grid-row:span 2}
+.home-entry-grid .arrow{right:10px}
+.home-progress .section-head{margin-top:0}
+#page-home .home-study,#page-home .home-practice{margin:12px 0;padding:12px 16px}
+#page-home :is(.home-study,.home-practice)>summary{cursor:pointer;font-size:15px;font-weight:700}
+#page-home .home-practice .mode-grid{margin-top:12px}
+#page-home .home-study #labHome{box-shadow:none;margin:12px 0 0}
+#page-home .home-study #coachOverview{margin-bottom:0}
+#board .square:focus-visible{z-index:3;outline:3px solid #ffcd58;outline-offset:-4px;box-shadow:inset 0 0 0 5px #20251d}
+@media(max-width:850px){
+ .shell>.sidebar,.training-view .shell>.sidebar{z-index:7}
+ .shell>.sidebar nav{grid-template-columns:repeat(5,minmax(0,1fr));position:relative;gap:3px}
+ .shell>.sidebar nav .nav-more-button{display:flex;width:100%}
+ .nav-more-panel{position:absolute;top:calc(100% + 6px);right:0;display:grid;gap:2px;width:min(220px,100%);padding:6px;background:var(--sidebar);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 28px #0007}
+ .shell>.sidebar nav .nav-more-panel>button{flex-direction:row;justify-content:flex-start;gap:10px;padding:8px 12px;font-size:14px;min-height:44px}
+ .nav-more-button[aria-expanded=true],.nav-more:has([aria-current=page]) .nav-more-button{color:var(--accent);background:var(--panel2)}
+ #page-home .home-hero{grid-template-columns:minmax(0,1fr) minmax(130px,.52fr)}
+}
+@media(max-width:620px){
+ .topbar{column-gap:8px;row-gap:2px}
+ .topbar #saveIndicator{font-size:10px}
+ .topbar #dbBadge{padding:3px 8px;font-size:10px;min-height:34px}
+ #page-home .home-hero{grid-template-columns:minmax(0,1fr);gap:0;padding:20px}
+ .home-board-display{display:none}
+ .home-entry-grid{grid-template-columns:minmax(0,1fr);gap:6px}
+ #page-home .home-entry-grid .mode-card{min-height:62px}
+ #page-home .home-hero h1{max-width:none}
+}
+@media(max-width:620px),(max-width:850px) and (orientation:portrait){
+ .training-view #page-train .workspace>.training-tabs{margin:0;align-self:start}
+ .training-view #page-train[data-training-tab=filters] .trainer{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ .nav-more-panel,.home-entry-grid button,.home-actions button{transition:none}
+}
+
+
+.app-empty-state{padding:16px;margin:8px 0;border:1px dashed var(--line);border-radius:10px;background:var(--panel)}
+.app-empty-state p{margin:4px 0 10px}
+.app-empty-state button{min-height:42px}
+.review-entry.tools{margin-top:12px}
+.review-entry button{min-height:42px}
+#page-settings .section-tabs button[aria-pressed=true],#page-progress .section-tabs button[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent)}
+@media(max-width:620px){
+ #page-settings .section-tabs,#page-progress .section-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .app-empty-state{padding:12px}
+}
+
+.training-launch{position:sticky;bottom:0;z-index:4;display:grid;gap:4px;padding:8px 0;background:var(--panel);border-top:1px solid var(--line)}
+.training-launch button{min-height:44px}
+.training-launch #configMsg{margin:0}
+.training-launch #configMsg:empty{display:none}
