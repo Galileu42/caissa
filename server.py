@@ -2111,6 +2111,70 @@ def _catalogue_backup(full=False):
     return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
 
 
+
+EXTERNAL_BACKUP_LOCK=threading.Lock()
+EXTERNAL_BACKUP_STATE={'phase':'idle','message':'','path':'','bytes':0}
+
+def external_backup_status():
+    with EXTERNAL_BACKUP_LOCK:return dict(EXTERNAL_BACKUP_STATE)
+
+def library_disk_status():
+    path=DATA/'games.sqlite'
+    def size(p):
+        try:return p.stat().st_size
+        except FileNotFoundError:return 0
+    return {'path':str(path),'bytes':size(path),'wal_bytes':size(path.with_name(path.name+'-wal')),
+            'free':shutil.disk_usage(DATA).free,'backup':external_backup_status()}
+
+def external_backup_run(parent):
+    import tempfile
+    staging=None
+    def progress(**kwargs):
+        with EXTERNAL_BACKUP_LOCK:EXTERNAL_BACKUP_STATE.update(kwargs)
+    try:
+        with closing(game_library_conn()) as source:
+            page_size=source.execute('PRAGMA page_size').fetchone()[0]
+            estimate=source.execute('PRAGMA page_count').fetchone()[0]*page_size
+            if shutil.disk_usage(parent).free<estimate+512*1024**2:
+                raise ValueError('Espaço livre insuficiente no destino')
+            staging=Path(tempfile.mkdtemp(prefix='CAISSA-incompleto-',dir=parent))
+            dest=staging/'games.sqlite'
+            with closing(sqlite3.connect(dest)) as output:
+                def report(status,remaining,total):
+                    progress(message='Copiando biblioteca…',bytes=max(0,total-remaining)*page_size)
+                source.backup(output,pages=256,progress=report,sleep=.05)
+                output.execute('PRAGMA journal_mode=DELETE')
+                progress(message='Verificando integridade do SQLite…')
+                if output.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:
+                    raise ValueError('A cópia não passou na verificação SQLite')
+            size=dest.stat().st_size
+            (staging/'manifest.json').write_text(json.dumps({'format':'caissa-library-sqlite-v1','created':datetime.now(timezone.utc).isoformat(),'bytes':size,'file':'games.sqlite'},ensure_ascii=False),encoding='utf-8')
+            target=parent/('CAISSA-biblioteca-'+datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+staging.name.rsplit('-',1)[-1])
+            staging.rename(target);staging=None
+            progress(phase='done',message='Biblioteca copiada e verificada. Original preservado.',path=str(target),bytes=size)
+    except Exception as exc:
+        progress(phase='error',message=str(exc))
+    finally:
+        if staging is not None:shutil.rmtree(staging,ignore_errors=True)
+
+def external_backup_start(body):
+    if not isinstance(body,dict) or body.get('confirm') is not True:
+        raise ValueError('Confirme a exportação integral')
+    raw=body.get('directory')
+    if not isinstance(raw,str) or not raw.strip() or len(raw)>1000:
+        raise ValueError('Informe uma pasta de destino existente')
+    path=Path(raw.strip())
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError('Informe uma pasta absoluta existente')
+    parent=path.resolve(strict=True)
+    with EXTERNAL_BACKUP_LOCK:
+        if EXTERNAL_BACKUP_STATE['phase']=='running':raise ValueError('Uma exportação já está em andamento')
+        EXTERNAL_BACKUP_STATE.update(phase='running',message='Preparando cópia…',path='',bytes=0)
+        try:threading.Thread(target=external_backup_run,args=(parent,),name='CAISSA-External-Backup',daemon=True).start()
+        except Exception:
+            EXTERNAL_BACKUP_STATE.update(phase='error',message='Não foi possível iniciar a exportação');raise
+    return {'accepted':True}
+
 def catalogue_backups_list():
     folder=DATA/'database-backups'
     rows=[{'name':p.name,'bytes':p.stat().st_size} for p in sorted(folder.glob('studies-*.json'),reverse=True) if re.fullmatch(r'studies-\d{8}\.json',p.name)]
@@ -2208,6 +2272,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/catalogue/analysis':return self.reply(catalogue_analysis_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/catalogue/coverage':return self.reply(catalogue_coverage())
             if u.path=='/api/catalogue/exercises':return self.reply(catalogue_exercises())
+            if u.path=='/api/library/disk':return self.reply(library_disk_status())
             if u.path=='/api/catalogue/backups':return self.reply(catalogue_backups_list())
             if u.path=='/api/catalogue/status':return self.reply(catalogue_status())
             if u.path=='/api/catalogue/collections':return self.reply(catalogue_collections())
@@ -2275,6 +2340,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))
+            if self.path=='/api/library/external-backup':
+                if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(external_backup_start(json.loads(self.rfile.read(size))))
             if self.path=='/api/catalogue/restore':
                 if size>2048 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(catalogue_restore(json.loads(self.rfile.read(size))))

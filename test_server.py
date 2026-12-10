@@ -119,3 +119,23 @@ with tempfile.TemporaryDirectory() as tmp:
         else:raise AssertionError('Invalid checksum accepted')
         assert target.read_bytes()==payload and not target.with_name(target.name+'.part').exists()
 print('Syzygy checksum validation, file reuse and atomic replacement OK')
+
+# External backup: retains original, preserves SQLite contents, rejects relative paths.
+with tempfile.TemporaryDirectory() as tmp:
+    from contextlib import closing
+    import sqlite3
+    root=Path(tmp); source=root/'source'; source.mkdir(); dest=root/'dest'; dest.mkdir()
+    with patch.object(server,'DATA',source), patch.object(server,'EXTERNAL_BACKUP_STATE',dict(server.EXTERNAL_BACKUP_STATE)):
+        with closing(server.game_library_conn()) as c:
+            with c:c.execute("INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)",('a','Geral','A','B','T','2020.01.01','1-0','test'))
+        try:server.external_backup_start({'directory':'relative','confirm':True})
+        except ValueError:pass
+        else:raise AssertionError('relative path accepted')
+        server.external_backup_run(dest)
+        state=server.external_backup_status();assert state['phase']=='done',state
+        assert (source/'games.sqlite').is_file()
+        with closing(sqlite3.connect(Path(state['path'])/'games.sqlite')) as c:
+            assert c.execute('SELECT white FROM games').fetchone()==('A',)
+        server.external_backup_run(dest)
+        assert len(list(dest.glob('CAISSA-biblioteca-*')))==2
+print('Cópia externa SQLite OK')

@@ -951,3 +951,6 @@ O banco de partidas usa SQLite WAL e transações de até 100 registros, com int
 ### CAISSA 1.34 — downloads sob demanda
 - Mesmo com sincronização mensal pausada, consulte o manifesto e importe meses selecionados ou todos os pendentes sem ativar o modo automático. A pausa da sincronização automática não cancela uma importação manual já iniciada.
 - Nas transmissões, escolha uma partida finalizada para salvar offline; o servidor verifica a partida novamente. Não existe pesquisa remota global por jogador no acervo Lumbra/Figshare sem baixar os arquivos.
+
+### CAISSA 1.35 — exportação da biblioteca para outro disco
+- Em Database → Acervo e backups → Armazenamento e HD externo, informe uma pasta existente. A exportação usa SQLite Online Backup, verifica quick_check e cria uma pasta exclusiva com games.sqlite e manifesto. O original permanece ativo e intacto. Mantenha o disco conectado e o Caissa aberto até concluir; o backup inclui configurações privadas do banco. Não é uma migração do local ativo nem um backup de exercícios ou perfil.
