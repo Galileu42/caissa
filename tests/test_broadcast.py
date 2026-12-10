@@ -430,6 +430,17 @@ class BroadcastTests(unittest.TestCase):
         self.assertEqual(result['studies'],1)
         self.assertEqual(server.library_query({})['total'],1)
 
+    def test_event_and_calendar_filters_without_index(self):
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        second=PGN.replace('Fixture','Candidates').replace('2026.12.01','2025.03.02').replace('[Round "1"]','[Round "7"]')
+        server.broadcast_import_stream(io.StringIO(second),None,None,chess.pgn)
+        self.assertEqual(server.library_events({'q':['Can']})['rows'],[{'event':'Candidates','year':'2025','games':1}])
+        self.assertEqual(server.library_events({'year':['2026']})['rows'][0]['event'],'Fixture')
+        self.assertEqual(server.library_query({'event':['Candidates'],'year':['2025'],'round':['7'],'month':['2025-03'],'player_exact':['Alice']})['total'],1)
+        self.assertEqual(server.library_query({'event':['Candidates'],'year':['2026']})['total'],0)
+        self.assertEqual(server.library_query({'event_text':['Candidates']})['total'],1)
+        with self.assertRaises(ValueError):server.library_query({'month':['2025-13']})
+
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:
             self.assertEqual(server.study_tablebase_auto('fen'),{'source':'online'})

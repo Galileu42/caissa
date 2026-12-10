@@ -829,6 +829,22 @@ def library_add_rounds(c,rows):
         for r in rows:r['round']=values.get(r['id'],'?')
     return rows
 
+def library_events(q):
+    term=q.get('q',[''])[0].strip()[:200]
+    year=q.get('year',[''])[0]
+    folder=q.get('folder',[''])[0][:80]
+    if year and (not re.fullmatch(r'\d{4}',year) or year=='0000'):raise ValueError('Ano inválido')
+    if len(term)<2 and not year:return {'rows':[]}
+    where=["event NOT IN ('','?')"];args=[]
+    if term:
+        for word in term.split()[:12]:
+            where.append('instr(lower(event),lower(?))>0');args.append(word)
+    if year:where.append('date>=? AND date<?');args.extend([year+'.',year+'.~'])
+    if folder:where.append('folder=?');args.append(folder)
+    with closing(game_library_conn()) as c:
+        rows=[dict(r) for r in c.execute("SELECT event,substr(date,1,4) year,COUNT(*) games FROM games WHERE "+' AND '.join(where)+" GROUP BY event,substr(date,1,4) ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
+    return {'rows':rows}
+
 def library_query(q):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(10000000,int(q.get('offset',['0'])[0])))
@@ -840,6 +856,24 @@ def library_query(q):
                 where.append('instr(lower(g.event),lower(?))');args.append(term)
         else:
             where.append('(instr(lower(g.white),lower(?)) OR instr(lower(g.black),lower(?)) OR instr(lower(g.event),lower(?)))');args.extend([search]*3)
+    event=q.get('event',[''])[0].strip()[:200]
+    if event:where.append('g.event=?');args.append(event)
+    event_text=q.get('event_text',[''])[0].strip()[:200]
+    for term in event_text.split()[:12]:
+        where.append('instr(lower(g.event),lower(?))>0');args.append(term)
+    year=q.get('year',[''])[0]
+    if year:
+        if not re.fullmatch(r'\d{4}',year) or year=='0000':raise ValueError('Ano inválido')
+        where.append('g.date>=? AND g.date<?');args.extend([year+'.',year+'.~'])
+    month=q.get('month',[''])[0]
+    if month:
+        if not re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])',month) or month.startswith('0000'):raise ValueError('Mês inválido')
+        prefix=month.replace('-','.')
+        where.append('g.date>=? AND g.date<?');args.extend([prefix+'.',prefix+'.~'])
+    round_name=q.get('round',[''])[0].strip()[:100]
+    if round_name:where.append('pgn_round(g.pgn)=?');args.append(round_name)
+    opening=q.get('opening',[''])[0].strip()[:200]
+    if opening:where.append('instr(lower(m.opening),lower(?))>0');args.append(opening)
     for key,column in [('from','m.year'),('to','m.year'),('rating','MIN(m.wr,m.br)')]:
         value=q.get(key,[''])[0]
         if value:
@@ -898,6 +932,7 @@ def library_query(q):
         catalogue_analysis_schema(c)
         library_pace_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
+        c.create_function('pgn_round',1,library_round,deterministic=True)
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
         distinct=q.get('distinct',['0'])[0]=='1'
         fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
@@ -2288,6 +2323,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/library/fide-profile':return self.reply(fide_registry_profile(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/library/fide':return self.reply(library_fide_players(parse_qs(u.query)))
             if u.path=='/api/library/players':return self.reply(library_players(parse_qs(u.query)))
+            if u.path=='/api/library/events':return self.reply(library_events(parse_qs(u.query)))
             if u.path=='/api/library/games':return self.reply(library_query(parse_qs(u.query)))
             if u.path=='/api/library/game':return self.reply(library_game(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/diagnostics':return self.reply(diagnostics())
