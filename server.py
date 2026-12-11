@@ -2407,6 +2407,8 @@ def catalogue_player(q):
     color=q.get('color',['all'])[0]
     if color not in ('all','white','black'):raise ValueError('Cor inválida')
     own={'white':'f.white_id','black':'f.black_id'} if fide else {'white':'g.white','black':'g.black'} if exact else {'white':'m.wn','black':'m.bn'}
+    aliases=list(dict.fromkeys([exact]+q.get('player_alias',[]))) if exact else []
+    if len(aliases)>20 or any(not isinstance(x,str) or not x or len(x)>200 or library_name_key(x)!=library_name_key(exact) for x in aliases):raise ValueError('Variantes de nome inválidas')
     value=fide or exact or name
     source=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id WHERE '+('g.folder IN '+CAT_SQL)+' AND '
     result={'white':{'wins':0,'draws':0,'losses':0,'unknown':0},'black':{'wins':0,'draws':0,'losses':0,'unknown':0}}
@@ -2420,17 +2422,18 @@ def catalogue_player(q):
             constraints.append('substr(g.date,1,4)'+op+'?');filters.append(val)
     event=q.get('event',[''])[0][:200]
     if event:constraints.append('g.event=?');filters.append(event)
-    opening_counts={};year_counts={};aliases=set();repertoire=[];opponents=[]
+    opening_counts={};year_counts={};observed_aliases=set();repertoire=[];opponents=[]
     with closing(game_library_conn()) as c:
         catalogue_schema(c);library_fide_schema(c)
         for side in ('white','black'):
             if color not in ('all',side):continue
-            where=source+own[side]+'=?'+(' AND '+' AND '.join(constraints) if constraints else '')
-            params=[value]+filters
+            chosen=aliases if exact and not fide else [value]
+            where=source+own[side]+' IN ('+','.join('?' for _ in chosen)+')'+(' AND '+' AND '.join(constraints) if constraints else '')
+            params=chosen+filters
             for r in c.execute('SELECT g.result,COUNT(*) n'+where+' GROUP BY g.result',params):
                 outcome='draws' if r['result']=='1/2-1/2' else 'wins' if r['result']==('1-0' if side=='white' else '0-1') else 'losses' if r['result'] in ('1-0','0-1') else 'unknown'
                 result[side][outcome]+=r['n']
-            aliases.update(r[0] for r in c.execute('SELECT DISTINCT g.'+side+where+' LIMIT 100',params))
+            observed_aliases.update(r[0] for r in c.execute('SELECT DISTINCT g.'+side+where+' LIMIT 100',params))
             for r in c.execute("SELECT m.eco,m.opening,COUNT(*) n"+where+" AND m.eco<>'' GROUP BY m.eco,m.opening",params):
                 k=(r['eco'],r['opening']);opening_counts[k]=opening_counts.get(k,0)+r['n']
             col='m.wr' if side=='white' else 'm.br'
@@ -2447,7 +2450,7 @@ def catalogue_player(q):
                 item=dict(r);item['color']=side;opponents.append(item)
     openings=[{'eco':k[0],'opening':k[1],'n':n} for k,n in sorted(opening_counts.items(),key=lambda item:(-item[1],item[0]))[:20]]
     years=[{'year':y,'rating':round(total/n,1) if n else None,'rated':n} for y,(n,total) in sorted(year_counts.items())]
-    return {'name':value,'aliases':sorted(aliases),'results':result,'openings':openings,'years':years,'repertoire':repertoire,'opponents':opponents,'scope':'Acervo local: estatísticas por registro (possíveis duplicatas incluídas); aberturas e ratings dependem dos metadados indexados. IDs são declarações dos PGNs, não certificação FIDE.'}
+    return {'name':value,'aliases':sorted(observed_aliases),'results':result,'openings':openings,'years':years,'repertoire':repertoire,'opponents':opponents,'scope':'Acervo local: estatísticas por registro (possíveis duplicatas incluídas); aberturas e ratings dependem dos metadados indexados. IDs são declarações dos PGNs, não certificação FIDE.'}
 
 def catalogue_board(fen):
     if not isinstance(fen,str) or len(fen)>150:raise ValueError('FEN inválida')
@@ -2502,6 +2505,20 @@ def catalogue_duplicates():
         rows=[dict(r) for r in c.execute("SELECT m.signature,MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,g.date,COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND "+LIBRARY_COMPLETE_DATE+" GROUP BY m.signature,g.date HAVING COUNT(*)>1 ORDER BY n DESC,g.date DESC,MIN(g.id) LIMIT 100")]
     return {'rows':rows,'scope':'Até 100 grupos de registros indexados com mesmos jogadores, lances, resultado e data completa.'}
 
+
+def catalogue_possible_duplicates():
+    """Candidate groups with equal existing signature but different/partial dates.
+    No writes or automatic merges. Exact result, year, names and moves still required.
+    """
+    with closing(game_library_conn()) as c:
+        catalogue_schema(c)
+        rows=[dict(r) for r in c.execute("""SELECT m.signature,MIN(g.id) id,MIN(g.white) white,MIN(g.black) black,
+            MIN(g.date) first_date,MAX(g.date) last_date,COUNT(*) n
+            FROM catalogue_meta m JOIN games g ON g.id=m.game_id
+            WHERE m.plies>=12 AND m.year IS NOT NULL AND length(m.signature)=64
+            GROUP BY m.signature HAVING COUNT(DISTINCT g.date)>1
+            ORDER BY n DESC,MIN(g.id) LIMIT 100""")]
+    return {'rows':rows,'scope':'Possíveis duplicatas com datas diferentes ou incompletas no mesmo ano. Revise as fontes; nada foi mesclado nem apagado.'}
 
 def catalogue_duplicate_group(q):
     signature=q.get('signature',[''])[0]
@@ -2977,6 +2994,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/catalogue/player':return self.reply(catalogue_player(parse_qs(u.query)))
             if u.path=='/api/catalogue/news':return self.reply(catalogue_watch_news())
             if u.path=='/api/catalogue/duplicate-group':return self.reply(catalogue_duplicate_group(parse_qs(u.query)))
+            if u.path=='/api/catalogue/possible-duplicates':return self.reply(catalogue_possible_duplicates())
             if u.path=='/api/catalogue/duplicates':return self.reply(catalogue_duplicates())
             if u.path=='/api/broadcast/recent/status':return self.reply(recent_status())
             if u.path=='/api/broadcast/startup':

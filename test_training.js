@@ -172,3 +172,9 @@ function TrainingForPositionTest(){return require('./training.js')}
  const plan=T.adaptiveCoachPlan([...history,history[0]],60,now);assert.equal(plan.distinct,6);assert.equal(plan.skills.find(x=>x.name==='Defesa').accuracy,17);assert.equal(plan.plan[0].name,'Defesa');assert.equal(plan.plan.reduce((n,x)=>n+x.minutes,0),60);assert.equal(T.adaptiveCoachPlan([],15,now).plan.reduce((n,x)=>n+x.minutes,0),15);
  console.log('Positional profile: pawn-supported outposts, challenges, exposed pieces; adaptive plan distinct samples and budget OK');
 }
+
+{
+ const p=C.parse('4k3/8/8/3N4/2P5/8/8/4K3 w - - 0 20');
+ const x=T.tacticalPressure(C,p,1);assert(Number.isInteger(x.kingPressure));assert(Array.isArray(x.exposed));
+ assert.deepEqual(T.strategicContrast(C,p,{steps:[]},{steps:[]}),[]);
+}

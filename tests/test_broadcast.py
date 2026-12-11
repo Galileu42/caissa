@@ -277,6 +277,9 @@ class BroadcastTests(unittest.TestCase):
         with self.assertRaises(ValueError):server.library_query({'export_count':['50001']},export=io.BytesIO())
         self.assertEqual(server.library_query({})['total'],2)
 
+    def test_possible_duplicates_empty(self):
+        self.assertEqual(server.catalogue_possible_duplicates()['rows'],[])
+
     def test_player_alias_variants_explicit(self):
         self.assertEqual(server.library_name_key('Carlsen, Magnus'),server.library_name_key('Magnus Carlsen'))
         self.assertEqual(server.library_name_key('José Silva'),server.library_name_key('Silva, Jose'))

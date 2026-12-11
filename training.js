@@ -457,6 +457,25 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(profile.kingPressure>=3)ideas.unshift('O adversário ataca '+profile.kingPressure+' casas vizinhas ao seu rei. Priorize verificar ameaças concretas.');
   return ideas.slice(0,7);
  }
+ // Compare observable threats on the actual legal continuations, not guessed intent.
+ function tacticalPressure(C,p,side){
+  const profile=positionalProfile(C,p,side),opponent=positionalProfile(C,p,-side);
+  return {exposed:profile.exposed,enemyExposed:opponent.exposed,kingPressure:profile.kingPressure,enemyKingPressure:opponent.kingPressure};
+ }
+ function strategicContrast(C,start,played,reference){
+  const n=Math.min(played.steps.length,reference.steps.length,4);if(n<2)return [];
+  const a=played.steps[n-1].next,b=reference.steps[n-1].next,side=start.t,notes=[];
+  const x=tacticalPressure(C,a,side),y=tacticalPressure(C,b,side);
+  const aStatic=T.strategicFeatures(C,a,side),bStatic=T.strategicFeatures(C,b,side);
+  const missing=x.exposed.filter(v=>!y.exposed.some(w=>w.square===v.square&&w.piece===v.piece));
+  if(missing.length&&x.exposed.length>y.exposed.length)notes.push('Na alternativa, após '+n+' meios-lances, há menos peças próprias atacadas sem defesa geométrica ('+x.exposed.length+' contra '+y.exposed.length+'). Pode ser um recurso defensivo; confirme as capturas nas variantes.');
+  if(x.kingPressure>y.kingPressure)notes.push('A alternativa reduz a pressão geométrica sobre as casas vizinhas ao rei ('+x.kingPressure+' → '+y.kingPressure+'). Possível ideia profilática, não prova de intenção.');
+  if(y.enemyKingPressure>x.enemyKingPressure)notes.push('A alternativa aumenta a pressão geométrica sobre o rei adversário ('+x.enemyKingPressure+' → '+y.enemyKingPressure+'). Investigue a iniciativa na linha calculada.');
+  const stable=[];
+  for(const [key,name] of [['passed','peões passados'],['isolated','peões isolados'],['doubled','peões dobrados'],['openRooks','torres em colunas abertas']])if(aStatic[key]!==bStatic[key])stable.push(name+': '+aStatic[key]+' / '+bStatic[key]);
+  if(stable.length)notes.push('Fatores estruturais no lance jogado / alternativa: '+stable.join('; ')+'. São indicadores, não uma avaliação independente.');
+  return notes;
+ }
  function continuationFacts(C,start,played,reference){
   const notes=[],n=Math.min(played.steps.length,reference.steps.length,6);
   if(n>=2){
@@ -510,6 +529,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   else if(good&&m[2])result.message='O peão é promovido a '+names[m[2]]+'. A avaliação confirma a qualidade da promoção.';
   else if(good)result.message=row.kind==='book'?'Segue uma linha do repertório local e preserva a avaliação.':row.kind==='best'?'É a primeira escolha do motor nesta profundidade.':'Preserva aproximadamente a avaliação do motor nesta profundidade.';
   facts.push(...continuationFacts(C,pos,actual,best));
+  if(best.steps[0]?.uci!==uci)facts.push(...strategicContrast(C,pos,actual,best));
   if(C.checked(next))facts.push('Dá xeque: o adversário precisa responder.');
   if(step&&captureText(step))facts.push('Captura '+captureText(step)+'.');
   if(relative>=2&&equal>=2)facts.push('Comparação de material nas duas linhas: '+netBest+' contra '+netActual+' pontos, na perspectiva das '+side+'.');
@@ -529,7 +549,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
- T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;
+ T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -561,11 +581,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   header.append(avatar,title);const evaluation=make('span',$('reviewEval').textContent,'review-coach-eval');header.append(evaluation);
   card.append(header,make('p',d.message,'review-coach-message'));
   const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
-  for(const [value,label] of [['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
-  level.value=stats.preferences?.coachDetail==='deep'?'deep':'simple';
+  for(const [value,label] of [['auto','Automática (rating tático)'],['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
+  level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
+  const detailed=level.value==='deep'||level.value==='auto'&&Number(stats.rating)>=1600;
   level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
   card.append(level);
-  if(level.value==='simple'&&d.facts?.length){const keyFact=d.facts.find(x=>/sem defesa|xeque|Capturas na continuação|peças menores|peão.*passado|posto avançado/i.test(x));if(keyFact)card.append(make('p',keyFact,'muted'))}
+  if(!detailed&&d.facts?.length){const keyFact=d.facts.find(x=>/sem defesa|xeque|Capturas na continuação|peças menores|peão.*passado|posto avançado/i.test(x));if(keyFact)card.append(make('p',keyFact,'muted'))}
   const actions=make('div','','review-coach-actions');
   function action(label,fn){const b=make('button',label);b.type='button';b.disabled=reviewBusy;b.onclick=fn;actions.append(b)}
   if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Ver melhor lance',()=>explore(prev,prior));
@@ -575,10 +596,10 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(actions.children.length)card.append(actions);
   if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
    details.append(make('summary','Entender a posição'));
-   for(const fact of (d.facts||[]).slice(0,level.value==='deep'?18:6))details.append(make('p',fact));
+   for(const fact of (d.facts||[]).slice(0,detailed?18:6))details.append(make('p',fact));
    if(d.best)details.append(make('p','Melhor linha: '+d.best));
    if(d.reply)details.append(make('p','Continuação após o lance: '+d.reply));
-   details.append(make('small','Explicações baseadas nas regras e nas variantes do Stockfish; não são uma prova completa de estratégia.'));
+   details.append(make('small','Explicações baseadas nas regras e variantes do Stockfish. O modo automático usa rating tático local, não Elo FIDE; indicadores estratégicos não são provas.'));
    card.append(details);
   }
  }
