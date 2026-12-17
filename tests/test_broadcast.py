@@ -36,6 +36,136 @@ class BroadcastTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'OTB Complete'):
             server.lumbra_begin({'accepted':True,'name':'Online Complete.7z','size':100})
 
+    def test_catalogue_excludes_personal_games_in_search_and_export(self):
+        from contextlib import closing
+        private={'white':'Alice Local','black':'Bob','event':'Private game','date':'2026.12.01',
+                 'result':'1-0','pgn':PGN.replace('Fixture','Private game')}
+        server.library_insert({'games':[private]})
+        with self.assertRaises(ValueError):
+            server.library_insert({'folder':server.HIST_FOLDER,'games':[private]})
+        with self.assertRaises(ValueError):
+            server.library_query({'catalogue':['1'],'folder':['Geral']})
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn)
+        with closing(server.game_library_conn()) as c:
+            server.library_fide_schema(c)
+            with c:c.execute("INSERT INTO catalogue_fide VALUES(1,'123456','')")
+        q={'catalogue':['1']}
+        self.assertEqual(server.library_query({})['total'],2)
+        self.assertEqual(server.library_query({'folder':['Geral']})['total'],1)
+        for extra in ({},{'distinct':['1']},{'distinct':['1'],'q':['Alice']},{'player_exact':['Alice']}):
+            result=server.library_query({**q,**extra})
+            self.assertEqual(result['total'],1)
+            self.assertEqual([x['white'] for x in result['rows']],['Alice'])
+            self.assertNotIn('Geral',result['folders'])
+            data=io.BytesIO()
+            self.assertEqual(server.library_query({**q,**extra},export=data)['count'],1)
+            self.assertNotIn(b'Private game',data.getvalue())
+        self.assertEqual([x['name'] for x in server.library_players({**q,'q':['Ali']})['rows']],['Alice'])
+        self.assertEqual(server.library_events({**q,'q':['Private']})['rows'],[])
+        self.assertEqual(server.library_fide_players({**q,'q':['123456']})['rows'],[])
+
+    def test_casual_platform_headers_and_named_competitions(self):
+        for event,site,link in [('Live Chess','Chess.com',''),('Daily Chess','?','https://www.chess.com/game/daily/102'),
+                                ('Rated   Blitz game','?',''),('Online rapid 15+10','Internet',''),
+                                ('Internet blitz 5\'','Internet ICC',''),('Kasparov Chess sim','New York',''),
+                                ('?','https://lichess.org/abcdefgh/black','')]:
+            with self.subTest(event=event):
+                self.assertTrue(server.competition_exclusion({'Event':event,'Site':site,'Link':link}))
+        for event in ('World Blitz Championship','Internet Cup Final','FIDE Candidates','Simpson Memorial'):
+            self.assertFalse(server.competition_exclusion({'Event':event,'Site':'Chess.com'}))
+
+    def test_figshare_layout_keeps_headers_moves_results_and_boundaries(self):
+        import zipfile
+        path=Path(self.temp.name)/'sample.zip'
+        first=PGN.replace('2026','2000').replace('\n\n1. e4 e5 2. Nf3 Nc6 1-0',
+            '\n\n\n\t 1.\te4 \te5 \n\t 2.\tNf3 \tNc6 \n\n1-0')
+        second=first.replace('Alice','Ana').replace('1-0','1/2-1/2')
+        empty=first.split('\n\n')[0].replace('Alice','Empty')
+        with zipfile.ZipFile(path,'w') as arc:
+            arc.writestr('all.pgn',first+'\n'+empty+'\n\n\n'+second)
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(2,1))
+        self.assertEqual(server.historic_import_zip(path,chess.pgn),(0,1))
+        rows=server.library_query({'catalogue':['1']})['rows']
+        self.assertEqual({(r['white'],r['result']) for r in rows},{('Alice','1-0'),('Ana','1/2-1/2')})
+        for row in rows:
+            g=chess.pgn.read_game(io.StringIO(server.library_game(row['id'])['pgn']))
+            self.assertEqual(g.headers['Date'],'2000.12.01')
+            self.assertEqual(len(list(g.mainline_moves())),4)
+
+    def test_empty_history_can_be_retried_without_losing_previous_data(self):
+        from contextlib import closing
+        import zipfile,threading
+        dest=Path(self.temp.name)/'figshare-4276523-v1.zip'
+        with closing(server.game_library_conn()) as c:
+            with c:
+                c.execute('CREATE TABLE historic_archives(name TEXT PRIMARY KEY,digest TEXT NOT NULL)')
+                c.execute("INSERT INTO historic_archives VALUES('figshare-4276523-v1','old')")
+        with patch.object(server,'HIST_STATE',dict(server.HIST_STATE)),patch.object(server,'HIST_STOP',threading.Event()),patch.object(server,'historic_download') as download:
+            self.assertTrue(server.historic_status()['needs_recheck'])
+            with zipfile.ZipFile(dest,'w') as arc:arc.writestr('all.pgn',PGN)
+            server.historic_run(use_pack=True)
+            self.assertEqual(server.historic_status()['phase'],'error')
+            self.assertFalse(server.historic_status()['complete'])
+            self.assertTrue(dest.exists())
+            with zipfile.ZipFile(dest,'w') as arc:arc.writestr('all.pgn',PGN.replace('2026','1999'))
+            server.historic_run(use_pack=True)
+            self.assertTrue(server.historic_status()['complete'])
+            self.assertFalse(server.historic_status()['needs_recheck'])
+            self.assertEqual(server.historic_status()['games'],1)
+            server.historic_run(use_pack=True)
+            self.assertEqual(download.call_count,2)
+
+    def test_lumbra_checks_all_member_names_before_import(self):
+        import zipfile
+        path=Path(self.temp.name)/'OTB.zip'
+        with zipfile.ZipFile(path,'w') as archive:
+            archive.writestr('OTB.pgn',PGN)
+            archive.writestr('Online/games.pgn',PGN)
+        with self.assertRaisesRegex(ValueError,'Online'):
+            server.historic_import_zip(path,chess.pgn,server.LUMBRA_FOLDER,before_year=None)
+        local=path.with_name('Online Complete.pgn')
+        local.write_text(PGN,encoding='utf-8')
+        with self.assertRaisesRegex(ValueError,'Online'):server.historic_local_import(local,True)
+        self.assertEqual(server.library_query({})['total'],0)
+
+    def test_lumbra_7z_stream_repeat_mixed_and_truncated(self):
+        import subprocess,threading
+        binary=server.lumbra_7z_binary()
+        if not binary:self.skipTest('7-Zip indisponível')
+        root=Path(self.temp.name)
+        def pack(name,*files):
+            archive=root/name
+            subprocess.run([binary,'a',str(archive),*files],check=True,cwd=root,capture_output=True)
+            return archive
+        (root/'OTB.pgn').write_text(PGN,encoding='utf-8')
+        (root/'Online.pgn').write_text(PGN.replace('Alice','Other'),encoding='utf-8')
+        mixed=pack('mixed.7z','OTB.pgn','Online.pgn')
+        valid=pack('games.7z','OTB.pgn')
+        bad=root/'truncated.7z'
+        bad.write_bytes(valid.read_bytes()[:25])
+        with patch.object(server,'LUMBRA_STOP',threading.Event()),patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE)):
+            with self.assertRaisesRegex(ValueError,'Online'):server.lumbra_import_7z(mixed,chess.pgn)
+            server.lumbra_run(bad,keep_source=True)
+            self.assertEqual(server.lumbra_status()['phase'],'error')
+            self.assertEqual(server.lumbra_status()['games'],0)
+            self.assertEqual(server.lumbra_import_7z(valid,chess.pgn),(1,0))
+            self.assertEqual(server.lumbra_import_7z(valid,chess.pgn),(0,0))
+            self.assertTrue(valid.is_file())
+            self.assertIn('CC BY-NC 4.0',server.library_game(1)['pgn'])
+
+    def test_coverage_invalid_and_unknown_dates(self):
+        from contextlib import closing
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        with closing(server.game_library_conn()) as c:
+            with c:
+                c.execute("INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES('legacy','Oficial · Lichess','A','B','?','????.??.??','*','')")
+        server.catalogue_batch(chess.pgn,True)
+        status=server.catalogue_status()
+        self.assertEqual([status[k] for k in ('total','metadata','indexed','invalid')],[2,1,1,1])
+        source=status['sources'][0]
+        self.assertEqual((source['first'],source['last'],source['undated']),('2026.12.01','2026.12.01',1))
+
     def test_pace_index(self):
         self.assertEqual(server.library_pace({'TimeControl':'180+2'}),'blitz')
         self.assertEqual(server.library_pace({'TimeControl':'600+5'}),'rapid')

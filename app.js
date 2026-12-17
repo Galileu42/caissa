@@ -859,6 +859,17 @@ CaissaLab();
    showPage('review');
   }catch(e){if(token===serial){$('officialCount').textContent=e.message;$('dbPositionStatus').textContent=e.message}}finally{openingGame=false;if(trigger){trigger.disabled=false;trigger.removeAttribute('aria-busy')}}
  }
+ const catalogueSources={
+  'Oficial · Lichess':'Lichess Broadcast · transmissão de torneio',
+  'Histórico · Figshare':'Figshare · acervo histórico',
+  'Histórico · Não comercial':'Lumbra · arquivo OTB indicado pelo usuário',
+  'Histórico · PGN':'PGN local · origem não verificada'
+ };
+ function gameSource(g){
+  const source=catalogueSources[g.folder]||'Origem desconhecida';
+  if(!g.event||['?','-'].includes(g.event.trim()))return source+' · evento desconhecido';
+  return g.folder==='Histórico · Figshare'?source+' · evento declarado no PGN':source;
+ }
  function gameListMetadata(g){const date=String(g.date||'');const m=/^(\d{4})\.(\d{2})\.(\d{2})$/.exec(date);return [g.event&&g.event!=='?'?g.event:'Torneio não informado','Rodada '+(g.round&&g.round!=='?'?g.round:'—'),m?m[3]+'/'+m[2]+'/'+m[1]:date&&date!=='?'?date:'Data não informada'].join(' · ')}
  function pgnLink(id,label,accessibleName=label){
   const link=el('a',label,'db-pgn-link');
@@ -873,6 +884,7 @@ CaissaLab();
   const info=el('span','','chesscom-desc');
   info.append(el('strong',name),el('small',gameListMetadata(g)));
   button.append(info,el('span','Analisar','db-analyze-label'));
+  button.title=gameSource(g);
   button.type='button';button.setAttribute('aria-label','Analisar '+name+' · '+gameListMetadata(g));button.onclick=()=>openGame(g.id,ply,button);
   if(selectable){
    const check=el('input');check.type='checkbox';check.checked=selectedExport.has(g.id);
@@ -890,7 +902,7 @@ CaissaLab();
  let exportQuery=null,exportTotal=0;
  function libraryQueryParams(){
    const filters=catFilters();if(selectedPlayer)filters.player='';
-   const params=new URLSearchParams({folder,q:searchMode==='event'?$('officialSearch').value.trim():'',search_mode:searchMode,player_exact:selectedPlayer,fide:selectedFide,sort:$('dbGameSort').value,study:$('dbStudyFilter').value,pace:$('dbPace')?.value||'',distinct:$('dbDistinct')?.checked?'1':'0',opponent:selectedPlayer?$('dbOpponent').value.trim():'',outcome:selectedPlayer?$('dbPlayerOutcome').value:'',limit:30,offset,...filters});for(const name of selectedAliases)params.append('player_alias',name);return params;
+   const params=new URLSearchParams({catalogue:1,folder,q:searchMode==='event'?$('officialSearch').value.trim():'',search_mode:searchMode,player_exact:selectedPlayer,fide:selectedFide,sort:$('dbGameSort').value,study:$('dbStudyFilter').value,pace:$('dbPace')?.value||'',distinct:$('dbDistinct')?.checked?'1':'0',opponent:selectedPlayer?$('dbOpponent').value.trim():'',outcome:selectedPlayer?$('dbPlayerOutcome').value:'',limit:30,offset,...filters});for(const name of selectedAliases)params.append('player_alias',name);return params;
  }
  async function search(){
   if(searchMode==='player'&&!selectedPlayer&&$('officialSearch').value.trim())return findPlayers();
@@ -1092,7 +1104,7 @@ CaissaLab();
  page.append(historic);
 
  const lumbra=el('div','','storage-location');
- lumbra.innerHTML='<h3>Lumbra’s Gigabase · partidas presenciais</h3><p>Escolha OTB Complete (mais de 13 milhões de registros segundo a fonte) ou somente os períodos desejados. Todas as datas são aceitas. Os dados ficam no seu dispositivo, em coleção separada, sob CC BY-NC 4.0.</p><p><a href="https://lumbrasgigabase.com/en/download-area-en/" target="_blank" rel="noopener noreferrer">Baixar OTB Complete (página oficial)</a> · <a href="https://www.7-zip.org/" target="_blank" rel="noopener noreferrer">Instalar 7-Zip</a> · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">Licença</a></p><p class="muted">Na página oficial, procure PGN-files OTB → OTB Complete (2,58 GB na edição 01/12/2026), aceite a licença não comercial e clique em Download. Não escolha Online Complete, SI4 ou SI5. Selecione diretamente o .7z, PGN ou ZIP (até 8 GiB). Para .7z, instale o 7-Zip oficial uma vez; o Caissa lê o arquivo sem extrair todo o PGN para o disco. Não é necessário usar o terminal. Reserve espaço adicional para o banco.</p><label><input id="lumbraAccepted" type="checkbox"> Obtive este arquivo legalmente, aceito a licença e utilizarei o acervo apenas para fins não comerciais.</label><label for="lumbraFile">Arquivo 7z, PGN ou ZIP</label><input type="file" id="lumbraFile" accept=".7z,.pgn,.zip"><div class="tools"><button id="lumbraStart" class="primary" disabled>Importar Lumbra</button><button id="lumbraPause" disabled>Cancelar / pausar</button></div><progress id="lumbraProgress" hidden style="width:100%"></progress><p id="lumbraStatus" role="status" aria-live="polite">Consultando coleção…</p>';
+ lumbra.innerHTML='<h3>Lumbra’s Gigabase · partidas presenciais</h3><p>Escolha OTB Complete ou somente os períodos desejados. Todas as datas são aceitas. Os dados ficam no seu dispositivo, em coleção separada, sob CC BY-NC 4.0.</p><p><a href="https://lumbrasgigabase.com/en/download-area-en/" target="_blank" rel="noopener noreferrer">Baixar OTB Complete (página oficial)</a> · <a href="https://www.7-zip.org/" target="_blank" rel="noopener noreferrer">Instalar 7-Zip</a> · <a href="https://creativecommons.org/licenses/by-nc/4.0/" target="_blank" rel="noopener noreferrer">Licença</a></p><p class="muted">Na página oficial, procure PGN-files OTB → OTB Complete (2,58 GB na edição 01/12/2026), aceite a licença não comercial e clique em Download. Não escolha Online Complete, SI4 ou SI5. Selecione diretamente o .7z, PGN ou ZIP (até 8 GiB). Para .7z, instale o 7-Zip oficial uma vez; o Caissa lê o arquivo sem extrair todo o PGN para o disco. Não é necessário usar o terminal. Reserve espaço adicional para o banco.</p><label><input id="lumbraAccepted" type="checkbox"> Obtive este arquivo legalmente, aceito a licença e utilizarei o acervo apenas para fins não comerciais.</label><label for="lumbraFile">Arquivo 7z, PGN ou ZIP</label><input type="file" id="lumbraFile" accept=".7z,.pgn,.zip"><div class="tools"><button id="lumbraStart" class="primary" disabled>Importar Lumbra</button><button id="lumbraPause" disabled>Cancelar / pausar</button></div><progress id="lumbraProgress" hidden style="width:100%"></progress><p id="lumbraStatus" role="status" aria-live="polite">Consultando coleção…</p>';
  const directLabel=el('label','Ou informe o caminho do arquivo no computador / HD externo'),directPath=el('input'),directStart=el('button','Importar diretamente do disco');directPath.id='lumbraLocalPath';directLabel.htmlFor=directPath.id;directPath.placeholder='Ex.: E:/Xadrez/OTB.7z';directStart.disabled=true;
  lumbra.append(directLabel,directPath,directStart,el('p','A leitura direta evita duplicar o arquivo compactado no SSD. Se pausar, selecione o mesmo arquivo novamente; partidas já importadas serão ignoradas pelo importador. O arquivo original nunca é alterado.','muted'));
  page.append(lumbra);
@@ -1125,6 +1137,7 @@ CaissaLab();
   try{const d=await api('/api/broadcast/historic/status'),active=['starting','metadata','download','import'].includes(d.phase);$('histStart').disabled=active||d.complete;$('histStart').hidden=!!d.complete&&!active;if($('histPack')){$('histPack').hidden=!!d.complete&&!active;$('histPack').disabled=active||d.complete}$('histPause').disabled=!active;$('histPause').hidden=!active;$('histProgress').hidden=!active;sourceState('historicResource',active?'active':d.phase==='error'?'error':d.complete?'ready':'missing',active?(d.phase==='download'?'Baixando · '+(downloadPercent(d.bytes,d.total_bytes)||'…'):'Importação em andamento'):(d.complete?'Importado · ':d.games?'Parcial · ':'Não importado · ')+d.games.toLocaleString('pt-BR')+' partidas'+(d.phase==='error'?' · falha':''));
    if(d.phase==='download'&&d.total_bytes){$('histProgress').max=d.total_bytes;$('histProgress').value=d.bytes}else $('histProgress').removeAttribute('value');
    $('histStatus').textContent=d.games.toLocaleString('pt-BR')+' partidas importadas · '+d.message+(d.phase==='download'?' · '+downloadAmount(d.bytes,d.total_bytes):'')+(d.phase==='import'?' · '+d.seen.toLocaleString('pt-BR')+' registros examinados':'');
+   if(d.needs_recheck&&!active)$('histStatus').textContent+=' Uma versão anterior pode ter separado lances e cabeçalhos. Inicie a importação novamente para verificar o acervo sem apagar seus estudos.';
    if(histLast!==d.games){const initial=histLast<0;histLast=d.games;if(!initial&&folder==='Histórico · Figshare')void search()}
   }catch(e){$('histStatus').textContent=e.message}finally{histBusy=false}
  }
@@ -1134,7 +1147,7 @@ CaissaLab();
  setInterval(historicStatus,4000);
 
  $('dbCollection').onchange=()=>{folder=$('dbCollection').value;offset=0;search()};
- $('dbImportHistory').onclick=async()=>{const file=$('dbHistorical').files[0],status=$('dbHistoricalStatus');if(!file||file.size>8*1024*1024){status.textContent='Selecione um PGN de até 8 MiB.';return}if(!confirm('Você possui autorização para utilizar este PGN localmente?'))return;$('dbImportHistory').disabled=true;try{const d=await api('/api/broadcast/history',{pgn:await file.text()});status.textContent=d.added+' adicionadas · '+d.rejected+' inválidas ou incompletas.';folder='Histórico · PGN';$('dbCollection').value=folder;offset=0;await search()}catch(e){status.textContent=e.message}finally{$('dbImportHistory').disabled=false}};
+ $('dbImportHistory').onclick=async()=>{const file=$('dbHistorical').files[0],status=$('dbHistoricalStatus');if(!file||file.size>8*1024*1024){status.textContent='Selecione um PGN de até 8 MiB.';return}if(!confirm('Você possui autorização para utilizar este PGN localmente?'))return;$('dbImportHistory').disabled=true;try{const d=await api('/api/broadcast/history',{pgn:await file.text()});status.textContent=d.added+' adicionadas · '+d.rejected+' fora do escopo, inválidas ou incompletas.';folder='Histórico · PGN';$('dbCollection').value=folder;offset=0;await search()}catch(e){status.textContent=e.message}finally{$('dbImportHistory').disabled=false}};
  let posCursor=0,posScanned=0,posFound=0,posQuery=null,posWorking=false;
  async function positions(reset){
   if(posWorking)return;const status=$('dbPositionStatus');
@@ -1253,7 +1266,15 @@ CaissaLab();
  const possibleDuplicates=el('button','Revisar possíveis duplicatas com datas divergentes');possibleDuplicates.type='button';$('catDuplicates').after(possibleDuplicates);
  possibleDuplicates.onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/possible-duplicates');const root=$('catRows');root.replaceChildren(el('h3','Possíveis duplicatas — revisão manual'));for(const x of d.rows){const group=el('details','','db-fold'),content=el('div');group.append(el('summary',x.white+' × '+x.black+' · '+x.first_date+' / '+x.last_date+' · '+x.n+' registros'),content);group.ontoggle=async()=>{if(!group.open||content.dataset.loaded)return;try{const z=await api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:x.signature}));content.replaceChildren();for(const g of z.rows){const b=el('button',g.date+' · '+g.event+' · '+g.folder);b.onclick=()=>openGame(g.id);content.append(b)}content.dataset.loaded='1'}catch(e){content.textContent=e.message}};root.append(group)}if(!d.rows.length)root.append(el('p','Nenhum candidato encontrado nos metadados indexados.'));$('catStatus').textContent=d.scope});
  $('catDuplicates').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/duplicates');$('catRows').replaceChildren(...d.rows.map(x=>{const group=el('details','','db-fold'),summary=el('summary',x.white+' × '+x.black+' · '+x.date+' · '+x.n+' registros'),content=el('div');group.append(summary,content);group.ontoggle=()=>{if(!group.open||content.dataset.loaded)return;content.textContent='Consultando fontes…';void api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:x.signature,date:x.date})).then(d=>{content.replaceChildren();for(const g of d.rows){const b=el('button',g.folder+' · '+g.event+' · '+g.date+(g.annotated?' · anotações':'')+(g.analyzed?' · análise salva':''));b.onclick=()=>openGame(g.id);content.append(b)}if(d.more)content.append(el('p','Primeiros 200 registros.','muted'));content.dataset.loaded='1'},e=>{content.textContent=e.message})};return group}));$('catStatus').textContent=d.scope});
- let catPolling=false;async function catRefresh(){if(page.hidden||catPolling)return;catPolling=true;try{const d=await api('/api/catalogue/status');const wasUnknown=localGameCount===null;localGameCount=d.total;if(wasUnknown&&!d.total&&!panes.games.hidden&&!$('officialSearch').value.trim())void search();$('catEnable').checked=d.positions;$('catIndexStatus').textContent=d.metadata.toLocaleString('pt-BR')+' / '+d.total.toLocaleString('pt-BR')+' metadados · '+d.indexed.toLocaleString('pt-BR')+' partidas indexadas · '+(d.free/1024**3).toFixed(1)+' GiB livres · '+d.message;const cover=$('dbCoverage');cover.replaceChildren(el('strong',d.total.toLocaleString('pt-BR')+' partidas no acervo local'),el('small',d.indexed.toLocaleString('pt-BR')+' com índice de posições · '+d.metadata.toLocaleString('pt-BR')+' com metadados','muted'));const breakdown=el('details','','db-cover-details');breakdown.append(el('summary','Ver fontes e períodos'));for(const source of d.sources||[])breakdown.append(el('small',source.folder+' · '+source.games.toLocaleString('pt-BR')+' registros · '+source.first.slice(0,4)+'–'+source.last.slice(0,4),'muted'));if(d.sources?.length){breakdown.open=cover.dataset.sourcesOpen==='true';breakdown.ontoggle=()=>{if(breakdown.isConnected)cover.dataset.sourcesOpen=String(breakdown.open)};cover.append(breakdown)}if(!d.total){
+ let catPolling=false;async function catRefresh(){if(page.hidden||catPolling)return;catPolling=true;try{const d=await api('/api/catalogue/status');const wasUnknown=localGameCount===null;localGameCount=d.total;if(wasUnknown&&!d.total&&!panes.games.hidden&&!$('officialSearch').value.trim())void search();$('catEnable').checked=d.positions;$('catIndexStatus').textContent=d.metadata.toLocaleString('pt-BR')+' / '+d.total.toLocaleString('pt-BR')+' metadados · '+d.indexed.toLocaleString('pt-BR')+' partidas indexadas · '+(d.free/1024**3).toFixed(1)+' GiB livres · '+d.message;const cover=$('dbCoverage');cover.replaceChildren(el('strong',d.total.toLocaleString('pt-BR')+' partidas no acervo local'),el('small',d.indexed.toLocaleString('pt-BR')+' com índice de posições · '+d.metadata.toLocaleString('pt-BR')+' com metadados','muted'));const breakdown=el('details','','db-cover-details');breakdown.append(el('summary','Ver fontes e períodos'));
+  for(const source of d.sources||[]){
+   const years=source.first&&source.last?source.first.slice(0,4)+'–'+source.last.slice(0,4):'sem ano conhecido';
+   const missing=source.undated&&source.first?' · '+source.undated.toLocaleString('pt-BR')+' sem ano':'';
+   breakdown.append(el('small',(catalogueSources[source.folder]||source.folder)+' · '+source.games.toLocaleString('pt-BR')+' registros · '+years+missing,'muted'));
+  }
+  if(d.invalid)breakdown.append(el('small',d.invalid.toLocaleString('pt-BR')+' registros sem PGN válido. Eles ficam fora da contagem de metadados e posições.','muted'));
+  breakdown.append(el('small','A fonte indica a procedência. O nome do evento no PGN não confirma homologação pela FIDE. Partidas pessoais ficam na Academia.','muted'));
+  if(d.sources?.length){breakdown.open=cover.dataset.sourcesOpen==='true';breakdown.ontoggle=()=>{if(breakdown.isConnected)cover.dataset.sourcesOpen=String(breakdown.open)};cover.append(breakdown)}if(!d.total){
  const demo=el('button','Experimentar análise');demo.id='dbTryDemo';demo.type='button';
  demo.onclick=()=>{try{
   previewReviewPGN('[Event "Partida de exemplo"]\n[White "Brancas"]\n[Black "Pretas"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 *');
@@ -1319,7 +1340,7 @@ CaissaLab();
   $('officialGames').replaceChildren();$('officialPrev').disabled=$('officialNext').disabled=true;playerResults.hidden=false;selectionBar.hidden=true;
   if(!term){playerResults.hidden=true;awaitingPlayer=false;return}
   playerResults.textContent='Procurando jogadores no acervo local…';$('officialCount').textContent='Selecione um jogador para consultar suas partidas.';
-  try{const params=new URLSearchParams({q:term,folder}),d=await api('/api/library/players?'+params);if(token!==serial||page.hidden)return;playerResults.replaceChildren();
+  try{const params=new URLSearchParams({catalogue:1,q:term,folder}),d=await api('/api/library/players?'+params);if(token!==serial||page.hidden)return;playerResults.replaceChildren();
    const candidates=d.rows;
    if(!d.complete)playerResults.append(el('p','Catálogo de nomes em construção · resultados parciais. Pesquise novamente após a indexação.','muted'));
    const fideButton=el('button','Consultar identidades FIDE (busca adicional)');fideButton.type='button';playerResults.append(fideButton);
@@ -1428,7 +1449,7 @@ CaissaLab();
    reviewPage.classList.toggle('review-library-game',!!libraryGame);
    if(libraryGame){
     loadedTitle.textContent=libraryGame.game.white+' × '+libraryGame.game.black;
-    loadedMeta.textContent=gameListMetadata(libraryGame.game);
+    loadedMeta.textContent=gameListMetadata(libraryGame.game)+' · '+gameSource(libraryGame.game);
     reviewLinks.replaceChildren(backLibrary,pgnLink(libraryGame.id,'Baixar PGN'));
     gameHeading.after(analysisControls);
     settingsPanel.open=false;importPanel.open=false;overview.open=false;
@@ -1469,7 +1490,7 @@ CaissaLab();
  let eventSerial=0;
  function clearEvent(){eventSerial++;$('dbEventExact').hidden=true;$('dbEventExact').replaceChildren(new Option('Todos os torneios correspondentes',''));$('dbEventStatus').textContent=''}
  $('dbEventText').oninput=$('dbYear').oninput=clearEvent;
- $('dbFindEvents').onclick=async()=>{const token=++eventSerial,term=$('dbEventText').value.trim(),year=$('dbYear').value;if(term.length<2&&!year){$('dbEventStatus').textContent='Informe pelo menos duas letras ou um ano.';return}try{$('dbEventStatus').textContent='Consultando torneios locais…';const d=await api('/api/library/events?'+new URLSearchParams({q:term,year,folder}));if(token!==eventSerial)return;const select=$('dbEventExact');select.hidden=!d.rows.length;select.replaceChildren(new Option('Todos os torneios correspondentes',''));for(const r of d.rows){const o=new Option(r.event+' · '+r.year+' · '+r.games.toLocaleString('pt-BR')+' partidas',r.event);o.dataset.year=/^\d{4}$/.test(r.year)?r.year:'';select.append(o)}$('dbEventStatus').textContent=(d.complete?'':'Catálogo em construção · resultados parciais. ')+(d.rows.length?'Até 50 resultados. Escolha um torneio para filtrar.':'Nenhum torneio correspondente indexado.')}catch(e){if(token===eventSerial)$('dbEventStatus').textContent=e.message}};
+ $('dbFindEvents').onclick=async()=>{const token=++eventSerial,term=$('dbEventText').value.trim(),year=$('dbYear').value;if(term.length<2&&!year){$('dbEventStatus').textContent='Informe pelo menos duas letras ou um ano.';return}try{$('dbEventStatus').textContent='Consultando torneios locais…';const d=await api('/api/library/events?'+new URLSearchParams({catalogue:1,q:term,year,folder}));if(token!==eventSerial)return;const select=$('dbEventExact');select.hidden=!d.rows.length;select.replaceChildren(new Option('Todos os torneios correspondentes',''));for(const r of d.rows){const o=new Option(r.event+' · '+r.year+' · '+r.games.toLocaleString('pt-BR')+' partidas',r.event);o.dataset.year=/^\d{4}$/.test(r.year)?r.year:'';select.append(o)}$('dbEventStatus').textContent=(d.complete?'':'Catálogo em construção · resultados parciais. ')+(d.rows.length?'Até 50 resultados. Escolha um torneio para filtrar.':'Nenhum torneio correspondente indexado.')}catch(e){if(token===eventSerial)$('dbEventStatus').textContent=e.message}};
  $('dbEventExact').onchange=()=>{const o=$('dbEventExact').selectedOptions[0];if(o?.dataset.year)$('dbYear').value=o.dataset.year;offset=0;search()};
  $('dbApplyEvent').onclick=()=>{offset=0;search()};
  for(const id of ['dbEventText','dbYear'])$(id).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('dbApplyEvent').click()}});

@@ -692,6 +692,8 @@ def library_insert(body):
     if not isinstance(body,dict) or not isinstance(body.get('games'),list) or not 1<=len(body['games'])<=100:raise ValueError('Lote de 1 a 100 partidas')
     folder=body.get('folder','Geral')
     if not isinstance(folder,str) or not folder.strip() or len(folder)>80:raise ValueError('Pasta inválida')
+    if folder in CAT_FOLDERS:
+        raise ValueError('Pasta reservada ao acervo de torneios. Escolha outra pasta para suas partidas pessoais.')
     rows=[]
     for g in body['games']:
         if not isinstance(g,dict):raise ValueError('Partida inválida')
@@ -776,6 +778,13 @@ def library_fide_batch(parser,limit=200):
                 c.executemany('INSERT OR IGNORE INTO catalogue_fide VALUES(?,?,?)',batch)
     return len(batch)
 
+def catalogue_only(q):
+    # The Academy and the competition view share a database, not a search scope.
+    enabled=q.get('catalogue',['0'])[0]=='1'
+    if enabled and q.get('folder',[''])[0] not in ('',*CAT_FOLDERS):
+        raise ValueError('Fonte fora do acervo de torneios')
+    return enabled
+
 def library_fide_players(q):
     term=q.get('q',[''])[0][:200]
     terms=library_search_name(term).split()[:8]
@@ -784,7 +793,8 @@ def library_fide_players(q):
     with closing(game_library_conn()) as c:
         library_fide_schema(c)
         c.create_function('player_name',1,library_search_name,deterministic=True)
-        source=' AND g.folder=?' if folder else ''
+        scoped=catalogue_only(q)
+        source=' AND g.folder=?' if folder else (' AND g.folder IN '+CAT_SQL if scoped else '')
         args=[folder] if folder else []
         match='id=?' if library_fide_id(term) else ' AND '.join('instr(player_name(name),?)>0' for _ in terms)
         sql="""WITH players AS (
@@ -872,6 +882,7 @@ def library_players(q):
     with closing(game_library_conn()) as c:
         s=discovery_status(c)
         where=['generation=?'];args=[s['generation']]
+        if catalogue_only(q) and not folder:where.append('folder IN '+CAT_SQL)
         if folder:where.append('folder=?');args.append(folder)
         for term in terms:where.append('instr(normalized,?)>0');args.append(term)
         rows=[dict(r) for r in c.execute("""SELECT name,SUM(games) games,MIN(first) first,MAX(last) last FROM discovery_names WHERE """
@@ -932,6 +943,7 @@ def library_events(q):
         for word in term.split()[:12]:
             where.append('instr(lower(event),lower(?))>0');args.append(word)
         if year:where.append('year=?');args.append(year)
+        if catalogue_only(q) and not folder:where.append('folder IN '+CAT_SQL)
         if folder:where.append('folder=?');args.append(folder)
         rows=[dict(r) for r in c.execute("SELECT event,year,SUM(games) games FROM discovery_events WHERE "+' AND '.join(where)+" GROUP BY event,year ORDER BY games DESC,event COLLATE NOCASE,year DESC LIMIT 50",args)]
     return {'rows':rows,'complete':s['complete'],'through_id':s['through_id'],'highest_id':s['highest_id']}
@@ -1023,6 +1035,9 @@ def library_query(q,export=None):
     if study=='annotated':where.append('s.game_id IS NOT NULL')
     collection=q.get('collection',[''])[0][:80]
     if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
+    scoped=catalogue_only(q)
+    unfiltered=not where
+    if scoped and not folder:where.append('g.folder IN '+CAT_SQL)
     sql=' WHERE '+' AND '.join(where) if where else ''
     order={'recent':"g.date DESC,g.id DESC",'oldest':"g.date ASC,g.id ASC",'rating':"MIN(m.wr,m.br) DESC,g.date DESC,g.id DESC",'imported':"g.id DESC"}.get(q.get('sort',['imported'])[0])
     if order is None:raise ValueError('Ordenação inválida')
@@ -1037,20 +1052,23 @@ def library_query(q,export=None):
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
         distinct=q.get('distinct',['0'])[0]=='1'
         fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
-        if distinct and not where:
+        # Keep the initial grouped page on its indexed path, even when scoped.
+        # Match both the representative and its count to the same set of sources.
+        related=' AND x.folder IN '+CAT_SQL if scoped else ''
+        if distinct and unfiltered:
             # Use the signature index to find a representative, without sorting
             # the entire library into window-function partitions.
-            canonical=(" WHERE CASE WHEN m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+
+            canonical=(sql+(" AND " if sql else " WHERE ")+"CASE WHEN m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+
                 " THEN g.id=(SELECT x.id FROM catalogue_meta z JOIN games x ON x.id=z.game_id "
                 "LEFT JOIN official_studies xs ON xs.game_id=x.id LEFT JOIN catalogue_analyses xa ON xa.game_id=x.id "
-                "WHERE z.signature=m.signature AND x.date=g.date ORDER BY (xs.game_id IS NOT NULL) DESC,"
+                "WHERE z.signature=m.signature AND x.date=g.date"+related+" ORDER BY (xs.game_id IS NOT NULL) DESC,"
                 "(xa.game_id IS NOT NULL) DESC,x.id LIMIT 1) ELSE 1 END")
             if export is not None:
                 return library_export_write(c,'SELECT g.id'+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
             # Count only indexed equivalence groups instead of resolving a representative
             # for every row. Unindexed/undated records each count as one.
-            raw_total=c.execute('SELECT COUNT(*) FROM games').fetchone()[0]
-            duplicates=c.execute("SELECT COALESCE(SUM(n-1),0) FROM (SELECT COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" GROUP BY m.signature,g.date HAVING COUNT(*)>1)").fetchone()[0]
+            raw_total=c.execute('SELECT COUNT(*) FROM games g'+sql).fetchone()[0]
+            duplicates=c.execute("SELECT COALESCE(SUM(n-1),0) FROM (SELECT COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+(" AND g.folder IN "+CAT_SQL if scoped else "")+" GROUP BY m.signature,g.date HAVING COUNT(*)>1)").fetchone()[0]
             total=raw_total-duplicates
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         elif distinct:
@@ -1072,9 +1090,10 @@ def library_query(q,export=None):
             for item in rows:
                 match=c.execute("SELECT signature FROM catalogue_meta WHERE game_id=? AND plies>0 AND length(signature)=64",(item['id'],)).fetchone()
                 if match and re.fullmatch(r'\d{4}\.\d{2}\.\d{2}',item['date']):
-                    count=c.execute('SELECT COUNT(*) FROM catalogue_meta z JOIN games x ON x.id=z.game_id WHERE z.signature=? AND x.date=?',(match[0],item['date'])).fetchone()[0]
+                    count=c.execute('SELECT COUNT(*) FROM catalogue_meta z JOIN games x ON x.id=z.game_id WHERE z.signature=? AND x.date=?'+related,(match[0],item['date'])).fetchone()[0]
                     if count>1:item.update(duplicate_signature=match[0],duplicate_count=count)
-        folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games ORDER BY folder LIMIT 1000')]
+        folder_sql=' WHERE folder IN '+CAT_SQL if scoped else ''
+        folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games'+folder_sql+' ORDER BY folder LIMIT 1000')]
         return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
 
 def library_export_write(c,selected,args,q,out):
@@ -1284,15 +1303,27 @@ def competition_exclusion(headers):
     """Reject unmistakable ordinary platform games, not verified tournament broadcasts.
     Historical metadata may be incomplete; this is not proof of FIDE accreditation.
     """
-    event=headers.get('Event','').strip().casefold()
+    event=' '.join(headers.get('Event','').casefold().split())
+    if re.fullmatch(r'(?:rated|casual|unrated) (?:(?:ultra)?bullet|blitz|rapid|classical|correspondence|standard)(?: game)?',event):
+        return True
+    if re.search(r'(?:^|\s)(?:sim(?:ul(?:taneous)?)?\d*|exhibition|friendly game)(?:\s|$)',event):
+        return True
+    if re.fullmatch(r"(?:internet|online) (?:blitz|bullet|rapid|casual)(?: \d+(?:\+\d+)?['’]?)?",event):
+        return True
     site=headers.get('Site','').strip()
-    generic=re.fullmatch(r'(?:rated|casual|unrated)\s+(?:(?:ultra)?bullet|blitz|rapid|classical|correspondence|standard)(?:\s+game)?',event)
-    direct=re.fullmatch(r'https?://(?:www\.)?lichess\.org/[A-Za-z0-9]{8}(?:[A-Za-z0-9]{4})?/?(?:[?#].*)?',site,re.I)
-    return bool(generic or direct)
+    # Generic Chess.com exports may have only the site or put the URL in Link.
+    generic=event in ('','?','-','live chess','daily chess','online chess','chess.com','casual game','rated game','unrated game')
+    for value in (site,headers.get('Link','').strip()):
+        if re.fullmatch(r'(?:https?://)?(?:www\.)?lichess\.org/[A-Za-z0-9]{8}(?:[A-Za-z0-9]{4})?(?:/(?:white|black))?/?(?:[?#].*)?',value,re.I):
+            return True
+        if generic and re.fullmatch(r'(?:https?://)?(?:www\.)?(?:chess\.com|lichess\.org)(?:/.*)?',value,re.I):
+            return True
+    return False
 
 def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
     import hashlib
     added=rejected=seen=0
+    if folder==HIST_FOLDER:stream=FigsharePgnStream(stream)
     batch=[]
     def flush():
         nonlocal added
@@ -1623,11 +1654,17 @@ def historic_metadata():
 def historic_progress(**changes):
     with HIST_LOCK:HIST_STATE.update(changes)
 
+# Older readers could record a completed archive even after splitting every
+# PGN into headers and moves. Keep that marker and all games, but allow a
+# single re-import under the new reader. Game digests are unchanged.
+HIST_IMPORT_KEY='figshare-4276523-v1-pgn2'
+
 def historic_status():
     with HIST_LOCK:result=dict(HIST_STATE)
     with closing(game_library_conn()) as c:
         c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
-        result['complete']=bool(c.execute("SELECT 1 FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone())
+        result['complete']=bool(c.execute('SELECT 1 FROM historic_archives WHERE name=?',(HIST_IMPORT_KEY,)).fetchone())
+        result['needs_recheck']=not result['complete'] and bool(c.execute("SELECT 1 FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone())
         result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(HIST_FOLDER,)).fetchone()[0]
     return result
 
@@ -1677,6 +1714,39 @@ def historic_download(meta,dest):
     if not verified(temp):raise ValueError('MD5 não corresponde à fonte; próxima tentativa reinicia o arquivo')
     os.replace(temp,dest)
 
+class FigsharePgnStream:
+    """Normalize the v1 all.pgn layout one line at a time for python-chess.
+
+    The source has two blank lines before the first move and sometimes a
+    blank line before the result. A blank in movetext ends a game in PGN.
+    Keep real game boundaries, including a header-only record.
+    """
+    def __init__(self,stream):
+        self.lines=self.normalized(stream)
+
+    @staticmethod
+    def normalized(stream):
+        in_headers=False
+        blank=False
+        for line in stream:
+            if not line.strip():
+                blank=True
+                continue
+            header=line.startswith('[')
+            if blank:
+                if in_headers:
+                    yield '\n'
+                    if header:yield '\n'
+                elif line.strip() not in ('1-0','0-1','1/2-1/2','*'):
+                    yield '\n'
+                blank=False
+            in_headers=header
+            yield line
+
+    def readline(self):
+        return next(self.lines,'')
+
+
 def import_archive_member(stream,parser,totals,progress,**options):
     # The PGN reader reports per stream; keep archive progress cumulative.
     before=tuple(totals)
@@ -1692,6 +1762,8 @@ def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,
     with zipfile.ZipFile(path) as archive:
         entries=[x for x in archive.infolist() if not x.is_dir() and x.filename.lower().endswith('.pgn')]
         if not entries or len(entries)>200 or sum(x.file_size for x in entries)>(80 if before_year is None else 16)*1024**3:raise ValueError('ZIP inválido ou acima do limite descomprimido permitido')
+        if folder==LUMBRA_FOLDER:
+            validate_lumbra_members(item.filename for item in entries)
         for item in entries:
             # No extraction to filesystem; PGN is streamed from the archive.
             with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
@@ -1704,8 +1776,9 @@ def historic_local_import(path,noncommercial=False):
     # Local CLI only: no remote HTTP endpoint may read arbitrary local paths.
     path=Path(path)
     if not path.is_file() or path.suffix.lower() not in ('.pgn','.zip'):raise ValueError('Selecione um PGN ou ZIP já extraído de uma fonte autorizada')
-    folder='Histórico · Não comercial' if noncommercial else 'Histórico · PGN'
-    source=('Lumbra’s Gigabase © Michael Jansen https://lumbrasgigabase.com/; linha principal adaptada','CC BY-NC 4.0 https://creativecommons.org/licenses/by-nc/4.0/') if noncommercial else None
+    if noncommercial:validate_lumbra_members([path.name])
+    folder=LUMBRA_FOLDER if noncommercial else 'Histórico · PGN'
+    source=(LUMBRA_SOURCE,LUMBRA_LICENSE) if noncommercial else None
     parser=broadcast_parser()
     def progress(seen,added,rejected):
         print(f'{seen} lidas | {added} novas | {rejected} ignoradas',flush=True)
@@ -1737,8 +1810,12 @@ def lumbra_status():
 def lumbra_archive_name_ok(name):
     # OTB and Online are separate downloads at the provider. Catch obvious
     # selection mistakes before writing to the official historical collection.
-    stem=Path(name).stem
-    return not re.search(r'(?:^|[^a-z0-9])online(?:$|[^a-z0-9])',stem,re.I)
+    return not re.search(r'(?:^|[^a-z0-9])online(?:$|[^a-z0-9])',name,re.I)
+
+def validate_lumbra_members(names):
+    # Check the entire list before committing the first batch of a mixed archive.
+    if any(not lumbra_archive_name_ok(name) for name in names):
+        raise ValueError('A seleção contém a coleção Online. Escolha OTB Complete ou um período OTB.')
 
 def lumbra_begin(body):
     global LUMBRA_SESSION
@@ -1787,10 +1864,12 @@ def lumbra_import_7z(path,parser,progress=None):
     for block in re.split(r'\r?\n\r?\n',listing.stdout.decode('utf-8','strict')):
         fields=dict(line.split(' = ',1) for line in block.splitlines() if ' = ' in line)
         name=fields.get('Path','')
-        if name.lower().endswith('.pgn') and fields.get('Folder')!='+' and fields.get('Encrypted')!='+':
+        if name.lower().endswith('.pgn') and fields.get('Folder')!='+':
+            if fields.get('Encrypted')=='+':raise ValueError('Arquivo 7z contém PGN protegido por senha')
             if name.startswith(('-','@')) or any(ord(ch)<32 for ch in name) or len(name)>512:raise ValueError('Nome PGN inválido')
             entries.append((name,int(fields.get('Size','0'))))
     if not entries or len(entries)>200 or any(n<=0 for _,n in entries) or sum(n for _,n in entries)>80*1024**3:raise ValueError('Acervo 7z vazio ou maior que 80 GiB descomprimidos')
+    validate_lumbra_members(name for name,_ in entries)
     totals=[0,0,0]
     for name,_ in entries:
         if LUMBRA_STOP.is_set():raise InterruptedError('Importação pausada')
@@ -1877,7 +1956,7 @@ def historic_run(use_pack=False):
         else:meta=historic_metadata()
         with closing(game_library_conn()) as c:
             c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
-            row=c.execute("SELECT digest FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone()
+            row=c.execute('SELECT digest FROM historic_archives WHERE name=?',(HIST_IMPORT_KEY,)).fetchone()
             if row and row[0]==meta['md5']:
                 historic_progress(phase='done',message='Acervo Figshare já importado.');return
         parser=broadcast_parser();dest=DATA/'figshare-4276523-v1.zip'
@@ -1894,13 +1973,21 @@ def historic_run(use_pack=False):
             except Exception as backup:
                 raise ValueError('Fonte original: '+str(exc)+'; pacote opcional: '+str(backup)) from backup
         historic_progress(phase='import',message='Validando PGNs e importando partidas anteriores a 2020…',bytes=meta['size'])
+        examined=0
         def progress(seen,added,rejected):
+            nonlocal examined
+            examined=seen
             historic_progress(seen=seen,added=added,rejected=rejected)
             if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço em disco insuficiente; importação interrompida com segurança')
         added,rejected=historic_import_zip(dest,parser,stop=HIST_STOP,progress=progress)
+        if HIST_STOP.is_set():raise InterruptedError('Importação pausada')
+        if not added and examined<=rejected:
+            raise ValueError('Nenhuma partida histórica válida foi lida. ZIP preservado para nova verificação.')
         with closing(game_library_conn()) as c:
             with c:
-                c.execute("INSERT INTO historic_archives VALUES('figshare-4276523-v1',?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest",(meta['md5'],))
+                if not c.execute('SELECT 1 FROM games WHERE folder=? LIMIT 1',(HIST_FOLDER,)).fetchone():
+                    raise ValueError('Nenhuma partida histórica válida foi encontrada. ZIP preservado para nova verificação.')
+                c.execute('INSERT INTO historic_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest',(HIST_IMPORT_KEY,meta['md5']))
         dest.unlink(missing_ok=True)
         historic_progress(phase='done',added=added,rejected=rejected,message='Acervo Figshare importado; partidas inválidas e duplicadas não foram adicionadas.')
     except InterruptedError as exc:historic_progress(phase='paused',message=str(exc))
@@ -2270,9 +2357,19 @@ def catalogue_status():
     enabled=catalogue_enabled()
     with CAT_LOCK:d=dict(CAT_STATE)
     with closing(game_library_conn()) as c:
-        total=c.execute('SELECT COUNT(*) FROM games WHERE folder IN '+CAT_SQL).fetchone()[0]
-        d.update(total=total,metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0],indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed i JOIN games g ON g.id=i.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0],positions=enabled,free=shutil.disk_usage(DATA).free)
-        d['sources']=[dict(r) for r in c.execute('SELECT folder,COUNT(*) games,MIN(date) first,MAX(date) last FROM games WHERE folder IN '+CAT_SQL+' GROUP BY folder ORDER BY folder')]
+        c.execute('BEGIN')
+        # A failed parse leaves a processing marker. It is not usable metadata
+        # and has no board positions. Use the signature index for those markers.
+        invalid=c.execute("SELECT COUNT(*),COUNT(i.game_id) FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN catalogue_indexed i ON i.game_id=m.game_id WHERE m.signature GLOB 'invalid:*' AND g.folder IN "+CAT_SQL).fetchone()
+        metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
+        indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed i JOIN games g ON g.id=i.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
+        d.update(metadata=metadata-invalid[0],indexed=indexed-invalid[1],invalid=invalid[0],positions=enabled,free=shutil.disk_usage(DATA).free)
+        d['sources']=[dict(r) for r in c.execute("""SELECT folder,COUNT(*) games,
+            MIN(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) first,
+            MAX(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) last,
+            SUM(date NOT GLOB '[1-9][0-9][0-9][0-9]*') undated
+            FROM games WHERE folder IN """+CAT_SQL+' GROUP BY folder ORDER BY folder')]
+        d['total']=sum(row['games'] for row in d['sources'])
     return d
 
 def catalogue_config(body):

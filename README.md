@@ -2,6 +2,24 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.12
+
+- O leitor do Figshare mantém cabeçalhos, lances e resultados juntos mesmo quando o PGN original contém linhas vazias extras. Uma importação vazia não aparece como concluída.
+- Se o Caissa pedir nova verificação de uma importação anterior, abra **Partidas → Baixar partidas → Acervo histórico** e inicie a importação. O aplicativo mantém seus estudos e ignora registros idênticos. Se o download direto falhar, a opção **Instalar pacote ZIP alternativo** usa a mesma edição do acervo.
+- A busca em **Partidas**, as sugestões e a exportação em lote usam as fontes do acervo de torneios. Os PGNs pessoais continuam acessíveis na Academia. A análise mostra a procedência do registro. A seção **Ver fontes e períodos** informa também as datas ausentes.
+- As novas importações excluem simultâneas identificadas e partidas avulsas reconhecíveis pelos cabeçalhos. O filtro não garante que cada torneio seja homologado pela FIDE. Nenhum registro antigo é apagado.
+- A importação Lumbra verifica os nomes dos PGNs dentro de ZIP e 7z antes de inserir o primeiro lote. O arquivo original precisa ser obtido pelo usuário na [página oficial](https://lumbrasgigabase.com/en/download-area-en/) conforme os termos da fonte.
+
+### Teste local da base histórica
+
+No código-fonte, com Python 3.12 e python-chess instalados, execute o comando abaixo com o caminho do [ZIP histórico verificado](https://github.com/Galileu42/caissa/releases/tag/data-historical-v1).
+
+```sh
+python scripts/benchmark_figshare.py figshare-4276523-v1.zip --records 10000
+```
+
+O teste confere o SHA-256, lê os primeiros registros do PGN em um banco temporário, repete a importação, indexa as posições e mede consultas. Em 17/12/2026, em Linux x86-64 com CPU AMD EPYC 9V74 e Python 3.12.16, a amostra de 10.000 registros produziu 8.822 partidas, 1.178 exclusões e zero inclusões na segunda leitura. A primeira importação levou 27,0 s e a indexação levou 38,5 s. A consulta agrupada levou 0,087 s. O SQLite ocupou 64.245.760 bytes. Esses resultados se limitam à amostra e ao equipamento do teste.
+
 ## Versão 1.50.11
 
 - Corrigida a falha de inicialização que deixava o tabuleiro vazio.

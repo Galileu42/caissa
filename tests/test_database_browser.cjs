@@ -16,6 +16,9 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert(ready,'server did not start');
   const response=await fetch(base+'/api/broadcast/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pgn})});
   assert(response.ok,await response.text().catch(()=>'')); 
+  const personal=await fetch(base+'/api/library/import',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({folder:'Geral',games:[{white:'Alice Local',black:'Bob',event:'Treino pessoal',pgn:pgn.replace('Alice','Alice Local')}]})});
+  assert.equal(personal.ok,true);
   browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1366,height:768}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/api/update/check',r=>r.fulfill({json:{configured:false,available:false}}));
   await page.goto(base);
@@ -24,7 +27,14 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('.db-pane:visible').count(),1);
   assert.equal(await page.locator('#catFrom').isVisible(),false);
   assert.equal(await page.locator('#histStart').isVisible(),false);
-  await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
+  await page.locator('#officialGames button').filter({hasText:'Alice'}).first().waitFor();
+  assert.doesNotMatch(await page.locator('#officialGames').textContent(),/Alice Local/);
+  await page.locator('#dbCoverage summary').click();
+  assert.match(await page.locator('#dbCoverage').textContent(),/PGN local · origem não verificada/);
+  await page.locator('#dbCoverage summary').click();
+  await page.locator('#officialSearch').fill('Ali');await page.locator('#officialFind').click();await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).first().waitFor();
+  assert.doesNotMatch(await page.locator('#dbPlayerResults').textContent(),/Alice Local/);
+  await page.locator('#dbPlayerResults button').filter({hasText:'Alice'}).click();
   await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#officialGames input[type=checkbox]').first().check();assert.match(await page.locator('#dbExportPGN').textContent(),/1/);
   const downloadResult=page.waitForEvent('download');
@@ -119,6 +129,7 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#reviewBoard .square').count(),64);
   await page.getByRole('heading',{name:'Alice × Bob'}).waitFor();
   assert.match(await page.locator('.db-review-heading').textContent(),/Rodada 1/);
+  assert.match(await page.locator('.db-review-heading').textContent(),/origem não verificada/);
   assert.equal(await page.locator('.db-review-heading').getByRole('link',{name:'Baixar PGN'}).isVisible(),true);
   assert.equal(await page.locator('#reviewPGN').isVisible(),false);
   assert.equal(await page.locator('#reviewRun').textContent(),'Analisar partida');
