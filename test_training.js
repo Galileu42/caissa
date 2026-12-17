@@ -178,3 +178,18 @@ function TrainingForPositionTest(){return require('./training.js')}
  const x=T.tacticalPressure(C,p,1);assert(Number.isInteger(x.kingPressure));assert(Array.isArray(x.exposed));
  assert.deepEqual(T.strategicContrast(C,p,{steps:[]},{steps:[]}),[]);
 }
+
+{
+ const start=C.parse(f);
+ const before={type:'cp',score:15,pv:['d2d4','d7d5','g1f3','b8c6']};
+ const after={type:'cp',score:70,pv:['d7d5','e4d5','d8d5']};
+ const review=T.moveCoach(C,start,'e2e4',before,after,{kind:'inaccuracy'});
+ assert(review.facts.some(x=>x.includes('pressão geométrica')&&x.includes('1 → 0')));
+ const short=T.moveCoach(C,start,'e2e4',{...before,pv:['d2d4']},after,{kind:'inaccuracy'});
+ assert(!short.facts.some(x=>x.includes('pressão geométrica')));
+ assert.equal(T.detailedCoach('auto',1599),false);
+ assert.equal(T.detailedCoach('auto',1600),true);
+ assert.equal(T.detailedCoach('simple',2000),false);
+ assert.equal(T.detailedCoach('deep',1100),true);
+ console.log('Contraste entre linhas legais e detalhamento por rating tático OK');
+}

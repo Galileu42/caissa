@@ -1,11 +1,16 @@
 const {chromium}=require('playwright');
-const {spawn}=require('node:child_process');
+const {spawn,execFileSync}=require('node:child_process');
 const assert=require('node:assert/strict');
-const {readFile}=require('node:fs/promises');
+const {readFile,mkdtemp,rm,copyFile}=require('node:fs/promises');
+const {join}=require('node:path');
+const {tmpdir}=require('node:os');
 const base='http://127.0.0.1:18766';
-const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "2018.11.09"]\n[Round "1"]\n[White "Alice"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0';
+const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "2018.11.09"]\n[Round "1"]\n[White "Alice"]\n[WhiteElo "2410"]\n[ECO "C20"]\n[Opening "Peão do rei; clássica"]\n[Black "Bob"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0';
 (async()=>{
- const proc=spawn('python',['server.py','--no-browser','--no-auto-import','--port','18766'],{stdio:'inherit'});let browser;
+ const work=await mkdtemp(join(tmpdir(),'caissa-database-'));
+ const files=JSON.parse(execFileSync('python',['-c','import json,updates; print(json.dumps(sorted(updates.REQUIRED)))'],{encoding:'utf8'}));
+ for(const file of files)await copyFile(file,join(work,file));
+ const proc=spawn('python',['server.py','--no-browser','--no-auto-import','--port','18766'],{cwd:work,stdio:'inherit'});let browser;
  try{
   let ready=false;for(let i=0;i<100;i++){try{if((await fetch(base+'/api/status')).ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,100))}
   assert(ready,'server did not start');
@@ -34,6 +39,59 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#dbPlayerOutcome').selectOption('win');await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#dbYear').fill('1900');await page.locator('#dbApplyEvent').click();await page.locator('#officialGames').filter({hasText:'Nenhuma partida encontrada'}).waitFor();await page.locator('#dbYear').fill('');await page.locator('#dbApplyEvent').click();await page.locator('#officialGames button').filter({hasText:'Alice'}).waitFor();
   await page.locator('#db-pane-games .db-fold summary').filter({hasText:'Filtros avançados'}).click();assert.equal(await page.locator('#catFrom').isVisible(),true);
+  // Index the temporary PGN explicitly. Automatic jobs are disabled in this test.
+  execFileSync('python',['-c','import server, chess.pgn; server.catalogue_batch(chess.pgn)'],{cwd:work});
+  const exportButton=page.getByRole('button',{name:'Exportar relatório de preparação (CSV)'});
+  async function readReport(){
+   const ready=page.waitForEvent('download');
+   await exportButton.click();
+   const file=await ready;
+   assert.equal(file.suggestedFilename(),'caissa-preparacao.csv');
+   const bytes=await readFile(await file.path());
+   assert.equal(bytes.subarray(0,3).toString('hex'),'efbbbf');
+   // Use a CSV reader independent of the application, including multiline fields.
+   return JSON.parse(execFileSync('python',['-c',
+    'import csv,io,json,sys; print(json.dumps(list(csv.reader(io.TextIOWrapper(sys.stdin.buffer,encoding="utf-8-sig",newline=""),delimiter=";",strict=True))))'
+   ],{input:bytes,encoding:'utf8'}));
+  }
+  await page.locator('#catFrom').fill('2017');
+  await page.locator('#catColor').selectOption('white');
+  await page.locator('#catStats').click();
+  await exportButton.waitFor();
+  await page.locator('#catFrom').fill('2025'); // The report belongs to the original query.
+  const rows=await readReport();
+  const field=name=>rows.find(row=>row[0]===name)?.[1];
+  assert.equal(field('Jogador'),'Alice');
+  assert.match(field('Escopo'),/Acervo local/);
+  assert.equal(field('Ano inicial'),'2017');
+  assert.equal(field('Cor'),'white');
+  assert.deepEqual(rows.filter(row=>row[0]==='white'),[
+   ['white','1','1','0','0','0','100'],
+   ['white','Peão do rei; clássica','C20','1','1','0','0','100'],
+   ['white','Bob','1','1','0','0']
+  ]);
+  assert.deepEqual(rows.at(-1),['2018','2410','1']);
+  await page.locator('#catFrom').fill('');
+  await page.locator('#catColor').selectOption('all');
+  const attacks=['=1+1','  +22','\t@abc','\n -42','\u0001 \u200b=cmd','\uFEFF＝1','-7'];
+  const title='Réti; "São Paulo"\r\n♞ 杭州';
+  await page.route('**/api/catalogue/player?*',r=>r.fulfill({json:{
+   name:'Alice',scope:'Teste de CSV',aliases:[title],results:{},
+   repertoire:[{color:'black',opening:title,eco:'A04',games:1,wins:0,draws:0,losses:0,score:null}],
+   opponents:attacks.map(opponent=>({color:'black',opponent,games:1,wins:0,draws:0,losses:1})),
+   years:[{year:2020,rating:null,rated:0},{year:2021,rating:-7,rated:1}]
+  }}),{times:1});
+  await page.locator('#catStats').click();
+  await page.locator('#catStatus').filter({hasText:'Teste de CSV'}).waitFor();
+  const edge=await readReport();
+  assert.deepEqual(edge.find(row=>row[0]==='Nome no PGN'),['Nome no PGN',title]);
+  const black=edge.filter(row=>row[0]==='black');
+  assert.deepEqual(black[0],['black',title,'A04','1','0','0','0','']);
+  assert.deepEqual(black.slice(1).map(row=>row[1]),attacks.map(value=>"'"+value));
+  assert.deepEqual(edge.slice(-2),[['2020','','0'],['2021','-7','1']]);
+  await page.locator('#catCollections').click();
+  await exportButton.waitFor({state:'detached'});
+  console.log('Download CSV via Chromium: PGN, filtros, resultados, Elo, Unicode e fórmulas OK');
   await page.locator('#db-pane-games .db-fold summary').filter({hasText:'Filtros avançados'}).click();
   for(const size of [{width:1366,height:768},{width:800,height:1100},{width:390,height:844}]){
    await page.setViewportSize(size);
@@ -81,6 +139,14 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#reviewRun').click();
   await page.locator('#reviewStatus').filter({hasText:'4 lances classificados'}).waitFor();
   assert.equal(await page.locator('#reviewPly').textContent(),'1 / 4');
+  const detail=page.getByLabel('Detalhamento do treinador');
+  assert.equal(await detail.inputValue(),'auto');
+  await detail.selectOption('deep');
+  assert.equal(await detail.inputValue(),'deep');
+  await detail.selectOption('simple');
+  assert.equal(await detail.inputValue(),'simple');
+  await detail.selectOption('auto');
+  assert.equal(await detail.inputValue(),'auto');
   const reviewSummary=page.getByText('Resumo, precisão e gráfico',{exact:true});
   await reviewSummary.waitFor();
   assert.equal(await page.locator('#reviewGraph').isVisible(),false);
@@ -137,5 +203,11 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(await page.locator('#reviewPly').textContent(),'0 / 4');
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
- }finally{if(browser)await browser.close();proc.kill()}
+ }finally{
+  if(browser)await browser.close();
+  if(proc.exitCode===null&&proc.signalCode===null){
+   const closed=new Promise(resolve=>proc.once('close',resolve));proc.kill();await closed;
+  }
+  await rm(work,{recursive:true,force:true});
+ }
 })().catch(e=>{console.error(e);process.exitCode=1});

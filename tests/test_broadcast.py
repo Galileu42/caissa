@@ -280,6 +280,33 @@ class BroadcastTests(unittest.TestCase):
     def test_possible_duplicates_empty(self):
         self.assertEqual(server.catalogue_possible_duplicates()['rows'],[])
 
+    def test_review_different_dates_preserves_studies(self):
+        game=PGN.replace('Nc6 1-0','Nc6 3. Bb5 a6 4. Ba4 Nf6 5. O-O Be7 6. Re1 b5 1-0')
+        for date in ('2026.12.01','2026.12.02','2026.??.??','2025.12.01'):
+            record=game.replace('2026.12.01',date)
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(record),None,None,chess.pgn),(1,0))
+        server.catalogue_batch(chess.pgn)
+        study=game.replace('1. e4','1. e4 {Preparação}')
+        server.official_study_write({'id':1,'pgn':study})
+        groups=server.catalogue_possible_duplicates()['rows']
+        self.assertEqual([r['n'] for r in groups],[3])
+        detail=server.catalogue_duplicate_group({'signature':[groups[0]['signature']]})
+        self.assertEqual({r['date'] for r in detail['rows']},{'2026.12.01','2026.12.02','2026.??.??'})
+        self.assertEqual([r['id'] for r in detail['rows'] if r['annotated']],[1])
+        self.assertEqual(server.official_study_read(1)['pgn'],study)
+        self.assertEqual(server.catalogue_duplicates()['rows'],[])
+        self.assertEqual(server.library_query({})['total'],4)
+
+    def test_preparation_uses_only_selected_aliases(self):
+        for name in ('José Silva','Silva, Jose','Jose Silva'):
+            server.broadcast_import_stream(io.StringIO(PGN.replace('Alice',name)),None,None,chess.pgn)
+        server.catalogue_batch(chess.pgn)
+        profile=server.catalogue_player({'exact':['José Silva'],'player_alias':['Silva, Jose']})
+        self.assertEqual(profile['results']['white']['wins'],2)
+        self.assertEqual(set(profile['aliases']),{'José Silva','Silva, Jose'})
+        with self.assertRaises(ValueError):
+            server.catalogue_player({'exact':['José Silva'],'player_alias':['Bob']})
+
     def test_player_alias_variants_explicit(self):
         self.assertEqual(server.library_name_key('Carlsen, Magnus'),server.library_name_key('Magnus Carlsen'))
         self.assertEqual(server.library_name_key('José Silva'),server.library_name_key('Silva, Jose'))

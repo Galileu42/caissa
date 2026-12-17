@@ -1184,12 +1184,71 @@ CaissaLab();
  function catFilters(){return {from:$('catFrom').value,to:$('catTo').value,rating:$('catRating').value,eco:$('catEco').value.trim().toUpperCase(),result:$('catResult').value,player:$('catPlayer').value.trim(),color:$('catColor').value,collection:$('catCollection').value.trim(),event:$('dbEventExact')?.value||'',event_text:$('dbEventText')?.value.trim()||'',year:$('dbYear')?.value||'',month:$('dbMonth')?.value||'',round:$('dbRound')?.value.trim()||'',opening:$('dbOpeningName')?.value.trim()||''}}
  $('catFilter').onclick=()=>{offset=0;search()};
  async function catAction(fn){try{$('catStatus').textContent='Consultando…';await fn();}catch(e){$('catStatus').textContent=e.message}}
- $('catStats').onclick=()=>catAction(async()=>{const filters=catFilters(),params=new URLSearchParams({name:$('catPlayer').value,exact:selectedPlayer,fide:selectedFide,color:filters.color,folder,event:filters.event,from:filters.year||filters.from,to:filters.year||filters.to});for(const name of selectedAliases)params.append('player_alias',name);const d=await api('/api/catalogue/player?'+params);const root=$('catRows');root.replaceChildren(el('h3','Preparação do adversário'),el('p','Escopo: fonte, torneio exato, período e cor selecionados. Outros filtros da lista não são aplicados.','muted'));if(d.aliases?.length)root.append(el('p','Nomes nos PGNs: '+d.aliases.join(' · '),'muted'));
+ // Keep numeric measurements numeric. PGN text can include spreadsheet formulas
+ // hidden after whitespace, control characters or invisible formatting marks.
+ function preparationCell(value){
+  if(typeof value==='number'&&Number.isFinite(value))return String(value);
+  let text=String(value??'');
+  if(/^[\s\p{Cc}\p{Cf}]*[=+@＝＋－＠-]/u.test(text))text="'"+text;
+  return '"'+text.replaceAll('"','""')+'"';
+ }
+ function preparationCsv(d,params){
+  const rows=[
+   ['Jogador',params.get('exact')||params.get('name')||d.name],
+   ['Escopo',d.scope],
+   ['Fonte',params.get('folder')||'Todas'],
+   ['Torneio exato',params.get('event')||'Todos'],
+   ['Ano inicial',params.get('from')],['Ano final',params.get('to')],
+   ['Cor',params.get('color')],['ID FIDE',params.get('fide')],
+   ...params.getAll('player_alias').map(name=>['Grafia selecionada',name]),
+   ...d.aliases.map(name=>['Nome no PGN',name]),
+   [],['Cor','Partidas','Vitórias','Empates','Derrotas','Sem resultado','Pontuação (%)']
+  ];
+  for(const [color,x] of Object.entries(d.results)){
+   const known=x.wins+x.draws+x.losses,total=known+x.unknown;
+   if(total)rows.push([color,total,x.wins,x.draws,x.losses,x.unknown,
+    known?Math.round(1000*(x.wins+x.draws/2)/known)/10:null]);
+  }
+  rows.push([],['Cor','Abertura','ECO','Partidas','Vitórias','Empates','Derrotas','Pontuação (%)'],
+   ...d.repertoire.map(x=>[x.color,x.opening,x.eco,x.games,x.wins,x.draws,x.losses,x.score]),
+   [],['Cor','Adversário','Partidas','Vitórias','Empates','Derrotas'],
+   ...d.opponents.map(x=>[x.color,x.opponent,x.games,x.wins,x.draws,x.losses]),
+   [],['Ano','Elo médio registrado','Amostra'],
+   ...d.years.map(x=>[x.year,x.rating,x.rated]));
+  return '\uFEFF'+rows.map(row=>row.map(preparationCell).join(';')).join('\r\n');
+ }
+ function downloadPreparation(d,params){
+  const blob=new Blob([preparationCsv(d,params)],{type:'text/csv;charset=utf-8'});
+  const url=URL.createObjectURL(blob);
+  try{
+   const a=el('a');
+   a.href=url;
+   a.download='caissa-preparacao.csv';
+   a.click();
+  }finally{
+   setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+ }
+ $('catStats').onclick=()=>catAction(async()=>{
+  const filters=catFilters(),params=new URLSearchParams({
+   name:filters.player,exact:selectedPlayer,fide:selectedFide,color:filters.color,folder,
+   event:filters.event,from:filters.year||filters.from,to:filters.year||filters.to
+  });
+  for(const name of selectedAliases)params.append('player_alias',name);
+  const d=await api('/api/catalogue/player?'+params);
+  const root=$('catRows');
+  root.replaceChildren(el('h3','Preparação do adversário'),el('p','O relatório considera a fonte, o torneio exato, o período e a cor selecionados. Os demais filtros da lista ficam de fora.','muted'));
+  if(d.aliases?.length)root.append(el('p','Nomes nos PGNs: '+d.aliases.join(' · '),'muted'));
+  const exportReport=el('button','Exportar relatório de preparação (CSV)');
+  exportReport.type='button';
+  exportReport.onclick=()=>downloadPreparation(d,params);
+  root.append(exportReport);
   for(const [color,x] of Object.entries(d.results)){const known=x.wins+x.draws+x.losses,total=known+x.unknown;if(!total)continue;const section=el('div','','storage-location');section.append(el('h4',color==='white'?'Com as brancas':'Com as pretas'),el('p',total.toLocaleString('pt-BR')+' registros · '+(known?(100*(x.wins+.5*x.draws)/known).toFixed(1)+'% de pontuação':'sem resultados conhecidos')));const bar=el('div','','tools');for(const [key,label] of [['wins','Vitórias'],['draws','Empates'],['losses','Derrotas']]){const btn=el('button',x[key]+' '+label);btn.disabled=!selectedPlayer||!x[key];btn.onclick=()=>{$('catColor').value=color;$('dbPlayerOutcome').value={wins:'win',draws:'draw',losses:'loss'}[key];offset=0;search()};bar.append(btn)}section.append(bar);root.append(section)}
   root.append(el('h4','Repertório por cor e abertura'));for(const color of ['white','black']){const list=d.repertoire.filter(x=>x.color===color);if(!list.length)continue;root.append(el('h4',color==='white'?'Brancas':'Pretas'));for(const x of list){const btn=el('button',x.eco+' '+(x.opening||'')+' · '+x.games+' partidas · '+(x.score===null?'sem resultado':x.score+'% de pontuação')+' · '+x.wins+'V / '+x.draws+'E / '+x.losses+'D');btn.disabled=!selectedPlayer;btn.onclick=()=>{$('catColor').value=color;$('catEco').value=x.eco;$('dbPlayerOutcome').value='';offset=0;search()};root.append(btn)}}
   root.append(el('h4','Adversários frequentes'));for(const x of d.opponents){const btn=el('button',x.opponent+' · '+(x.color==='white'?'com brancas':'com pretas')+' · '+x.games+' partidas · '+x.wins+'V / '+x.draws+'E / '+x.losses+'D');btn.disabled=!selectedPlayer;btn.onclick=()=>{$('catColor').value=x.color;$('dbOpponent').value=x.opponent;$('dbPlayerOutcome').value='';offset=0;search()};root.append(btn)}
-  root.append(el('h4','Elo médio registrado por ano'));for(const x of d.years.filter(x=>x.rated))root.append(el('p',x.year+' · '+x.rating+' ('+x.rated+' partidas)'));const exportReport=el('button','Exportar relatório de preparação (CSV)');exportReport.onclick=()=>{const quote=x=>'"'+String(x??'').replace(/^[=+@-]/,"'$('catStatus').textContent=d.scope});
- $('catCollections')").replaceAll('"','""')+'"',rows=[['Jogador',d.name],['Escopo',d.scope],['Cor','Abertura','ECO','Partidas','Vitórias','Empates','Derrotas','Pontuação (%)'],...d.repertoire.map(x=>[x.color,x.opening,x.eco,x.games,x.wins,x.draws,x.losses,x.score]),[],['Cor','Adversário','Partidas','Vitórias','Empates','Derrotas'],...d.opponents.map(x=>[x.color,x.opponent,x.games,x.wins,x.draws,x.losses]),[],['Ano','Elo médio registrado','Amostra'],...d.years.map(x=>[x.year,x.rating,x.rated])];const url=URL.createObjectURL(new Blob(['\uFEFF'+rows.map(r=>r.map(quote).join(';')).join('\n')],{type:'text/csv;charset=utf-8'})),a=el('a');a.href=url;a.download='caissa-preparacao.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};root.append(exportReport);$('catStatus').textContent=d.scope});
+  root.append(el('h4','Elo médio registrado por ano'));for(const x of d.years.filter(x=>x.rated))root.append(el('p',x.year+' · '+x.rating+' ('+x.rated+' partidas)'));
+  $('catStatus').textContent=d.scope;
+ });
  $('catCollections').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/collections');$('catRows').replaceChildren(...d.rows.map(x=>{const b=el('button',x.name+' · '+x.games);b.onclick=()=>{$('catCollection').value=x.name;folder='';$('dbCollection').value='';offset=0;search()};return b}));$('catStatus').textContent=d.rows.length+' coleções'});
  const possibleDuplicates=el('button','Revisar possíveis duplicatas com datas divergentes');possibleDuplicates.type='button';$('catDuplicates').after(possibleDuplicates);
  possibleDuplicates.onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/possible-duplicates');const root=$('catRows');root.replaceChildren(el('h3','Possíveis duplicatas — revisão manual'));for(const x of d.rows){const group=el('details','','db-fold'),content=el('div');group.append(el('summary',x.white+' × '+x.black+' · '+x.first_date+' / '+x.last_date+' · '+x.n+' registros'),content);group.ontoggle=async()=>{if(!group.open||content.dataset.loaded)return;try{const z=await api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:x.signature}));content.replaceChildren();for(const g of z.rows){const b=el('button',g.date+' · '+g.event+' · '+g.folder);b.onclick=()=>openGame(g.id);content.append(b)}content.dataset.loaded='1'}catch(e){content.textContent=e.message}};root.append(group)}if(!d.rows.length)root.append(el('p','Nenhum candidato encontrado nos metadados indexados.'));$('catStatus').textContent=d.scope});

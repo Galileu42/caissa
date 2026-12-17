@@ -549,6 +549,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
+ T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
  T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
@@ -583,7 +584,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
   for(const [value,label] of [['auto','Automática (rating tático)'],['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
   level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
-  const detailed=level.value==='deep'||level.value==='auto'&&Number(stats.rating)>=1600;
+  const detailed=reviewModel.detailedCoach(level.value,stats.rating);
   level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
   card.append(level);
   if(!detailed&&d.facts?.length){const keyFact=d.facts.find(x=>/sem defesa|xeque|Capturas na continuação|peças menores|peão.*passado|posto avançado/i.test(x));if(keyFact)card.append(make('p',keyFact,'muted'))}

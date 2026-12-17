@@ -1,14 +1,23 @@
-# CAISSA v0.4.0
+# CAISSA
 
-Academia de treinamento enxadrístico local.
+Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
-## Novidades v0.4
+## Versão 1.50.11
+
+- Corrigida a falha de inicialização que deixava o tabuleiro vazio.
+- Em **Partidas**, selecione um jogador e abra **Filtros avançados → Perfil do jogador → Exportar relatório de preparação (CSV)**. O relatório usa a fonte, o torneio exato, os anos, a cor e a identidade selecionados na consulta. Outros filtros da lista ficam de fora. O arquivo usa UTF-8 com BOM e ponto e vírgula.
+- O resumo conta registros, inclusive possíveis duplicatas. A pontuação considera só resultados conhecidos. Por cor, a lista mostra até 20 códigos ECO e 15 adversários. A amostra anual conta os registros com Elo informado.
+- Na análise, o treinador compara as duas variantes na mesma profundidade, até quatro meios-lances. O modo automático mostra mais detalhes a partir de 1600 no rating tático local. Os modos simples e detalhado continuam disponíveis.
+- Na área de armazenamento, a revisão manual sinaliza registros do mesmo ano com datas diferentes ou parciais, mesma assinatura e ao menos 12 meios-lances. A consulta preserva partidas e estudos.
+
+## Histórico da versão 0.4.0
+
 Canal oficial padrão, fechamento de conexões SQLite, proteção de Host/origem HTTP, validação FEN mais rigorosa, pular exercícios, tempo de tentativa e atalhos de teclado. Testes HTTP reais e CI Windows/Linux. A base completa e o motor real ainda exigem validação em ambiente de destino.
 
 
-Navegação separada em Início, Treinar, Progresso e Configurações; atalhos, temas de tabuleiro e aparência clara/escura. O projeto GitHub e o canal de distribuição ainda precisam ser publicados. Consulte PUBLICAR_GITHUB.md no pacote de código-fonte.
+Navegação separada em Início, Treinar, Progresso e Configurações; atalhos, temas de tabuleiro e aparência clara/escura.
 
-# CAISSA v0.2.0 — academia de xadrez local
+## Histórico da versão 0.2.0
 
 Aplicativo independente inspirado no Lichess, sem assinatura. Fonte: Lichess Open Database, CC0. Em 02/12/2026, 6.217.718 exercícios. O ZIP inclui seis exemplos reais, não a base integral.
 
