@@ -1,0 +1,767 @@
+{
+  "synthetic": [
+    {
+      "environment": {
+        "kind": "synthetic",
+        "rows": 100000,
+        "version": "1.50.13",
+        "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "logical_cpus": 9,
+        "cpu": "x86_64",
+        "ram": 10451402752,
+        "python": "3.12.16",
+        "sqlite": "3.55.0",
+        "free": 17305489408
+      },
+      "load": {
+        "wall_s": 0.298371,
+        "cpu_s": 0.277795,
+        "cpu_pct": 93.1,
+        "peak_rss": 25587712,
+        "sqlite_bytes": 27144192
+      },
+      "indexes": {
+        "wall_s": 0.946919,
+        "cpu_s": 0.914836,
+        "cpu_pct": 96.61,
+        "peak_rss": 27435008,
+        "sqlite_bytes": 52006912
+      },
+      "ready": {
+        "rows": 100000,
+        "wall_s": 1.2457,
+        "cpu_s": 1.193,
+        "cpu_pct": 95.77,
+        "peak_rss": 27435008,
+        "sqlite_bytes": 52006912
+      },
+      "exact_player": {
+        "ms": [
+          5.17,
+          0.808,
+          0.784
+        ],
+        "median_ms": 0.808,
+        "matched": 5
+      },
+      "event_year": {
+        "ms": [
+          0.824,
+          0.723,
+          0.64
+        ],
+        "median_ms": 0.723,
+        "matched": 1
+      },
+      "recent": {
+        "ms": [
+          0.902,
+          0.873,
+          1.042
+        ],
+        "median_ms": 0.902,
+        "matched": 100000
+      },
+      "grouped": {
+        "ms": [
+          0.899,
+          0.878,
+          0.873
+        ],
+        "median_ms": 0.878,
+        "matched": 100000
+      },
+      "deep_page": {
+        "ms": [
+          3.939,
+          3.681,
+          3.566
+        ],
+        "median_ms": 3.681,
+        "matched": 100000
+      },
+      "search": {
+        "wall_s": 0.02795,
+        "cpu_s": 0.024546,
+        "cpu_pct": 87.82,
+        "peak_rss": 27435008,
+        "sqlite_bytes": 52039680
+      },
+      "quick_check": {
+        "wall_s": 0.056655,
+        "cpu_s": 0.055404,
+        "cpu_pct": 97.79,
+        "peak_rss": 27435008,
+        "sqlite_bytes": 52072448
+      },
+      "complete": {
+        "rows": 100000,
+        "peak_rss": 27435008,
+        "sqlite_bytes": 52039680
+      }
+    },
+    {
+      "environment": {
+        "kind": "synthetic",
+        "rows": 1000000,
+        "version": "1.50.13",
+        "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "logical_cpus": 9,
+        "cpu": "x86_64",
+        "ram": 10451402752,
+        "python": "3.12.16",
+        "sqlite": "3.55.0",
+        "free": 17304231936
+      },
+      "load": {
+        "wall_s": 2.404253,
+        "cpu_s": 2.222417,
+        "cpu_pct": 92.44,
+        "peak_rss": 25587712,
+        "sqlite_bytes": 272146432
+      },
+      "indexes": {
+        "wall_s": 11.007314,
+        "cpu_s": 10.562623,
+        "cpu_pct": 95.96,
+        "peak_rss": 27480064,
+        "sqlite_bytes": 452698112
+      },
+      "ready": {
+        "rows": 1000000,
+        "wall_s": 13.412,
+        "cpu_s": 12.7855,
+        "cpu_pct": 95.33,
+        "peak_rss": 27480064,
+        "sqlite_bytes": 452698112
+      },
+      "exact_player": {
+        "ms": [
+          6.279,
+          1.244,
+          1.072
+        ],
+        "median_ms": 1.244,
+        "matched": 50
+      },
+      "event_year": {
+        "ms": [
+          0.848,
+          0.738,
+          0.837
+        ],
+        "median_ms": 0.837,
+        "matched": 6
+      },
+      "recent": {
+        "ms": [
+          1.064,
+          0.939,
+          0.915
+        ],
+        "median_ms": 0.939,
+        "matched": 1000000
+      },
+      "grouped": {
+        "ms": [
+          0.983,
+          1.037,
+          0.912
+        ],
+        "median_ms": 0.983,
+        "matched": 1000000
+      },
+      "deep_page": {
+        "ms": [
+          4.555,
+          3.76,
+          3.962
+        ],
+        "median_ms": 3.962,
+        "matched": 1000000
+      },
+      "search": {
+        "wall_s": 0.048726,
+        "cpu_s": 0.044643,
+        "cpu_pct": 91.62,
+        "peak_rss": 27480064,
+        "sqlite_bytes": 452730880
+      },
+      "quick_check": {
+        "wall_s": 0.432405,
+        "cpu_s": 0.430972,
+        "cpu_pct": 99.67,
+        "peak_rss": 27480064,
+        "sqlite_bytes": 452763648
+      },
+      "complete": {
+        "rows": 1000000,
+        "peak_rss": 27480064,
+        "sqlite_bytes": 452730880
+      }
+    },
+    {
+      "environment": {
+        "kind": "synthetic",
+        "rows": 5000000,
+        "version": "1.50.13",
+        "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "logical_cpus": 9,
+        "cpu": "x86_64",
+        "ram": 10451402752,
+        "python": "3.12.16",
+        "sqlite": "3.55.0",
+        "free": 17291116544
+      },
+      "load": {
+        "wall_s": 9.972518,
+        "cpu_s": 9.046424,
+        "cpu_pct": 90.71,
+        "peak_rss": 25587712,
+        "sqlite_bytes": 1367695360
+      },
+      "indexes": {
+        "wall_s": 55.45466,
+        "cpu_s": 53.682316,
+        "cpu_pct": 96.8,
+        "peak_rss": 28098560,
+        "sqlite_bytes": 2222505984
+      },
+      "ready": {
+        "rows": 5000000,
+        "wall_s": 65.4278,
+        "cpu_s": 62.7294,
+        "cpu_pct": 95.88,
+        "peak_rss": 28098560,
+        "sqlite_bytes": 2222505984
+      },
+      "exact_player": {
+        "ms": [
+          7.042,
+          2.336,
+          1.926
+        ],
+        "median_ms": 2.336,
+        "matched": 250
+      },
+      "event_year": {
+        "ms": [
+          1.06,
+          0.973,
+          0.925
+        ],
+        "median_ms": 0.973,
+        "matched": 27
+      },
+      "recent": {
+        "ms": [
+          0.997,
+          0.913,
+          0.917
+        ],
+        "median_ms": 0.917,
+        "matched": 5000000
+      },
+      "grouped": {
+        "ms": [
+          0.928,
+          0.887,
+          0.9
+        ],
+        "median_ms": 0.9,
+        "matched": 5000000
+      },
+      "deep_page": {
+        "ms": [
+          4.881,
+          3.768,
+          4.093
+        ],
+        "median_ms": 4.093,
+        "matched": 5000000
+      },
+      "search": {
+        "wall_s": 0.145859,
+        "cpu_s": 0.14112,
+        "cpu_pct": 96.75,
+        "peak_rss": 28098560,
+        "sqlite_bytes": 2222538752
+      },
+      "quick_check": {
+        "wall_s": 1.918259,
+        "cpu_s": 1.914089,
+        "cpu_pct": 99.78,
+        "peak_rss": 28098560,
+        "sqlite_bytes": 2222571520
+      },
+      "complete": {
+        "rows": 5000000,
+        "peak_rss": 28098560,
+        "sqlite_bytes": 2222538752
+      }
+    },
+    {
+      "environment": {
+        "kind": "synthetic",
+        "rows": 13000000,
+        "version": "1.50.13",
+        "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+        "logical_cpus": 9,
+        "cpu": "x86_64",
+        "ram": 10451402752,
+        "python": "3.12.16",
+        "sqlite": "3.55.0",
+        "free": 17230106624
+      },
+      "load": {
+        "wall_s": 27.008464,
+        "cpu_s": 24.742831,
+        "cpu_pct": 91.61,
+        "peak_rss": 25595904,
+        "sqlite_bytes": 3581739008
+      },
+      "indexes": {
+        "wall_s": 157.571933,
+        "cpu_s": 153.119593,
+        "cpu_pct": 97.17,
+        "peak_rss": 29667328,
+        "sqlite_bytes": 5818912768
+      },
+      "ready": {
+        "rows": 13000000,
+        "wall_s": 184.5811,
+        "cpu_s": 177.8631,
+        "cpu_pct": 96.36,
+        "peak_rss": 29667328,
+        "sqlite_bytes": 5818912768
+      },
+      "exact_player": {
+        "ms": [
+          12.958,
+          4.995,
+          4.438
+        ],
+        "median_ms": 4.995,
+        "matched": 650
+      },
+      "event_year": {
+        "ms": [
+          2.08,
+          1.089,
+          1.176
+        ],
+        "median_ms": 1.176,
+        "matched": 69
+      },
+      "recent": {
+        "ms": [
+          1.878,
+          1.051,
+          1.081
+        ],
+        "median_ms": 1.081,
+        "matched": 13000000
+      },
+      "grouped": {
+        "ms": [
+          1.19,
+          1.057,
+          1.26
+        ],
+        "median_ms": 1.19,
+        "matched": 13000000
+      },
+      "deep_page": {
+        "ms": [
+          7.116,
+          4.192,
+          3.67
+        ],
+        "median_ms": 4.192,
+        "matched": 13000000
+      },
+      "search": {
+        "wall_s": 3.538139,
+        "cpu_s": 1.227435,
+        "cpu_pct": 34.69,
+        "peak_rss": 29667328,
+        "sqlite_bytes": 5818945536
+      },
+      "quick_check": {
+        "wall_s": 56.475693,
+        "cpu_s": 13.998051,
+        "cpu_pct": 24.79,
+        "peak_rss": 29667328,
+        "sqlite_bytes": 5818978304
+      },
+      "complete": {
+        "rows": 13000000,
+        "peak_rss": 29667328,
+        "sqlite_bytes": 5818945536
+      }
+    }
+  ],
+  "figshare_control": {
+    "environment": {
+      "kind": "real",
+      "rows": 100000,
+      "version": "1.50.12",
+      "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "logical_cpus": 9,
+      "cpu": "x86_64",
+      "ram": 10451402752,
+      "python": "3.12.16",
+      "sqlite": "3.55.0",
+      "free": 13456080896
+    },
+    "real_import": {
+      "seen": 100000,
+      "accepted": 97870,
+      "rejected": 2130,
+      "duplicate": 0
+    },
+    "load": {
+      "wall_s": 300.669201,
+      "cpu_s": 293.820682,
+      "cpu_pct": 97.72,
+      "peak_rss": 41299968,
+      "sqlite_bytes": 134959104
+    },
+    "indexes": {
+      "wall_s": 1.043247,
+      "cpu_s": 0.982088,
+      "cpu_pct": 94.14,
+      "peak_rss": 41299968,
+      "sqlite_bytes": 153612288
+    },
+    "ready": {
+      "rows": 97870,
+      "wall_s": 301.7128,
+      "cpu_s": 294.8031,
+      "cpu_pct": 97.71,
+      "peak_rss": 41299968,
+      "sqlite_bytes": 153612288
+    },
+    "exact_player": {
+      "ms": [
+        22.001,
+        13.759,
+        11.257
+      ],
+      "median_ms": 13.759,
+      "matched": 1431
+    },
+    "event_year": {
+      "ms": [
+        7.167,
+        6.764,
+        6.865
+      ],
+      "median_ms": 6.865,
+      "matched": 91
+    },
+    "recent": {
+      "ms": [
+        82.926,
+        91.623,
+        117.085
+      ],
+      "median_ms": 91.623,
+      "matched": 97870
+    },
+    "grouped": {
+      "ms": [
+        88.087,
+        76.112,
+        74.618
+      ],
+      "median_ms": 76.112,
+      "matched": 97870
+    },
+    "deep_page": {
+      "ms": [
+        235.722,
+        216.202,
+        252.794
+      ],
+      "median_ms": 235.722,
+      "matched": 97870
+    },
+    "search": {
+      "wall_s": 1.306592,
+      "cpu_s": 1.293774,
+      "cpu_pct": 99.02,
+      "peak_rss": 41431040,
+      "sqlite_bytes": 153702400
+    },
+    "quick_check": {
+      "wall_s": 0.085035,
+      "cpu_s": 0.084603,
+      "cpu_pct": 99.49,
+      "peak_rss": 41431040,
+      "sqlite_bytes": 153735168
+    },
+    "content": {
+      "sha256": "e49bef7d96e4acf5751064557e2a5c1d91d4cb1cd7561b29f0dbea23719680fc"
+    },
+    "complete": {
+      "rows": 97870,
+      "peak_rss": 41431040,
+      "sqlite_bytes": 153702400
+    }
+  },
+  "figshare_resume_before_source_index": {
+    "environment": {
+      "kind": "real",
+      "rows": 100000,
+      "version": "1.50.13",
+      "system": "Linux-6.18.64-x86_64-with-glibc2.41",
+      "logical_cpus": 9,
+      "cpu": "x86_64",
+      "ram": 10451402752,
+      "python": "3.12.16",
+      "sqlite": "3.55.0",
+      "free": 13456011264
+    },
+    "pause": {
+      "seen": 50000,
+      "added": 48213
+    },
+    "real_import": {
+      "seen": 100000,
+      "accepted": 97870,
+      "rejected": 2130,
+      "duplicate": 0
+    },
+    "load": {
+      "wall_s": 301.078322,
+      "cpu_s": 294.232164,
+      "cpu_pct": 97.73,
+      "peak_rss": 41230336,
+      "sqlite_bytes": 134967296
+    },
+    "indexes": {
+      "wall_s": 1.102455,
+      "cpu_s": 1.028472,
+      "cpu_pct": 93.29,
+      "peak_rss": 41230336,
+      "sqlite_bytes": 153620480
+    },
+    "ready": {
+      "rows": 97870,
+      "wall_s": 302.1812,
+      "cpu_s": 295.2611,
+      "cpu_pct": 97.71,
+      "peak_rss": 41230336,
+      "sqlite_bytes": 153620480
+    },
+    "exact_player": {
+      "ms": [
+        17.562,
+        11.261,
+        12.413
+      ],
+      "median_ms": 12.413,
+      "matched": 1431
+    },
+    "event_year": {
+      "ms": [
+        7.523,
+        7.465,
+        6.736
+      ],
+      "median_ms": 7.465,
+      "matched": 91
+    },
+    "recent": {
+      "ms": [
+        83.513,
+        83.984,
+        103.285
+      ],
+      "median_ms": 83.984,
+      "matched": 97870
+    },
+    "grouped": {
+      "ms": [
+        80.783,
+        74.49,
+        76.567
+      ],
+      "median_ms": 76.567,
+      "matched": 97870
+    },
+    "deep_page": {
+      "ms": [
+        246.563,
+        235.613,
+        242.317
+      ],
+      "median_ms": 242.317,
+      "matched": 97870
+    },
+    "search": {
+      "wall_s": 1.294045,
+      "cpu_s": 1.291408,
+      "cpu_pct": 99.8,
+      "peak_rss": 41361408,
+      "sqlite_bytes": 153710592
+    },
+    "quick_check": {
+      "wall_s": 0.080846,
+      "cpu_s": 0.080409,
+      "cpu_pct": 99.46,
+      "peak_rss": 41361408,
+      "sqlite_bytes": 153743360
+    },
+    "content": {
+      "sha256": "e49bef7d96e4acf5751064557e2a5c1d91d4cb1cd7561b29f0dbea23719680fc"
+    },
+    "complete": {
+      "rows": 97870,
+      "peak_rss": 41361408,
+      "sqlite_bytes": 153710592
+    }
+  },
+  "figshare_optimized_queries_and_transfer": {
+    "source_index": {
+      "wall_s": 0.01497,
+      "cpu_s": 0.013106,
+      "cpu_pct": 87.55,
+      "peak_rss": 29315072,
+      "sqlite_bytes": 153768112
+    },
+    "exact_player": {
+      "ms": [
+        6.692,
+        4.412,
+        4.284
+      ],
+      "median_ms": 4.412,
+      "matched": 1431
+    },
+    "event_year": {
+      "ms": [
+        1.176,
+        1.117,
+        1.009
+      ],
+      "median_ms": 1.117,
+      "matched": 91
+    },
+    "recent": {
+      "ms": [
+        0.959,
+        0.899,
+        0.89
+      ],
+      "median_ms": 0.899,
+      "matched": 97870
+    },
+    "grouped": {
+      "ms": [
+        0.91,
+        0.887,
+        0.892
+      ],
+      "median_ms": 0.892,
+      "matched": 97870
+    },
+    "deep_page": {
+      "ms": [
+        4.311,
+        4.554,
+        4.35
+      ],
+      "median_ms": 4.35,
+      "matched": 97870
+    },
+    "search": {
+      "wall_s": 0.043671,
+      "cpu_s": 0.043673,
+      "cpu_pct": 100.01,
+      "peak_rss": 29917184,
+      "sqlite_bytes": 153722880
+    },
+    "status": {
+      "wall_s": 0.001156,
+      "cpu_s": 0.001157,
+      "cpu_pct": 100.07,
+      "peak_rss": 29917184,
+      "sqlite_bytes": 153722880
+    },
+    "transfer": {
+      "wall_s": 0.451564,
+      "cpu_s": 0.451232,
+      "cpu_pct": 99.93,
+      "peak_rss": 35033088,
+      "sqlite_bytes": 153731072
+    }
+  },
+  "figshare_position_test": {
+    "sample_limit": 5000,
+    "source_sha256": "86732c0a23421da5985f5ba40d9db9bf2be1f6e2456b88629c35740ae71be54d",
+    "platform": "Linux",
+    "cpu": "x86_64",
+    "python": "3.12.16",
+    "scope": "Primeiros registros por ordem do PGN. Banco temporário. Não extrapole para a base completa.",
+    "seen": 5000,
+    "import_seconds": 13.388,
+    "added": 4221,
+    "rejected": 779,
+    "repeat_seconds": 13.9326,
+    "repeat_added": 0,
+    "index_seconds": 18.8758,
+    "coverage": {
+      "total": 4221,
+      "metadata": 4221,
+      "indexed": 4221,
+      "invalid": 0
+    },
+    "grouped_seconds": 0.0016,
+    "grouped": 4221,
+    "read_only": {
+      "games": 4221,
+      "database_bytes": 30769152,
+      "queries": {
+        "count": {
+          "seconds": 0.000225,
+          "rows": 1
+        },
+        "recent_page": {
+          "seconds": 2.7e-05,
+          "rows": 30
+        },
+        "deep_page": {
+          "seconds": 6.9e-05,
+          "rows": 30
+        },
+        "coverage": {
+          "seconds": 0.000205,
+          "rows": 1
+        },
+        "catalogue_meta": {
+          "seconds": 9.6e-05,
+          "rows": 1
+        },
+        "catalogue_meta_count": 4221,
+        "catalogue_indexed": {
+          "seconds": 1.2e-05,
+          "rows": 1
+        },
+        "catalogue_indexed_count": 4221,
+        "catalogue_pace": {
+          "seconds": 4e-06,
+          "rows": 1
+        },
+        "catalogue_pace_count": 0,
+        "catalogue_fide": {
+          "seconds": 4e-06,
+          "rows": 1
+        },
+        "catalogue_fide_count": 0
+      },
+      "scope": "Real metadata queries only; no PGN parsing, engine or write-throughput measurements."
+    }
+  }
+}

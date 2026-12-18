@@ -124,27 +124,84 @@ def snapshot_changed(meta,remote):
         except (ValueError,TypeError,KeyError,OverflowError): pass
     return None
 
-def download_archive():
-    part=ARCHIVE.with_suffix('.part')
+def puzzle_validator(snapshot):
+    # Weak ETags are not valid byte validators for If-Range.
+    etag=snapshot.get('etag','')
+    return etag if re.fullmatch(r'"[^"\r\n]+"',etag) else snapshot.get('modified','')
+
+def puzzle_snapshot():
     try:
-        req=urllib.request.Request(URL,headers={'User-Agent':'Caissa local puzzle trainer/1.0','Accept-Encoding':'identity'})
-        with urllib.request.urlopen(req,timeout=60) as r,open(part,'wb') as w:
-            if not r.geturl().startswith('https://'): raise ValueError('Download inseguro')
-            snapshot={'etag':r.headers.get('ETag',''),'modified':r.headers.get('Last-Modified','')}
-            total=int(r.headers.get('Content-Length') or 0); got=0
+        d=json.loads(ARCHIVE.with_suffix('.part.json').read_text(encoding='utf-8'))
+        if isinstance(d,dict) and d.get('url')==URL and all(isinstance(d.get(k),str) for k in ('etag','modified')) and type(d.get('size')) is int:
+            return d
+    except (OSError,ValueError):pass
+    return {}
+
+def download_archive():
+    import hashlib
+    part=ARCHIVE.with_suffix('.part')
+    meta=ARCHIVE.with_suffix('.part.json')
+    old=puzzle_snapshot()
+    limit=2*1024**3
+    offset=part.stat().st_size if part.is_file() else 0
+    headers={'User-Agent':'Caissa local puzzle trainer/1.0','Accept-Encoding':'identity'}
+    validator=puzzle_validator(old)
+    if validator and 0<offset<old['size']<=limit:
+        headers.update({'Range':f'bytes={offset}-','If-Range':validator})
+    else:offset=0
+    try:
+        response=urllib.request.urlopen(urllib.request.Request(URL,headers=headers),timeout=60)
+    except urllib.error.HTTPError as exc:
+        if not offset or exc.code!=416:raise
+        offset=0
+        headers.pop('Range');headers.pop('If-Range')
+        response=urllib.request.urlopen(urllib.request.Request(URL,headers=headers),timeout=60)
+    with response as r:
+        if not r.geturl().startswith('https://'):raise ValueError('Download inseguro')
+        snapshot={'url':URL,'etag':r.headers.get('ETag',''),'modified':r.headers.get('Last-Modified','')}
+        code=getattr(r,'status',200)
+        length=int(r.headers.get('Content-Length') or 0)
+        if code==206:
+            bounds=f"bytes {offset}-{old['size']-1}/{old['size']}" if offset else None
+            if not offset or r.headers.get('Content-Range')!=bounds or puzzle_validator(snapshot)!=validator or (length and length+offset!=old['size']):
+                raise ValueError('Faixa ou versão incompatível. Arquivo parcial preservado.')
+            total=old['size']
+        elif code==200:
+            offset=0
+            total=length
+        else:raise ValueError('Resposta inesperada do servidor de exercícios')
+        if not 0<=total<=limit:raise ValueError('Arquivo maior que o esperado')
+        snapshot['size']=total
+        got=offset
+        if not offset:
+            # Invalidate the old identity before truncating. Never relabel old bytes.
+            meta.unlink(missing_ok=True)
+            part.write_bytes(b'')
+            library_write_json(meta,snapshot)
+        setjob(bytes=got,total=total,message='Retomando exercícios…' if offset else 'Baixando exercícios…')
+        with part.open('ab') as out:
             while chunk:=r.read(1024*1024):
                 got+=len(chunk)
-                if got>2*1024**3 or (total and got>total): raise ValueError('Arquivo maior que o esperado')
-                w.write(chunk); setjob(bytes=got,total=total)
-            if not got or (total and got!=total): raise ValueError('Download incompleto; tente novamente')
-        os.replace(part,ARCHIVE)
-        return snapshot
-    finally:
-        part.unlink(missing_ok=True)
+                if got>limit or (total and got>total):raise ValueError('Arquivo maior que o esperado')
+                out.write(chunk);setjob(bytes=got,total=total)
+        if not got or (total and got!=total):raise ValueError('Download incompleto. Tente novamente para continuar.')
+    with part.open('rb') as data:snapshot.update(size=got,sha256=hashlib.file_digest(data,'sha256').hexdigest())
+    library_write_json(meta,snapshot)
+    os.replace(part,ARCHIVE)
+    return snapshot
+
+def cached_puzzles(reuse,remote):
+    import hashlib
+    saved=puzzle_snapshot()
+    if not ARCHIVE.is_file() or ARCHIVE.stat().st_size!=saved.get('size') or not saved.get('sha256'):return {}
+    if not reuse and (not puzzle_validator(saved) or puzzle_validator(saved)!=puzzle_validator(remote)):return {}
+    with ARCHIVE.open('rb') as data:
+        return saved if hashlib.file_digest(data,'sha256').hexdigest()==saved['sha256'] else {}
 
 def import_job(path=None,reuse=False):
     official=path is None
     snapshot={}
+    remote={}
     try:
         if official:
             if not reuse and DB.exists():
@@ -152,12 +209,14 @@ def import_job(path=None,reuse=False):
                     meta=dict(c.execute('SELECT key,value FROM meta').fetchall())
                 if meta.get('demo')!='1':
                     setjob(phase='download',message='Verificando se existe uma nova base oficial...',rows=0,bytes=0,total=0)
-                    changed=snapshot_changed(meta,remote_snapshot())
+                    remote=remote_snapshot()
+                    changed=snapshot_changed(meta,remote)
                     if changed is not True:
                         setjob(phase='done',message='Base já atualizada. Nenhum download necessário.' if changed is False else 'Não foi possível confirmar uma versão mais recente. Base instalada preservada.',rows=int(meta['count']))
                         return
             if shutil.disk_usage(DATA).free<MIN_FREE: raise RuntimeError('Reserve pelo menos 15 GB livres na unidade do CAISSA e tente novamente.')
-            if reuse and ARCHIVE.exists():
+            snapshot=cached_puzzles(reuse or not remote,remote)
+            if snapshot:
                 setjob(phase='import',message='Reutilizando arquivo oficial já baixado...',rows=0)
             else:
                 setjob(phase='download',message='Baixando arquivo oficial...',rows=0,bytes=0,total=0)
@@ -173,7 +232,9 @@ def import_job(path=None,reuse=False):
             os.replace(TEMP,DB)
             job.update(phase='done',rows=n,message='Banco pronto!')
         if official:
-            try: ARCHIVE.unlink(missing_ok=True)
+            try:
+                ARCHIVE.unlink(missing_ok=True)
+                ARCHIVE.with_suffix('.part.json').unlink(missing_ok=True)
             except OSError: pass
     except Exception as e:
         setjob(phase='error',message=str(e))
@@ -651,6 +712,13 @@ GAME_LIBRARY_OVERRIDE=None
 def game_library_path():
     return GAME_LIBRARY_OVERRIDE if GAME_LIBRARY_OVERRIDE is not None else DATA/'games.sqlite'
 
+def validate_library_location(c,config):
+    tables={r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('games','library_identity')")}
+    if 'games' not in tables:raise ValueError('Arquivo externo sem biblioteca de partidas. Reconecte o disco original.')
+    if config.get('identity') and ('library_identity' not in tables or not c.execute(
+            'SELECT 1 FROM library_identity WHERE id=1 AND value=?',(config['identity'],)).fetchone()):
+        raise ValueError('A biblioteca externa foi trocada. Reconecte o disco original.')
+
 def load_library_location():
     global GAME_LIBRARY_OVERRIDE
     pointer=DATA/'library-location.json'
@@ -659,11 +727,19 @@ def load_library_location():
     path=Path(d['path'])
     if not path.is_absolute() or not path.is_file() or path.name!='games.sqlite':
         raise ValueError('Biblioteca externa indisponível. Reconecte o disco original; nenhum banco vazio será criado.')
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as c:validate_library_location(c,d)
     GAME_LIBRARY_OVERRIDE=path
 
 def game_library_conn():
     path=game_library_path()
     c=sqlite3.connect(path.as_uri()+'?mode=rw',timeout=30,uri=True) if GAME_LIBRARY_OVERRIDE is not None else sqlite3.connect(path,timeout=30)
+    if GAME_LIBRARY_OVERRIDE is not None:
+        try:
+            pointer=DATA/'library-location.json'
+            if pointer.exists():validate_library_location(c,json.loads(pointer.read_text(encoding='utf-8')))
+        except Exception:
+            c.close()
+            raise
     c.row_factory=sqlite3.Row
     c.execute('PRAGMA busy_timeout=30000')
     # WAL allows study reads while imports commit small batches. Initialize once per database.
@@ -705,10 +781,8 @@ def library_insert(body):
         rows.append((digest,folder,*meta,pgn))
     with closing(game_library_conn()) as c:
         with c:
-            before=c.total_changes
-            c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',rows)
-            added=c.total_changes-before
-        return {'added':added,'total':c.execute('SELECT COUNT(*) FROM games').fetchone()[0]}
+            added=c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',rows).rowcount
+        return {'added':added,'total':library_count(c)}
 
 def library_search_name(name):
     import unicodedata
@@ -765,7 +839,7 @@ def library_fide_id(value):
 def library_fide_batch(parser,limit=200):
     with closing(game_library_conn()) as c:
         library_fide_schema(c)
-        rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_fide),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g NOT INDEXED WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM catalogue_fide),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
         if not rows:rows=c.execute('SELECT g.id,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     batch=[]
     for row in rows:
@@ -969,6 +1043,53 @@ def library_event_filters(q,where,args):
 
 LIBRARY_COMPLETE_DATE="g.date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'"
 
+VALID_YEAR_GLOB="'[1-9][0-9][0-9][0-9]*'"
+
+def library_source_index(c):
+    # One backfill in the index worker. Counters and games commit or roll back together.
+    if has_source_index(c):return
+    catalogue_schema(c)
+    with c:
+        if not c.in_transaction:c.execute('BEGIN IMMEDIATE')
+        if has_source_index(c):return
+        c.execute('CREATE TABLE library_sources(folder TEXT PRIMARY KEY, games INTEGER NOT NULL, undated INTEGER NOT NULL) WITHOUT ROWID')
+        c.execute('INSERT INTO library_sources SELECT folder,count(*),sum(date NOT GLOB '+VALID_YEAR_GLOB+') FROM games GROUP BY folder')
+        add="""INSERT INTO library_sources VALUES(new.folder,1,new.date NOT GLOB """+VALID_YEAR_GLOB+""")
+            ON CONFLICT(folder) DO UPDATE SET games=games+1,undated=undated+excluded.undated;"""
+        remove="""UPDATE library_sources SET games=games-1,undated=undated-(old.date NOT GLOB """+VALID_YEAR_GLOB+""")
+            WHERE folder=old.folder;
+            DELETE FROM library_sources WHERE folder=old.folder AND games=0;"""
+        for event,body in [('INSERT',add),('DELETE',remove),('UPDATE OF folder,date',remove+add)]:
+            c.execute('CREATE TRIGGER source_'+event.split()[0]+' AFTER '+event+' ON games BEGIN '+body+' END')
+        # These are candidates only. The query verifies current dates and source scope.
+        c.execute('CREATE TABLE repeated_signatures(signature TEXT PRIMARY KEY) WITHOUT ROWID')
+        c.execute("""INSERT INTO repeated_signatures SELECT signature FROM catalogue_meta
+            WHERE length(signature)=64 GROUP BY signature HAVING count(*)>1""")
+        for event in ('INSERT','UPDATE OF signature'):
+            c.execute('CREATE TRIGGER repeated_'+event.split()[0]+' AFTER '+event+""" ON catalogue_meta
+                WHEN length(new.signature)=64 AND EXISTS(
+                    SELECT 1 FROM catalogue_meta WHERE signature=new.signature AND game_id<>new.game_id)
+                BEGIN INSERT INTO repeated_signatures VALUES(new.signature) ON CONFLICT DO NOTHING; END""")
+
+def has_source_index(c):
+    return c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='library_sources'").fetchone() is not None
+
+def library_count(c,folder=None,scoped=False):
+    expr='COALESCE(SUM(games),0) FROM library_sources' if has_source_index(c) else 'COUNT(*) FROM games'
+    where=' WHERE folder=?' if folder else ' WHERE folder IN '+CAT_SQL if scoped else ''
+    return c.execute('SELECT '+expr+where,(folder,) if folder else ()).fetchone()[0]
+
+def library_folders(c,scoped):
+    # Skip entire runs of equal keys even on older databases still being indexed.
+    if scoped:
+        return sorted(f for f in CAT_FOLDERS if c.execute('SELECT 1 FROM games WHERE folder=? LIMIT 1',(f,)).fetchone())
+    result=[]
+    row=c.execute('SELECT folder FROM games ORDER BY folder LIMIT 1').fetchone()
+    while row and len(result)<1000:
+        result.append(row[0])
+        row=c.execute('SELECT folder FROM games WHERE folder>? ORDER BY folder LIMIT 1',(row[0],)).fetchone()
+    return result
+
 def library_query(q,export=None):
     search=q.get('q',[''])[0][:200];folder=q.get('folder',[''])[0][:80]
     limit=max(1,min(100,int(q.get('limit',['30'])[0])));offset=max(0,min(100000000,int(q.get('offset',['0'])[0])))
@@ -1037,8 +1158,6 @@ def library_query(q,export=None):
     if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     scoped=catalogue_only(q)
     unfiltered=not where
-    if scoped and not folder:where.append('g.folder IN '+CAT_SQL)
-    sql=' WHERE '+' AND '.join(where) if where else ''
     order={'recent':"g.date DESC,g.id DESC",'oldest':"g.date ASC,g.id ASC",'rating':"MIN(m.wr,m.br) DESC,g.date DESC,g.id DESC",'imported':"g.id DESC"}.get(q.get('sort',['imported'])[0])
     if order is None:raise ValueError('Ordenação inválida')
     with closing(game_library_conn()) as c:
@@ -1050,7 +1169,18 @@ def library_query(q,export=None):
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
         c.create_function('pgn_round',1,library_round,deterministic=True)
         base=' FROM games g LEFT JOIN catalogue_meta m ON m.game_id=g.id LEFT JOIN catalogue_fide f ON f.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_pace t ON t.game_id=g.id'
-        distinct=q.get('distinct',['0'])[0]=='1'
+        c.execute('BEGIN')
+        folders=library_folders(c,scoped)
+        if scoped and not folder:
+            if len(folders)==1 and unfiltered:
+                where.append('g.folder=?')
+                args.append(folders[0])
+            else:where.append('g.folder IN '+CAT_SQL)
+        sql=' WHERE '+' AND '.join(where) if where else ''
+        requested=q.get('distinct',['0'])[0]=='1'
+        indexed=requested and has_source_index(c)
+        candidates='repeated_signatures' if indexed else 'catalogue_meta'
+        distinct=requested and bool(c.execute('SELECT 1 FROM '+candidates+' LIMIT 1').fetchone())
         fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
         # Keep the initial grouped page on its indexed path, even when scoped.
         # Match both the representative and its count to the same set of sources.
@@ -1067,8 +1197,9 @@ def library_query(q,export=None):
                 return library_export_write(c,'SELECT g.id'+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
             # Count only indexed equivalence groups instead of resolving a representative
             # for every row. Unindexed/undated records each count as one.
-            raw_total=c.execute('SELECT COUNT(*) FROM games g'+sql).fetchone()[0]
-            duplicates=c.execute("SELECT COALESCE(SUM(n-1),0) FROM (SELECT COUNT(*) n FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+(" AND g.folder IN "+CAT_SQL if scoped else "")+" GROUP BY m.signature,g.date HAVING COUNT(*)>1)").fetchone()[0]
+            raw_total=library_count(c,scoped=scoped)
+            candidate_sql='repeated_signatures r CROSS JOIN catalogue_meta m ON m.signature=r.signature' if indexed else 'catalogue_meta m'
+            duplicates=c.execute("SELECT COALESCE(SUM(n-1),0) FROM (SELECT COUNT(*) n FROM "+candidate_sql+" CROSS JOIN games g ON g.id=m.game_id WHERE m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+(" AND g.folder IN "+CAT_SQL if scoped else "")+" GROUP BY m.signature,g.date HAVING COUNT(*)>1)").fetchone()[0]
             total=raw_total-duplicates
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         elif distinct:
@@ -1083,8 +1214,22 @@ def library_query(q,export=None):
         else:
             if export is not None:
                 return library_export_write(c,'SELECT g.id'+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
-            total=c.execute('SELECT COUNT(*)'+base+sql,args).fetchone()[0]
-            rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
+            plain=not re.search(r'\b[mfast]\.',sql)
+            source=' FROM games g' if plain else base
+            total=library_count(c,scoped=scoped) if unfiltered else c.execute('SELECT COUNT(*)'+source+sql,args).fetchone()[0]
+            if plain and 'm.' not in order:
+                # Seek with a covering index first. Join only the visible page.
+                page='SELECT g.id FROM games g'+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?'
+                page_args=args
+                if scoped and unfiltered and len(folders)>1 and order.startswith('g.date'):
+                    direction='DESC' if order.startswith('g.date DESC') else 'ASC'
+                    page=' UNION ALL '.join('SELECT id,date FROM games WHERE folder=?' for _ in folders)
+                    page='SELECT id FROM ('+page+' ORDER BY date '+direction+',id '+direction+' LIMIT ? OFFSET ?)'
+                    page_args=folders
+                query='SELECT '+fields+base+' WHERE g.id IN ('+page+') ORDER BY '+order
+                rows=[dict(x) for x in c.execute(query,page_args+[limit,offset])]
+            else:
+                rows=[dict(x) for x in c.execute('SELECT '+fields+base+sql+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         library_add_rounds(c,rows)
         if distinct:
             for item in rows:
@@ -1092,16 +1237,14 @@ def library_query(q,export=None):
                 if match and re.fullmatch(r'\d{4}\.\d{2}\.\d{2}',item['date']):
                     count=c.execute('SELECT COUNT(*) FROM catalogue_meta z JOIN games x ON x.id=z.game_id WHERE z.signature=? AND x.date=?'+related,(match[0],item['date'])).fetchone()[0]
                     if count>1:item.update(duplicate_signature=match[0],duplicate_count=count)
-        folder_sql=' WHERE folder IN '+CAT_SQL if scoped else ''
-        folders=[x[0] for x in c.execute('SELECT DISTINCT folder FROM games'+folder_sql+' ORDER BY folder LIMIT 1000')]
-        return {'rows':rows,'total':total,'folders':folders,'distinct':distinct}
+        return {'rows':rows,'total':total,'folders':folders,'distinct':requested}
 
 def library_export_write(c,selected,args,q,out):
     """Bounded-memory PGN export using precisely the same filters as library_query."""
     amount=int(q.get('export_count',['50000'])[0]);start=int(q.get('export_offset',['0'])[0])
     if not 1<=amount<=50000 or not 0<=start<=100000000:raise ValueError('Exporte de 1 a 50000 partidas por lote')
     # Fetch original PGNs in the order selected, in small batches. One read snapshot.
-    c.execute('BEGIN')
+    if not c.in_transaction:c.execute('BEGIN')
     cursor=c.execute(selected,args+[amount,start])
     count=0;written=0
     while True:
@@ -1244,7 +1387,7 @@ def broadcast_status():
         c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
         result['enabled']=broadcast_enabled(c)
         result['installed']=c.execute('SELECT COUNT(*) FROM broadcast_archives').fetchone()[0]
-        result['games']=c.execute("SELECT COUNT(*) FROM games WHERE folder='Oficial · Lichess'").fetchone()[0]
+        result['games']=library_count(c,'Oficial · Lichess')
         result['queue']=broadcast_queue_status(c)
         result['latest_month']=c.execute('SELECT MAX(name) FROM broadcast_archives').fetchone()[0]
         result['latest_game']=c.execute("SELECT MAX(date) FROM games WHERE folder='Oficial · Lichess' AND date GLOB '[0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]'").fetchone()[0]
@@ -1320,20 +1463,51 @@ def competition_exclusion(headers):
             return True
     return False
 
-def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None):
+class ImportLines:
+    """Count normalized lines consumed by python-chess, including separators."""
+    def __init__(self,stream):
+        self.stream=stream
+        self.count=0
+
+    def readline(self):
+        line=self.stream.readline()
+        if line:self.count+=1
+        return line
+
+def import_resume_schema(c):
+    c.execute("""CREATE TABLE IF NOT EXISTS import_resume(
+        source TEXT PRIMARY KEY, lines INTEGER NOT NULL, seen INTEGER NOT NULL, rejected INTEGER NOT NULL)""")
+
+def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial · Lichess',before_year=None,attribution=None,progress=None,stop=None,resume_key=None):
     import hashlib
-    added=rejected=seen=0
+    added=rejected=seen=committed=0
     if folder==HIST_FOLDER:stream=FigsharePgnStream(stream)
+    if resume_key:
+        # Only callers that verified the archive identity may opt in.
+        stream=ImportLines(stream)
+        with closing(game_library_conn()) as c:
+            import_resume_schema(c)
+            checkpoint=c.execute('SELECT lines,seen,rejected FROM import_resume WHERE source=?',(resume_key,)).fetchone()
+        if checkpoint:
+            lines,seen,rejected=checkpoint
+            committed=seen
+            if lines<seen or not 0<=rejected<=seen:raise ValueError('Marcador de importação inválido')
+            if progress:progress(seen,0,rejected)
+            # Replay decompression, not the PGN parser or the SQLite inserts.
+            for n in range(lines):
+                if n%4096==0:broadcast_check_stop(stop)
+                if not stream.readline():raise ValueError('Arquivo terminou antes do ponto de retomada')
     batch=[]
     def flush():
-        nonlocal added
-        if not batch:return
+        nonlocal added,committed
+        if not batch and (not resume_key or committed==seen):return
         library_require_space(sum(len(row[-1].encode('utf-8')) for row in batch)*3)
         with closing(game_library_conn()) as c:
             with c:
-                before=c.total_changes
-                c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',batch)
-                added+=c.total_changes-before
+                added+=c.executemany('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',batch).rowcount
+                if resume_key:
+                    c.execute('INSERT OR REPLACE INTO import_resume VALUES(?,?,?,?)',(resume_key,stream.count,seen,rejected))
+        committed=seen
         batch.clear()
     # Parse outside write transactions, preserving interactive analysis during imports.
     while True:
@@ -1341,12 +1515,13 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
             flush()
             if progress:progress(seen,added,rejected)
             raise InterruptedError('Importação pausada')
+        if seen and seen%1000==0:
+            flush()
+            if progress:progress(seen,added,rejected)
+            if stop and stop.is_set():raise InterruptedError('Importação pausada')
         game=pgn_module.read_game(stream)
         if game is None:break
         seen+=1
-        if seen%1000==0:
-            flush()
-            if progress:progress(seen,added,rejected)
         h=game.headers
         if competition_exclusion(h):rejected+=1;continue
         if before_year is not None:
@@ -1373,11 +1548,27 @@ def broadcast_import_stream(stream,filename,digest,pgn_module,folder='Oficial ·
             with c:
                 c.execute('CREATE TABLE IF NOT EXISTS broadcast_archives(name TEXT PRIMARY KEY, sha TEXT NOT NULL)')
                 c.execute('INSERT INTO broadcast_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET sha=excluded.sha',(filename,digest))
+                if resume_key:c.execute('DELETE FROM import_resume WHERE source=?',(resume_key,))
     return added,rejected
 
 def broadcast_check_stop(stop):
     if stop and stop.is_set():raise InterruptedError('Transferência interrompida')
 
+
+@contextmanager
+def archive_output(path,offset):
+    # A mirror may ignore Range and then fail before the previous offset.
+    # Keep the longer prefix for this immutable (digest-keyed) archive.
+    previous=path.stat().st_size if path.exists() else 0
+    if offset or not previous:
+        with path.open('ab' if offset else 'wb') as output:yield output
+        return
+    fresh=path.with_suffix('.restart')
+    try:
+        with fresh.open('wb') as output:yield output
+    finally:
+        if fresh.is_file() and fresh.stat().st_size>=previous:os.replace(fresh,path)
+        else:fresh.unlink(missing_ok=True)
 
 def broadcast_cached_download(name,digest,stop=None):
     import hashlib
@@ -1405,7 +1596,7 @@ def broadcast_cached_download(name,digest,stop=None):
     except urllib.error.HTTPError as exc:
         if not offset or exc.code!=416:raise
         broadcast_check_stop(stop)
-        path.unlink(missing_ok=True);offset=0;response=broadcast_request(name)
+        offset=0;response=broadcast_request(name)
     with response:
         broadcast_check_stop(stop)
         status=response.getcode()
@@ -1415,6 +1606,8 @@ def broadcast_cached_download(name,digest,stop=None):
             if not m or int(m[1])!=offset or int(m[2])+1!=int(m[3]) or not offset<int(m[3])<=limit:
                 raise ValueError('Faixa de download incompatível; arquivo parcial preservado')
             total=int(m[3])
+            if response.headers.get('Content-Length') and int(response.headers['Content-Length'])!=total-offset:
+                raise ValueError('Tamanho incompatível com a faixa mensal')
         elif status==200:
             offset=0
             length=response.headers.get('Content-Length')
@@ -1423,7 +1616,7 @@ def broadcast_cached_download(name,digest,stop=None):
                 if total>limit:raise ValueError('Arquivo mensal excede o limite')
         else:raise ValueError('Resposta inesperada do servidor')
         size=offset
-        with path.open('ab' if offset else 'wb') as out:
+        with archive_output(path,offset) as out:
             while True:
                 broadcast_check_stop(stop)
                 block=response.read(256*1024)
@@ -1434,6 +1627,7 @@ def broadcast_cached_download(name,digest,stop=None):
                 broadcast_progress(download_bytes=size,download_total=total)
     broadcast_check_stop(stop)
     if total and size!=total:raise ValueError('Download incompleto; progresso preservado')
+    if path.stat().st_size!=size:raise ValueError('Download incompleto. Parcial anterior preservado.')
     if checksum()!=digest:
         path.unlink(missing_ok=True);raise ValueError('SHA-256 incorreto: '+name)
     return path
@@ -1446,7 +1640,8 @@ def broadcast_import_file(name,digest,pgn_module,stop=None,progress=None):
     with path.open('rb') as temp:
         with zstandard.ZstdDecompressor().stream_reader(temp,read_across_frames=True) as binary:
             with io.TextIOWrapper(binary,encoding='utf-8-sig',errors='strict') as stream:
-                result=broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE,stop=stop,progress=progress)
+                result=broadcast_import_stream(stream,name,digest,pgn_module,attribution=RECENT_SOURCE,stop=stop,progress=progress,
+                                               resume_key="monthly-v1:"+name+":"+digest)
     path.unlink(missing_ok=True)
     return result
 
@@ -1665,7 +1860,10 @@ def historic_status():
         c.execute('CREATE TABLE IF NOT EXISTS historic_archives(name TEXT PRIMARY KEY, digest TEXT NOT NULL)')
         result['complete']=bool(c.execute('SELECT 1 FROM historic_archives WHERE name=?',(HIST_IMPORT_KEY,)).fetchone())
         result['needs_recheck']=not result['complete'] and bool(c.execute("SELECT 1 FROM historic_archives WHERE name='figshare-4276523-v1'").fetchone())
-        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(HIST_FOLDER,)).fetchone()[0]
+        result['games']=library_count(c,HIST_FOLDER)
+        import_resume_schema(c)
+        result['resumable_records']=c.execute('SELECT COALESCE(SUM(seen),0) FROM import_resume WHERE source GLOB ?',
+            (HIST_IMPORT_KEY+':90bed9e33640e7eab354a40dfd1eddb8:*',)).fetchone()[0]
     return result
 
 def historic_download(meta,dest):
@@ -1685,7 +1883,7 @@ def historic_download(meta,dest):
     offset=temp.stat().st_size if temp.exists() else 0
     if offset==expected and verified(temp):
         os.replace(temp,dest);return
-    if offset>=expected:offset=0
+    if offset>=expected:temp.unlink();offset=0
     library_require_space(expected-offset,minimum=max(10*1024**3,expected*2))
     historic_progress(bytes=offset,total_bytes=expected)
     if HIST_STOP.is_set():raise InterruptedError('Download pausado')
@@ -1703,7 +1901,9 @@ def historic_download(meta,dest):
         elif code==200:offset=0
         else:raise ValueError('Resposta histórica inesperada')
         size=offset
-        with temp.open('ab' if offset else 'wb') as out:
+        if response.headers.get('Content-Length') and int(response.headers['Content-Length'])!=expected-offset:
+            raise ValueError('Tamanho incompatível com a faixa histórica')
+        with archive_output(temp,offset) as out:
             for block in iter(lambda:response.read(1024*1024),b''):
                 if HIST_STOP.is_set():raise InterruptedError('Download pausado; bytes preservados')
                 size+=len(block)
@@ -1756,7 +1956,7 @@ def import_archive_member(stream,parser,totals,progress,**options):
     broadcast_import_stream(stream,None,None,parser,progress=report,**options)
 
 
-def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None,before_year=2020):
+def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,HIST_LICENSE),stop=None,progress=None,before_year=2020,resume_prefix=None):
     import zipfile
     totals=[0,0,0]
     with zipfile.ZipFile(path) as archive:
@@ -1768,7 +1968,8 @@ def historic_import_zip(path,parser,folder=HIST_FOLDER,attribution=(HIST_SOURCE,
             # No extraction to filesystem; PGN is streamed from the archive.
             with archive.open(item) as binary,io.TextIOWrapper(binary,encoding='utf-8-sig',errors='replace') as stream:
                 import_archive_member(stream,parser,totals,progress,folder=folder,
-                                      before_year=before_year,attribution=attribution,stop=stop)
+                                      before_year=before_year,attribution=attribution,stop=stop,
+                                      resume_key=f'{resume_prefix}:{item.header_offset}:{item.CRC}' if resume_prefix else None)
     return totals[1],totals[2]
 
 
@@ -1803,7 +2004,7 @@ LUMBRA_CHUNK=4*1024**2
 def lumbra_status():
     with LUMBRA_LOCK:result=dict(LUMBRA_STATE)
     with closing(game_library_conn()) as c:
-        result['games']=c.execute('SELECT COUNT(*) FROM games WHERE folder=?',(LUMBRA_FOLDER,)).fetchone()[0]
+        result['games']=library_count(c,LUMBRA_FOLDER)
     result['seven_zip_available']=bool(lumbra_7z_binary())
     return result
 
@@ -1979,7 +2180,8 @@ def historic_run(use_pack=False):
             examined=seen
             historic_progress(seen=seen,added=added,rejected=rejected)
             if shutil.disk_usage(DATA).free<512*1024**2:raise ValueError('Espaço em disco insuficiente; importação interrompida com segurança')
-        added,rejected=historic_import_zip(dest,parser,stop=HIST_STOP,progress=progress)
+        prefix=HIST_IMPORT_KEY+':'+meta['md5']
+        added,rejected=historic_import_zip(dest,parser,stop=HIST_STOP,progress=progress,resume_prefix=prefix)
         if HIST_STOP.is_set():raise InterruptedError('Importação pausada')
         if not added and examined<=rejected:
             raise ValueError('Nenhuma partida histórica válida foi lida. ZIP preservado para nova verificação.')
@@ -1988,6 +2190,8 @@ def historic_run(use_pack=False):
                 if not c.execute('SELECT 1 FROM games WHERE folder=? LIMIT 1',(HIST_FOLDER,)).fetchone():
                     raise ValueError('Nenhuma partida histórica válida foi encontrada. ZIP preservado para nova verificação.')
                 c.execute('INSERT INTO historic_archives VALUES(?,?) ON CONFLICT(name) DO UPDATE SET digest=excluded.digest',(HIST_IMPORT_KEY,meta['md5']))
+                import_resume_schema(c)
+                c.execute('DELETE FROM import_resume WHERE source GLOB ?',(prefix+':*',))
         dest.unlink(missing_ok=True)
         historic_progress(phase='done',added=added,rejected=rejected,message='Acervo Figshare importado; partidas inválidas e duplicadas não foram adicionadas.')
     except InterruptedError as exc:historic_progress(phase='paused',message=str(exc))
@@ -2360,15 +2564,23 @@ def catalogue_status():
         c.execute('BEGIN')
         # A failed parse leaves a processing marker. It is not usable metadata
         # and has no board positions. Use the signature index for those markers.
-        invalid=c.execute("SELECT COUNT(*),COUNT(i.game_id) FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN catalogue_indexed i ON i.game_id=m.game_id WHERE m.signature GLOB 'invalid:*' AND g.folder IN "+CAT_SQL).fetchone()
-        metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta m JOIN games g ON g.id=m.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
-        indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed i JOIN games g ON g.id=i.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
+        invalid=c.execute("SELECT COUNT(*),COUNT(i.game_id) FROM catalogue_meta m CROSS JOIN games g ON g.id=m.game_id LEFT JOIN catalogue_indexed i ON i.game_id=m.game_id WHERE m.signature GLOB 'invalid:*' AND g.folder IN "+CAT_SQL).fetchone()
+        metadata=c.execute('SELECT COUNT(*) FROM catalogue_meta m CROSS JOIN games g ON g.id=m.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
+        indexed=c.execute('SELECT COUNT(*) FROM catalogue_indexed i CROSS JOIN games g ON g.id=i.game_id WHERE g.folder IN '+CAT_SQL).fetchone()[0]
         d.update(metadata=metadata-invalid[0],indexed=indexed-invalid[1],invalid=invalid[0],positions=enabled,free=shutil.disk_usage(DATA).free)
-        d['sources']=[dict(r) for r in c.execute("""SELECT folder,COUNT(*) games,
-            MIN(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) first,
-            MAX(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) last,
-            SUM(date NOT GLOB '[1-9][0-9][0-9][0-9]*') undated
-            FROM games WHERE folder IN """+CAT_SQL+' GROUP BY folder ORDER BY folder')]
+        if has_source_index(c):
+            d['sources']=[dict(r) for r in c.execute('SELECT * FROM library_sources WHERE folder IN '+CAT_SQL+' ORDER BY folder')]
+            for row in d['sources']:
+                for key,direction in [('first','ASC'),('last','DESC')]:
+                    sql='SELECT date FROM games WHERE folder=? AND date GLOB '+VALID_YEAR_GLOB+' ORDER BY date '+direction+' LIMIT 1'
+                    date=c.execute(sql,(row['folder'],)).fetchone() if row['games']>row['undated'] else None
+                    row[key]=date[0] if date else None
+        else:
+            d['sources']=[dict(r) for r in c.execute("""SELECT folder,COUNT(*) games,
+                MIN(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) first,
+                MAX(CASE WHEN date GLOB '[1-9][0-9][0-9][0-9]*' THEN date END) last,
+                SUM(date NOT GLOB '[1-9][0-9][0-9][0-9]*') undated
+                FROM games WHERE folder IN """+CAT_SQL+' GROUP BY folder ORDER BY folder')]
         d['total']=sum(row['games'] for row in d['sources'])
     return d
 
@@ -2385,7 +2597,7 @@ def catalogue_batch(parser,positions=False,limit=100):
     target='catalogue_indexed' if positions else 'catalogue_meta'
     with closing(game_library_conn()) as c:
         catalogue_schema(c)
-        rows=c.execute('SELECT g.id,g.white,g.black,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
+        rows=c.execute('SELECT g.id,g.white,g.black,full_pgn(g.id,g.pgn) pgn FROM games g NOT INDEXED WHERE g.folder IN '+CAT_SQL+' AND g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
         if not rows:rows=c.execute('SELECT g.id,g.white,g.black,full_pgn(g.id,g.pgn) pgn FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id) ORDER BY g.id LIMIT ?',(limit,)).fetchall()
     if not rows:return 0
     meta=[];keys=[];done=[]
@@ -2447,9 +2659,18 @@ def library_search_indexes(c):
     c.execute('CREATE INDEX IF NOT EXISTS games_folder_date ON games(folder,date DESC,id DESC)')
     c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
     c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
+    library_source_index(c)
+
+def catalogue_pending(c,target,check_gaps):
+    # New rows are cheap to locate. Audit old gaps on startup and periodically.
+    scoped=' AND g.folder IN '+CAT_SQL if target!='catalogue_pace' else ''
+    if c.execute('SELECT 1 FROM games g NOT INDEXED WHERE g.id>COALESCE((SELECT MAX(game_id) FROM '+target+'),0)'+scoped+' LIMIT 1').fetchone():
+        return True
+    return check_gaps and bool(c.execute('SELECT 1 FROM games g WHERE NOT EXISTS(SELECT 1 FROM '+target+' t WHERE t.game_id=g.id)'+scoped+' LIMIT 1').fetchone())
 
 def catalogue_loop():
     indexed_path=None
+    next_check={}
     while True:
         CAT_WAKE.clear()
         try:
@@ -2461,17 +2682,21 @@ def catalogue_loop():
                     indexed_path=game_library_path()
                 catalogue_schema(c)
                 library_fide_schema(c)
-                pending=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_meta m WHERE m.game_id=g.id) LIMIT 1').fetchone()
-                identities=c.execute('SELECT 1 FROM games g WHERE g.folder IN '+CAT_SQL+' AND NOT EXISTS(SELECT 1 FROM catalogue_fide f WHERE f.game_id=g.id) LIMIT 1').fetchone()
                 library_pace_schema(c)
-                pace_pending=c.execute('SELECT 1 FROM games g WHERE NOT EXISTS(SELECT 1 FROM catalogue_pace t WHERE t.game_id=g.id) LIMIT 1').fetchone()
-            enabled=catalogue_enabled()
-            if pending or enabled or identities or pace_pending:
+                targets=['catalogue_meta','catalogue_fide','catalogue_pace']
+                if catalogue_enabled():targets.append('catalogue_indexed')
+                pending=set()
+                for target in targets:
+                    audit=time.monotonic()>=next_check.get(target,0)
+                    if catalogue_pending(c,target,audit):
+                        pending.add(target)
+                    elif audit:next_check[target]=time.monotonic()+600
+            if pending:
                 parser=broadcast_parser()
-                n=catalogue_batch(parser,False) if pending else 0
-                p=catalogue_batch(parser,True,25) if enabled else 0
-                n+=library_fide_batch(parser) if identities else 0
-                n+=library_pace_batch(parser) if pace_pending else 0
+                n=catalogue_batch(parser,False) if 'catalogue_meta' in pending else 0
+                p=catalogue_batch(parser,True,25) if 'catalogue_indexed' in pending else 0
+                n+=library_fide_batch(parser) if 'catalogue_fide' in pending else 0
+                n+=library_pace_batch(parser) if 'catalogue_pace' in pending else 0
             else:n=p=0
             n+=catalogue_share_moves_batch()
             with CAT_LOCK:CAT_STATE.update(phase='running' if n or p else 'idle',message='Atualizando índices em lotes.' if n or p else 'Índices atualizados até as partidas disponíveis.')
@@ -2859,6 +3084,35 @@ def library_move_status():
         path=DATA/'library-move.json'
         return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {'phase':'idle'}
 
+def library_move_capacity(parent):
+    source=game_library_path()
+    if not source.is_file():raise ValueError('Banco de origem indisponível')
+    with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True)) as c:
+        validate_library_location(c,{})
+        size=c.execute('PRAGMA page_count').fetchone()[0]*c.execute('PRAGMA page_size').fetchone()[0]
+    if shutil.disk_usage(parent).free<size+max(512*1024**2,library_reserve()*GIB):
+        raise ValueError('Espaço insuficiente no destino para a biblioteca e a reserva livre')
+    return size
+
+def verify_library_copy(source,output):
+    if output.execute('PRAGMA quick_check').fetchall()!=[('ok',)] or output.execute('PRAGMA foreign_key_check').fetchone():
+        raise ValueError('Cópia não passou na verificação SQLite')
+    tables={r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    counts={}
+    links={'official_studies','catalogue_analyses','catalogue_checkpoints','catalogue_collections','game_shared_pgn'}
+    for table in sorted(tables.intersection(links|{'games','catalogue_settings','catalogue_watch','import_resume','broadcast_archives','historic_archives'})):
+        sql='SELECT count(*) FROM '+table
+        counts[table]=source.execute(sql).fetchone()[0]
+        if output.execute(sql).fetchone()[0]!=counts[table]:raise ValueError('Contagem divergente em '+table)
+        if table in links and output.execute('SELECT 1 FROM '+table+' t LEFT JOIN games g ON g.id=t.game_id WHERE g.id IS NULL LIMIT 1').fetchone():
+            raise ValueError('Referência sem partida em '+table)
+    if output.execute("""SELECT 1 FROM games g LEFT JOIN game_shared_pgn r ON r.game_id=g.id
+        LEFT JOIN game_shared_moves b ON b.key=r.key WHERE g.pgn='CAISSA_SHARED_PGN_V1' AND b.key IS NULL LIMIT 1""").fetchone():
+        raise ValueError('PGN compartilhado ausente. Transferência cancelada.')
+    if has_source_index(output) and library_count(output)!=counts['games']:
+        raise ValueError('Contagem de partidas por fonte inconsistente')
+    return counts
+
 def library_move_request(body):
     import uuid
     if not isinstance(body,dict) or body.get('confirm') is not True:raise ValueError('Confirme a transferência')
@@ -2871,7 +3125,8 @@ def library_move_request(body):
         if not isinstance(raw,str) or not raw.strip() or len(raw)>1000:raise ValueError('Informe uma pasta existente')
         parent=Path(raw.strip())
         if not parent.is_absolute() or not parent.is_dir():raise ValueError('Informe uma pasta absoluta existente')
-        state={'phase':'pending','directory':str(parent.resolve()),'request':uuid.uuid4().hex}
+        size=library_move_capacity(parent)
+        state={'phase':'pending','directory':str(parent.resolve()),'request':uuid.uuid4().hex,'bytes':size}
         library_write_json(config,state)
         return state
 
@@ -2888,20 +3143,28 @@ def apply_library_move():
             state.update(phase='done',path=str(game_library_path()))
         else:
             if not parent.is_absolute() or not parent.is_dir():raise ValueError('Disco de destino indisponível')
+            previous=json.loads(pointer.read_text(encoding='utf-8')) if pointer.exists() else None
+            state['bytes']=library_move_capacity(parent)
             with closing(game_library_conn()) as source:
-                size=source.execute('PRAGMA page_count').fetchone()[0]*source.execute('PRAGMA page_size').fetchone()[0]
-                if shutil.disk_usage(parent).free<size+512*1024**2:raise ValueError('Espaço insuficiente no destino')
+                source.execute('BEGIN')
                 staging=Path(tempfile.mkdtemp(prefix='CAISSA-migracao-',dir=parent))
                 target=staging/'games.sqlite'
                 with closing(sqlite3.connect(target)) as output:
                     source.backup(output,pages=256,sleep=.05)
                     output.execute('PRAGMA journal_mode=DELETE')
-                    if output.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise ValueError('Cópia não passou na verificação SQLite')
+                    state['verified']=verify_library_copy(source,output)
+                    with output:
+                        output.execute('CREATE TABLE IF NOT EXISTS library_identity(id INTEGER PRIMARY KEY CHECK(id=1),value TEXT NOT NULL)')
+                        output.execute('INSERT OR REPLACE INTO library_identity VALUES(1,?)',(state['request'],))
             final=parent/('CAISSA-ativa-'+staging.name.rsplit('-',1)[-1])
             staging.rename(final);target=final/'games.sqlite'
-            library_write_json(pointer,{'path':str(target),'request':state['request']})
-            load_library_location()
-            state.update(phase='done',path=str(target),message='Biblioteca transferida; original preservado.')
+            library_write_json(pointer,{'path':str(target),'request':state['request'],'identity':state['request']})
+            try:load_library_location()
+            except Exception:
+                if previous is not None:library_write_json(pointer,previous)
+                else:pointer.unlink(missing_ok=True)
+                raise
+            state.update(phase='done',path=str(target),message='Biblioteca conferida e transferida. Original preservado.')
     except Exception as exc:
         state.update(phase='error',message=str(exc))
     with LIBRARY_MOVE_LOCK:library_write_json(config,state)
@@ -2997,7 +3260,7 @@ def catalogue_restore(body):
             c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
             ids={}
             for digest,row in prepared.items():
-                before=c.total_changes;c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(digest,*row));restored['games']+=c.total_changes-before
+                restored['games']+=c.execute('INSERT OR IGNORE INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)',(digest,*row)).rowcount
                 g=c.execute('SELECT id,folder,full_pgn(id,pgn) pgn FROM games WHERE digest=?',(digest,)).fetchone()
                 if g and g['folder']==row[0] and g['pgn']==row[-1]:ids[digest]=g['id']
             for x in d.get('studies',[]):

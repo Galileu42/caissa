@@ -343,6 +343,9 @@ class BroadcastTests(unittest.TestCase):
         with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data[:50],200,{})):
             with self.assertRaises(ValueError):server.historic_download(meta,other)
         self.assertEqual(part.read_bytes(),data[:50])
+        with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data[:10],200,{})):
+            with self.assertRaises(ValueError):server.historic_download(meta,other)
+        self.assertEqual(part.read_bytes(),data[:50])
         with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data,200,{})):
             server.historic_download(meta,other)
         self.assertEqual(other.read_bytes(),data)
@@ -960,6 +963,162 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.library_query({})['total'],1)
             self.assertEqual(server.game_library_path(),Path(result['path']))
             self.assertEqual(server.apply_library_move()['phase'],'done')
+
+    def test_resume_skips_committed_games_and_rolls_back_cursor_with_batch(self):
+        import threading
+        from contextlib import closing
+        from types import SimpleNamespace
+        from sqlite3 import IntegrityError
+        from unittest.mock import Mock
+        stop=threading.Event()
+        records='\n\n'.join(PGN.replace('Alice',str(i)) for i in range(101))
+        key='monthly-v1:'+NAME+':'+'a'*64
+        def read(stream):
+            g=chess.pgn.read_game(stream)
+            if g and g.headers['White']=='99':stop.set()
+            return g
+        options=dict(filename=NAME,digest='a'*64,resume_key=key)
+        parser=SimpleNamespace(read_game=read,StringExporter=chess.pgn.StringExporter)
+        with self.assertRaises(InterruptedError):
+            server.broadcast_import_stream(io.StringIO(records),pgn_module=parser,stop=stop,**options)
+        with closing(server.game_library_conn()) as c:
+            self.assertEqual(c.execute('SELECT seen FROM import_resume').fetchone()[0],100)
+            c.execute("CREATE TRIGGER fail_import BEFORE INSERT ON import_resume BEGIN SELECT RAISE(ABORT,'fixture'); END")
+        with self.assertRaises(IntegrityError):
+            server.broadcast_import_stream(io.StringIO(records),pgn_module=chess.pgn,**options)
+        with closing(server.game_library_conn()) as c:
+            self.assertEqual(server.library_count(c),100)
+            self.assertEqual(c.execute('SELECT seen FROM import_resume').fetchone()[0],100)
+            c.execute('DROP TRIGGER fail_import')
+        parser.read_game=Mock(wraps=chess.pgn.read_game)
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(records),pgn_module=parser,**options),(1,0))
+        self.assertEqual(parser.read_game.call_count,2)  # remaining PGN and EOF
+        with closing(server.game_library_conn()) as c:
+            self.assertEqual(server.library_count(c),101)
+            self.assertIsNone(c.execute('SELECT * FROM import_resume').fetchone())
+            self.assertEqual(c.execute('SELECT sha FROM broadcast_archives').fetchone()[0],'a'*64)
+
+    def test_figshare_resume_uses_member_identity_and_counts_rejections(self):
+        from types import SimpleNamespace
+        from threading import Event
+        from zipfile import ZipFile
+        path=Path(self.temp.name)/'fixture.zip'
+        first=PGN.replace('2026.','2000.')
+        second=first.replace('Alice','Carlos')
+        with ZipFile(path,'w') as z:
+            z.writestr('one.pgn',PGN+'\n\n'+first)
+            z.writestr('two.pgn',second)
+        stop=Event()
+        def report(n,added,rejected):
+            if n==2:stop.set()
+        with self.assertRaises(InterruptedError):
+            server.historic_import_zip(path,chess.pgn,stop=stop,progress=report,resume_prefix='zip-a')
+        parsed=[]
+        def read(stream):
+            g=chess.pgn.read_game(stream)
+            if g:parsed.append(g.headers['White'])
+            return g
+        parser=SimpleNamespace(read_game=read,StringExporter=chess.pgn.StringExporter)
+        self.assertEqual(server.historic_import_zip(path,parser,resume_prefix='zip-a'),(1,1))
+        self.assertEqual(parsed,['Carlos'])
+        parsed.clear()
+        self.assertEqual(server.historic_import_zip(path,parser,resume_prefix='zip-b'),(0,1))
+        self.assertEqual(parsed,['Alice','Alice','Carlos'])
+
+    def test_indexed_totals_scope_pagination_and_grouping(self):
+        from contextlib import closing
+        with closing(server.game_library_conn()) as c:server.library_search_indexes(c)
+        own={'folder':'Anotações','games':[{'pgn':PGN,'white':'Alice','date':'2030.01.01'}]}
+        self.assertEqual(server.library_insert(own),dict(added=1,total=1))
+        self.assertEqual(server.library_insert(own),dict(added=0,total=1))
+        for folder in server.CAT_FOLDERS[:3]:
+            pgn=PGN.replace('Fixture',folder)
+            self.assertEqual(server.broadcast_import_stream(io.StringIO(pgn),None,None,chess.pgn,folder),(1,0))
+        q={'catalogue':['1'],'sort':['recent'],'limit':['1']}
+        ids=[server.library_query({**q,'offset':[str(i)]})['rows'][0]['id'] for i in range(3)]
+        self.assertEqual(ids,[4,3,2])
+        self.assertEqual(server.library_query({**q,'sort':['oldest']})['rows'][0]['id'],2)
+        self.assertEqual(server.library_query(q)['total'],3)
+        self.assertEqual(server.library_query({})['total'],4)
+        self.assertNotIn('Anotações',server.library_query(q)['folders'])
+        self.assertEqual(server.catalogue_batch(chess.pgn),3)
+        server.official_study_write({'id':3,'pgn':PGN})
+        grouped=server.library_query({**q,'distinct':['1']})
+        self.assertEqual((grouped['total'],grouped['rows'][0]['id'],grouped['rows'][0]['duplicate_count']),(1,3,3))
+        with closing(server.game_library_conn()) as c:
+            self.assertFalse(server.catalogue_pending(c,'catalogue_meta',True))
+            c.execute('DELETE FROM catalogue_meta WHERE game_id=2')
+            self.assertTrue(server.catalogue_pending(c,'catalogue_meta',True))
+            c.rollback()
+            c.execute('DELETE FROM games WHERE id=2')
+            self.assertEqual(server.library_count(c,scoped=True),2)
+            c.rollback()
+            with c:c.execute("UPDATE games SET date='????.??.??' WHERE id=2")
+        self.assertEqual(server.library_query({**q,'distinct':['1']})['total'],2)
+        status=server.catalogue_status()
+        self.assertEqual(status['total'],3)
+        self.assertEqual(sum(x['undated'] for x in status['sources']),1)
+        self.assertIsNone(next(x['first'] for x in status['sources'] if x['undated']))
+
+    def test_move_preserves_analysis_and_rejects_wrong_disk(self):
+        import shutil,sqlite3
+        from contextlib import closing
+        root=Path(self.temp.name)
+        dest=root/'other';dest.mkdir()
+        state={'rating':1540,'history':[],'preferences':{'theme':'Medieval HD'}}
+        scores=[{'lines':[{'type':'cp','score':8,'depth':17,'pv':[]}]} for _ in range(5)]
+        note=PGN.replace('1. e4','1. e4 {centro}')
+        with patch.object(server,'PROFILE',root/'profile.sqlite'),patch.object(server,'GAME_LIBRARY_OVERRIDE',None),patch.object(server,'catalogue_analysis_identity',return_value='engine-one'):
+            server.profile_write({'revision':0,'state':state})
+            server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+            server.official_study_write({'id':1,'pgn':note})
+            server.catalogue_collection({'id':1,'name':'Estudar','add':True})
+            server.catalogue_analysis_save({'id':1,'scores':scores})
+            server.catalogue_checkpoint_save({'id':1,'depth':17,'scores':scores[:2]})
+            with closing(server.game_library_conn()) as c:server.library_search_indexes(c)
+            body={'directory':str(dest),'confirm':True}
+            with patch.object(server.shutil,'disk_usage',return_value=shutil._ntuple_diskusage(1,1,0)):
+                with self.assertRaises(ValueError):server.library_move_request(body)
+            server.library_move_request(body)
+            result=server.apply_library_move()
+            self.assertEqual(result['phase'],'done',result)
+            self.assertEqual(result['verified']['catalogue_analyses'],1)
+            target=Path(result['path'])
+            detached=target.with_name('detached.sqlite')
+            target.rename(detached)
+            with self.assertRaises(ValueError):server.load_library_location()
+            with self.assertRaises(sqlite3.OperationalError):server.game_library_conn()
+            self.assertFalse(target.exists())
+            shutil.copyfile(root/'games.sqlite',target)
+            with self.assertRaises(ValueError):server.load_library_location()
+            with self.assertRaises(ValueError):server.game_library_conn()
+            target.unlink()
+            detached.rename(target)
+            server.load_library_location()
+            self.assertEqual(server.profile_read()['state'],state)
+            self.assertEqual(server.official_study_read(1)['pgn'],note)
+            self.assertEqual(server.catalogue_analysis_read(1)['scores'],scores)
+            self.assertEqual(server.catalogue_checkpoint_read(1)['scores'],scores[:2])
+            self.assertEqual(server.library_query({'collection':['Estudar']})['total'],1)
+            pointer=root/'library-location.json'
+            prior=pointer.read_bytes()
+            server.library_move_request(body)
+            with patch.object(server,'load_library_location',side_effect=OSError('disconnect')):
+                self.assertEqual(server.apply_library_move()['phase'],'error')
+            self.assertEqual(pointer.read_bytes(),prior)
+            server.load_library_location()
+            self.assertEqual(server.game_library_path(),target)
+
+    def test_move_refuses_missing_shared_pgn(self):
+        from contextlib import closing
+        root=Path(self.temp.name)
+        server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
+        with closing(server.game_library_conn()) as c:
+            with c:c.execute("UPDATE games SET pgn='CAISSA_SHARED_PGN_V1'")
+        server.library_move_request({'directory':str(root),'confirm':True})
+        self.assertEqual(server.apply_library_move()['phase'],'error')
+        self.assertFalse((root/'library-location.json').exists())
+        self.assertTrue((root/'games.sqlite').exists())
 
     def test_tablebase_fallback(self):
         with patch.object(server,'study_tablebase',side_effect=[ValueError('missing'),{'source':'online'}]) as probe:

@@ -2,6 +2,13 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.13
+
+- Os arquivos mensais do Lichess e o ZIP histórico do Figshare retomam a importação a partir do último lote confirmado. Depois de uma interrupção, retome a fila ou escolha **Retomar importação** no histórico. O Caissa confere o arquivo e volta a descompactá-lo até o ponto salvo.
+- A base de exercícios pode continuar downloads parciais quando a fonte confirma o tamanho e a versão. O arquivo completo é conferido antes de ser reutilizado.
+- A lista de partidas busca os IDs da página antes de carregar os detalhes. Contadores por pasta e um índice de assinaturas repetidas são construídos em segundo plano na primeira abertura. [Veja os testes com dados reais e sintéticos](https://github.com/Galileu42/caissa/blob/v1.50.13/docs/BENCHMARK_1.50.13.md).
+- Em **Partidas → Baixar partidas → Armazenamento e HD externo**, escolha uma pasta existente e clique em **Usar outro disco na próxima abertura**. Feche o Caissa e reabra pelo iniciador. Mantenha o HD conectado. A transferência confere o banco, preserva a origem e mantém perfil, preferências e exercícios no computador. Se o disco faltar ou for trocado, reconecte o original no mesmo caminho.
+
 ## Versão 1.50.12
 
 - O leitor do Figshare mantém cabeçalhos, lances e resultados juntos mesmo quando o PGN original contém linhas vazias extras. Uma importação vazia não aparece como concluída.

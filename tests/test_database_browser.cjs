@@ -21,6 +21,9 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   assert.equal(personal.ok,true);
   browser=await chromium.launch({headless:true});const page=await browser.newPage({viewport:{width:1366,height:768}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
   await page.route('**/api/update/check',r=>r.fulfill({json:{configured:false,available:false}}));
+  await page.route('**/api/broadcast/historic/status',r=>r.fulfill({json:{
+   phase:'paused',games:87,complete:false,resumable_records:100,message:'Importação pausada'
+  }}));
   await page.goto(base);
   await page.locator('nav [data-nav=database]').click();
   await page.locator('#db-pane-games').waitFor();
@@ -113,6 +116,8 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
     assert.ok(await page.locator('#content').evaluate(e=>e.scrollWidth<=e.clientWidth+2),tab+' content overflows at '+size.width);
    }
   }
+  await page.waitForFunction(()=>document.querySelector('#histStart')?.textContent==='Retomar importação');
+  assert.match(await page.locator('#histStatus').textContent(),/após 100 registros/);
   await page.locator('[data-db-tab=positions]').click();
   await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();assert.match(await page.locator('#dbPosition').inputValue(),/4P3/);await page.locator('#dbEditUndo').click();assert.match(await page.locator('#dbPosition').inputValue(),/PPPPPPPP/);await page.locator('#dbEditBoard [aria-label=e2]').click();await page.locator('#dbEditBoard [aria-label=e4]').click();
   await page.locator('#db-pane-positions summary').filter({hasText:'Torneio, ano e rodada'}).click();
