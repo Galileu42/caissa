@@ -64,6 +64,12 @@ await page.locator('nav [data-nav=train]').click();await page.locator('#analyze'
  await page.locator('.home-study > summary').click();
  await page.locator('#coachOverview').waitFor({state:'visible'});
  assert.equal(await page.locator('#coachOverview .coach-metric').count(),3);
+ await page.locator('#coachOverview .coach-structure summary').click();
+ await page.locator('#coachOverview [data-plan-action=review]').click();
+ await page.locator('#page-review').waitFor({state:'visible'});
+ await page.evaluate(()=>showPage('home'));
+ await page.locator('#coachOverview .coach-structure summary').click();
+ await page.locator('#coachOverview [data-plan-action=mixed]').waitFor({state:'visible'});
  await page.setViewportSize({width:390,height:844});
  assert.equal(await page.locator('#coachOverview').evaluate(e=>e.scrollWidth<=e.clientWidth+2),true);
  await page.setViewportSize({width:1280,height:900});

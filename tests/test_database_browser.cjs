@@ -155,6 +155,16 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#reviewRun').click();
   await page.locator('#reviewStatus').filter({hasText:'4 lances classificados'}).waitFor();
   assert.equal(await page.locator('#reviewPly').textContent(),'1 / 4');
+  await page.locator('#reviewCoach .review-provisional').filter({hasText:'profundidade 14'}).waitFor();
+  const kinds=await page.evaluate(()=>{
+   const original=reviewScores,rows=reviewRows;
+   try{
+    reviewScores=[0,600,100].map(score=>({lines:[{type:'cp',score,depth:18,pv:[]}]}));
+    reviewRows=[];rebuildReviewRows();
+    return reviewRows.map(x=>x.kind);
+   }finally{reviewScores=original;reviewRows=rows}
+  });
+  assert.deepEqual(kinds,['blunder','miss']);
   const detail=page.getByLabel('Detalhamento do treinador');
   assert.equal(await detail.inputValue(),'auto');
   await detail.selectOption('deep');

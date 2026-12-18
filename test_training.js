@@ -193,3 +193,38 @@ function TrainingForPositionTest(){return require('./training.js')}
  assert.equal(T.detailedCoach('deep',1100),true);
  console.log('Contraste entre linhas legais e detalhamento por rating tático OK');
 }
+
+{
+ // Legal final combination of the Opera Game. Scores are controlled fixtures.
+ const pos=C.parse('4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16');
+ const move='b3b8',best={depth:18,type:'mate',score:2,pv:[move,'d7b8','d1d8']};
+ const other={depth:18,type:'cp',score:0,pv:['b3b7']};
+ const reply={depth:18,type:'mate',score:-1,pv:['d7b8','d1d8']};
+ const classify=(a,b,c)=>T.reviewClassification(a,c,move,T.reviewEvidence(C,pos,move,[a,b],c));
+ assert.equal(classify(best,other,reply).kind,'brilliant');
+ assert.equal(classify(best,{...other,score:1000},reply).kind,'best');
+ assert.equal(classify(best,other,{...reply,pv:['d7b8','d1d7']}).kind,'great');
+ assert.equal(classify(best,other,{...reply,pv:['d7b8']}).kind,'great');
+ assert.equal(classify(best,other,{...reply,score:1}).kind,'best');
+ assert.equal(classify(best,{...other,depth:12},reply).kind,'best');
+ assert.equal(classify(best,other,{...reply,depth:10}).kind,'best');
+ assert.equal(classify(best,other,{...reply,depth:10}).provisional,true);
+ assert.equal(T.reviewClassification(best,reply,move,{brilliant:true,great:true,forced:true}).kind,'best');
+ // The reply takes a different piece. A rook loss alone cannot justify a sacrifice.
+ const different=C.parse('4k3/8/8/8/8/8/r7/R3K2R w K - 0 1');
+ const a={type:'cp',score:240,depth:18,pv:['h1h2','a2a1']};
+ const b={type:'cp',score:-240,depth:18,pv:['a2a1','e1d2','a1a2']};
+ assert.equal(C.move(C.move(different,'h1h2'),'a2a1').b[C.idx('a1')],'r');
+ const evidence=T.reviewEvidence(C,different,'h1h2',[a,{...other,pv:['e1d1']}],b);
+ assert.equal(evidence.great,true);assert.equal(evidence.brilliant,false);
+ assert.equal(T.reviewEvaluation({t:-1},{type:'mate',score:0}),'1–0 · mate');
+ assert.equal(T.reviewEvaluation({t:1},{type:'mate',score:0}),'0–1 · mate');
+ assert.equal(T.reviewEvaluation({t:-1},{type:'mate',score:3}),'−M3');
+ assert.equal(T.reviewEvaluation({t:-1},{type:'cp',score:-80}),'+0.80');
+ const history=[{puzzle:{id:'old',themes:'fork'},time:new Date(now).toISOString(),ok:false}];
+ assert.deepEqual(T.adaptiveCoachPlan([],60,now).plan.map(x=>x.action),['mixed','endgame','review']);
+ assert.equal(T.adaptiveCoachPlan(history,60,now).plan[1].action,'errors');
+ history.push({...history[0],ok:true,rated:false});
+ assert.equal(T.adaptiveCoachPlan(history,60,now).plan[1].action,'endgame');
+ console.log('Sacrifices, forced lines, mate perspective and plan actions OK');
+}

@@ -35,11 +35,46 @@ function estimate(history,theme=null){
 // Independent review model: approximate expected score, not Chess.com's proprietary calibration.
 const reviewClasses={brilliant:['!!','Brilhante','#26a69a'],great:['!','Ótimo','#5c8bb0'],best:['★','Melhor','#81b64c'],excellent:['✓','Excelente','#81b64c'],good:['✓','Bom','#95b776'],book:['▤','Livro','#a88865'],inaccuracy:['?!','Imprecisão','#e9b63f'],mistake:['?','Erro','#e69135'],miss:['✕','Oportunidade perdida','#e56b70'],blunder:['??','Erro grave','#ca3431']};
 function expectedScore(line){if(!line||!Number.isFinite(line.score))throw Error('Avaliação indisponível');if(line.type==='mate')return line.score>0?1:0;if(Array.isArray(line.wdl)&&line.wdl.length===3&&line.wdl.every(x=>Number.isFinite(x)&&x>=0)&&line.wdl.reduce((a,b)=>a+b,0)===1000)return (line.wdl[0]+line.wdl[1]/2)/1000;return 1/(1+Math.exp(-.00368208*line.score))}
+// Conservative heuristics for annotations, not a guarantee of engine accuracy.
+function reviewEvidence(C,pos,uci,lines,after){
+ const before=lines[0],legal=C.legal(pos),move=legal.find(m=>C.key(m)===uci);
+ const playedLine=lines.find(x=>x.depth===before.depth&&x.pv?.[0]===uci)||null;
+ const result={forced:legal.length===1,playedLine,great:false,brilliant:false};
+ const depth=Math.min(before.depth||0,after.depth||0);
+ if(!move||result.forced||depth<14||lines.length<2||before.pv?.[0]!==uci)return result;
+ const score=expectedScore(before),replyScore=1-expectedScore(after);
+ if(score<.4||replyScore<score-.05||!lines.slice(1).every(x=>x.depth===before.depth&&
+   legal.some(m=>C.key(m)===x.pv?.[0])&&score-expectedScore(x)>=.15))return result;
+ result.great=true;
+ if(depth<18||replyScore<.55||!after.pv?.[0]||before.pv[1]!==after.pv[0])return result;
+ const values={p:1,n:3,b:3,r:5,q:9,k:0};
+ const balance=p=>p.b.reduce((sum,piece)=>sum+C.side(piece)*pos.t*(values[piece.toLowerCase()]||0),0);
+ const initial=balance(pos);
+ let p=C.apply(pos,move);
+ // The reply must capture the moved piece. Reject exchanges and immediate material recovery.
+ for(let i=0;i<3;i++){
+  const step=C.legal(p).find(m=>C.key(m)===after.pv[i]);
+  if(!step||(!i&&step[1]!==move[1]))return result;
+  p=C.apply(p,step);
+  if(initial-balance(p)<3)return result;
+  if(i===1&&C.mate(p)){result.brilliant=true;return result}
+ }
+ result.brilliant=true;
+ return result;
+}
+function reviewEvaluation(pos,line){
+ if(!line)return '—';
+ if(line.type==='mate'&&line.score===0)return pos.t===1?'0–1 · mate':'1–0 · mate';
+ const w=line.score*pos.t;
+ return line.type==='mate'?(w>0?'+M':'−M')+Math.abs(w):(w>0?'+':'')+(w/100).toFixed(2);
+}
 function reviewClassification(before,after,move,{great=false,brilliant=false,book=false,previousLoss=0,playedLine=null,forced=false}={}){
+ const depth=Math.min(before.depth||0,after?.depth||0),provisional=depth<14;
+ if(playedLine&&(playedLine.pv?.[0]!==move||playedLine.depth!==before.depth))playedLine=null;
  const p=expectedScore(before),q=playedLine?expectedScore(playedLine):1-expectedScore(after),best=move===before.pv?.[0],loss=best?0:Math.max(0,p-q);
  let kind=loss>=.20?'blunder':loss>=.10?'mistake':loss>=.05?'inaccuracy':loss>=.02?'good':best?'best':'excellent';
- if(book&&loss<.02)kind='book';else if(brilliant&&loss<.02&&q>=.5)kind='brilliant';else if(great&&loss<.02)kind='great';else if(previousLoss>=.10&&p>=.75&&q<.65&&loss>=.10)kind='miss';
- return {kind,loss,accuracy:Math.max(0,Math.min(100,100*Math.exp(-4.8*loss))),before:p,after:q,forced,weight:forced?0:book&&loss<.02?.5:1+Math.min(1,loss*5)};
+ if(book&&loss<.02)kind='book';else if(best&&!forced&&brilliant&&depth>=18&&loss<.02&&q>=.5)kind='brilliant';else if(best&&!forced&&great&&!provisional&&loss<.02)kind='great';else if(previousLoss>=.10&&p>=.75&&q<.65&&loss>=.10)kind='miss';
+ return {kind,loss,depth,provisional,accuracy:Math.max(0,Math.min(100,100*Math.exp(-4.8*loss))),before:p,after:q,forced,weight:forced?0:book&&loss<.02?.5:1+Math.min(1,loss*5)};
 }
 // Transparent independent score: combine weighted arithmetic and harmonic means.
 // Exclude forced moves unless no alternative exists anywhere; penalize costly errors.
@@ -186,7 +221,7 @@ function ratingHistory(history,limit=0,now=Date.now()){
  if(limit==='7d'||limit==='30d'){const cutoff=now-(limit==='7d'?7:30)*DAY;return rows.filter(x=>x.time&&Date.parse(x.time)>=cutoff)}
  return Number(limit)>0?rows.slice(-Number(limit)):rows;
 }
-root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges,recentThemeStats,studyCalendar,goalSummary,splitPGNGames,candidateFeedback,extraLessons,classicGames,classicPGN,unifiedStudySearch};if(typeof module!=='undefined')module.exports=root.Training;
+root.Training={setup,update,due,range,elo,ratedAttempt,summary,estimate,reviewClasses,expectedScore,reviewClassification,reviewEvidence,reviewEvaluation,parseReviewPGN,ratingHistory,gameAccuracy,reviewMotifs,parseStudyTree,exportStudyTree,strategicFeatures,strategicChanges,recentThemeStats,studyCalendar,goalSummary,splitPGNGames,candidateFeedback,extraLessons,classicGames,classicPGN,unifiedStudySearch};if(typeof module!=='undefined')module.exports=root.Training;
 })(typeof window!=='undefined'?window:globalThis);
 
 // Academy Lab: isolated extension using existing chess, profile and review interfaces.
@@ -581,6 +616,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const title=make('div','','review-coach-title');title.append(make('small',v?'TREINADOR · VARIANTE':'TREINADOR CAISSA'),make('strong',d.headline));
   header.append(avatar,title);const evaluation=make('span',$('reviewEval').textContent,'review-coach-eval');header.append(evaluation);
   card.append(header,make('p',d.message,'review-coach-message'));
+  if(r?.provisional&&C.legal(p).length)card.append(make('small','Classificação provisória. Para conferir o lance, analise com profundidade 14 ou maior.','review-provisional muted'));
+  if(r?.kind==='brilliant')card.append(make('small','Na linha do motor, a peça jogada é capturada e há compensação apesar da perda de material.','muted'));
   const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
   for(const [value,label] of [['auto','Automática (rating tático)'],['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
   level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
@@ -1029,7 +1066,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const skills=groups.map(([name,tags])=>{const matched=records.filter(h=>String(h.puzzle.themes||'').split(/\s+/).some(t=>tags.includes(t))),ok=matched.filter(h=>h.ok).length,n=matched.length;return {name,n,ok,accuracy:n>=5?Math.round(100*ok/n):null,priority:n>=5?(n-ok+2)/(n+4):null,tags}});
   const ranked=skills.filter(x=>x.priority!==null).sort((a,b)=>b.priority-a.priority||b.n-a.n);
   const budget=Math.max(15,Math.min(180,Math.round((Number(minutes)||60)/5)*5)),first=ranked[0],second=ranked[1],a=Math.max(5,Math.floor(budget*.5/5)*5),b=Math.max(5,Math.floor(budget*.3/5)*5);
-  const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[]},{name:second?.name||'Revisão de erros',minutes:b,tags:second?.tags||[]},{name:'Revisão de partidas / finais',minutes:budget-a-b,tags:[]}].filter(x=>x.minutes>0);
+  const last=new Map();
+  for(const h of Array.isArray(history)?history:[])if(h?.puzzle?.id)last.set(h.puzzle.id,h.ok);
+  const errors=[...last.values()].some(ok=>ok===false);
+  const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[],action:first?'theme':'mixed'},
+   {name:second?.name||(errors?'Revisão de erros':'Prática de finais'),minutes:b,tags:second?.tags||[],action:second?'theme':errors?'errors':'endgame'},
+   {name:'Revisão de partidas',minutes:budget-a-b,tags:[],action:'review'}].filter(x=>x.minutes>0);
   return {skills,plan,distinct:records.length,budget};
  };
  T.repertoireHealth=function(entries,now=Date.now()){
@@ -1066,9 +1108,16 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const btn=el('button',best?'Treinar este tema':'Treino misto','primary');btn.type='button';btn.onclick=()=>{if(!best){host.querySelector('[data-quick="mixed"]').click();return}showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();selected.add(best.tag);renderThemes();$('adaptive').click();$('configMsg').textContent='Tema recomendado: '+themeName(best.tag)+'. Confira os filtros e inicie.';};
   recommend.replaceChildren(detail,btn);
   const plan=Training.adaptiveCoachPlan(stats.history,academyData().minutes),section=el('details','','coach-structure');
-  section.append(el('summary','Diagnóstico por habilidade e plano de '+plan.budget+' min'),el('p',plan.distinct+' exercícios distintos nos últimos 90 dias. Precisão por tema, não rating nem prova de domínio; temas podem se sobrepor.','muted'));
+  section.append(el('summary','Diagnóstico por habilidade e plano de '+plan.budget+' min'),el('p',plan.distinct+' exercícios distintos nos últimos 90 dias. A partir de 5 tentativas por habilidade, o plano prioriza os temas com mais dificuldades. O rating tático é interno ao Caissa.','muted'));
   for(const x of plan.skills){const line=el('p',x.name+' · '+(x.accuracy===null?'amostra insuficiente':x.accuracy+'%')+' · '+x.n+' exercícios');section.append(line)}
-  for(const task of plan.plan){const row=el('div','','tools');row.append(el('strong',task.minutes+' min · '+task.name));const b=el('button',task.tags.length?'Treinar':'Abrir Academia');b.type='button';b.onclick=()=>{if(!task.tags.length){showPage('academy');academyTab('academyOverview');return}showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();for(const t of task.tags)if(labels[t])selected.add(t);renderThemes();$('adaptive').click();};row.append(b);section.append(row)}
+  for(const task of plan.plan){
+   const row=el('div','','tools');row.append(el('strong',task.minutes+' min · '+task.name));
+   const b=el('button',({mixed:'Iniciar treino misto',errors:'Rever erros',endgame:'Treinar finais',review:'Abrir análise',theme:'Treinar'})[task.action]);
+   b.type='button';b.dataset.planAction=task.action;
+   b.onclick=()=>{
+    if(task.action==='review'){showPage('review');return}
+    if(task.action!=='theme'){document.querySelector('[data-quick="'+task.action+'"]').click();return}
+    showPage('train');selectTrainingTab('filters');$('sessionKind').value='normal';$('sessionKind').onchange();$('search').value='';$('themeGroup').value='all';$('mode').value='any';selected.clear();for(const t of task.tags)if(labels[t])selected.add(t);renderThemes();$('adaptive').click();};row.append(b);section.append(row)}
   recommend.append(section);
  }
  const oldStats=updateStats;updateStats=function(){oldStats();renderCoach()};

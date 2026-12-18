@@ -2,6 +2,12 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.14
+
+- A revisão de partidas e a exploração de variantes usam os mesmos critérios para destacar um lance. Abaixo da profundidade 14 em uma das duas posições, a classificação é provisória. A marca de lance brilhante exige profundidade mínima de 18, comparação com alternativas, captura da peça jogada e compensação indicada na variante. Esses limites são critérios do treinador e não garantem a correção da busca.
+- A reabertura de uma análise conserva a sequência de perdas usada para reconhecer uma oportunidade perdida. O mate concluído mostra quem venceu, inclusive quando as pretas dão mate.
+- Os botões do plano de treino abrem a atividade sugerida. Sem uma segunda habilidade com amostra suficiente, o plano oferece revisão de erros pendentes ou, quando não há erros, prática de finais.
+
 ## Versão 1.50.13
 
 - Os arquivos mensais do Lichess e o ZIP histórico do Figshare retomam a importação a partir do último lote confirmado. Depois de uma interrupção, retome a fila ou escolha **Retomar importação** no histórico. O Caissa confere o arquivo e volta a descompactá-lo até o ponto salvo.

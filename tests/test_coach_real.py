@@ -96,9 +96,44 @@ console.log(JSON.stringify({generated:positions.length,checks,outposts,exposed,s
 """
     subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(positions),text=True,check=True)
 
+def audit_forced_mates():
+    # Final combination of the Opera Game and its color-reversed position.
+    original=chess.Board('4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16')
+    cases=[]
+    for p,uci in [(original,'b3b8'),(original.mirror(),'b6b1')]:
+        after=p.copy()
+        after.push_uci(uci)
+        first,second=engine.analyze_batch([p.fen(),after.fen()],18,3,threads=1,hash_mb=128)
+        lines=first['lines']
+        best,reply=lines[0],second['lines'][0]
+        assert best['type']=='mate' and best['score']==2 and best['pv'][0]==uci,best
+        assert reply['type']=='mate' and reply['score']==-1,reply
+        for board,pv in ((p,best['pv']),(after,reply['pv'])):
+            check=board.copy()
+            for move in pv:check.push_uci(move)
+            assert check.is_checkmate(),pv
+        cases.append(dict(fen=p.fen(),move=uci,lines=lines,reply=reply))
+    script=r"""
+const assert=require('node:assert/strict'),C=require('./chess.js'),T=require('./training.js');
+for(const x of JSON.parse(require('node:fs').readFileSync(0,'utf8'))){
+ const p=C.parse(x.fen),best=x.lines[0];
+ const options=T.reviewEvidence(C,p,x.move,x.lines,x.reply);
+ const row=T.reviewClassification(best,x.reply,x.move,options);
+ assert.equal(row.loss,0);assert.equal(row.provisional,false);
+ assert.equal(T.reviewEvaluation(p,best),p.t===1?'+M2':'−M2');
+ const end=best.pv.reduce((state,uci)=>C.move(state,uci),p);
+ assert(C.mate(end));
+ const coach=T.moveCoach(C,p,x.move,best,x.reply,row);
+ assert.equal(coach.replyUci,x.reply.pv[0]);
+ console.log('Stockfish mate in two',x.move,best.pv.join(' '),row.kind);
+}
+"""
+    subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(cases),text=True,check=True)
+
 if __name__=='__main__':
     if sys.platform=='win32':engine.install_windows()
     try:
         audit()
+        audit_forced_mates()
         audit_generated_positions()
     finally:engine.close_session()
