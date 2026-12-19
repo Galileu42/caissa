@@ -241,3 +241,21 @@ function TrainingForPositionTest(){return require('./training.js')}
  assert.equal(T.adaptiveCoachPlan(history,60,now).plan[1].action,'endgame');
  console.log('Sacrifices, forced lines, mate perspective and plan actions OK');
 }
+
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const p=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1');
+ const overview=T.positionOverview(C,p);
+ a.match(overview.summary,/brancas têm a vez/);
+ a.match(overview.facts.find(x=>x.label==='Tensões e ameaças').text,/e4 × d5/);
+ a.match(overview.facts.find(x=>x.label==='Tensões e ameaças').text,/exd5/);
+ a.match(overview.facts.find(x=>x.label==='Centro').text,/d5.*e4/);
+ const black=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 b - - 0 1');
+ const b=T.positionOverview(C,black);a.match(b.summary,/pretas têm a vez/);a.match(b.facts[0].text,/d5 × e4/);a.match(b.facts[0].text,/dxe4/);
+ const end=C.parse('4k3/8/4P3/8/8/8/8/R3K3 w - - 0 1');
+ const e=T.positionOverview(C,end);a.match(e.facts.find(x=>x.label==='Estrutura de peões').text,/passados em e6/);a.match(e.facts.find(x=>x.label==='Posicionamento e atividade').text,/a1 \(aberta\)/);
+ const mate=C.parse('7k/6Q1/5K2/8/8/8/8/8 b - - 0 1');a.match(T.positionOverview(C,mate).summary,/Xeque-mate/);
+ const best=T.positionCoach(C,p,{type:'cp',score:80,depth:18,pv:['e4d5','e8d7']});a.match(best.message,/exd5/);a.match(best.message,/capturar o peão em d5/);
+ const invalid=T.positionCoach(C,p,{type:'cp',score:100,pv:['a1a8']});a(!invalid.best);
+ console.log('Position overview: both sides, pawn tension, legal captures, central control, passed pawn, open rook file, mate; current recommendation verified');
+}

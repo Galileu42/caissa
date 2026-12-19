@@ -32,6 +32,11 @@ let browser;
  await page.locator('#reviewPGN').fill('1. e4 e5 2. Nf3 Nc6 *');await page.locator('#reviewRun').click();
  await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor({timeout:20000});
  await page.locator('#reviewNext').click();assert.match(await coach.locator('.review-coach-message').textContent(),/As brancas jogaram e4/);assert(!/\bmotor\b/i.test(await coach.textContent()));assert.match(await page.locator('#reviewCurrent .review-explanation').textContent(),/As brancas jogaram e4/);
+ assert.match(await coach.locator('[data-coach-section=last]').textContent(),/e4/);
+ assert.match(await coach.locator('[data-coach-section=position]').textContent(),/pretas têm a vez/);
+ assert.match(await coach.locator('[data-coach-section=position]').textContent(),/Tensões e ameaças/);
+ assert.match(await coach.locator('[data-coach-section=best]').textContent(),/e5/);
+ await coach.locator('.coach-position-details summary').click();assert.match(await coach.locator('.coach-position-details').textContent(),/Estrutura de peões/);
  const audio=await page.evaluate(()=>window.playedAudio);assert(audio.length>0&&audio[0].peak>0);
  // Test a simple and capturing move and the mute toggle as distinct generated signals.
  const result=await page.evaluate(()=>{
@@ -41,6 +46,7 @@ let browser;
   return window.playedAudio.slice(old);
  });
  assert.equal(result.length,2);assert.notEqual(result[0].length,result[1].length);assert(result.every(x=>x.peak>0&&x.peak<=.95));
+ const foley=await page.evaluate(()=>{const ctx=new AudioContext();const take=()=>Array.from(woodenBuffer('move','classic',ctx).getChannelData(0));const a=take(),b=take(),energy=x=>x.reduce((s,v)=>s+v*v,0);return {distinct:a.some((v,i)=>v!==b[i]),duration:a.length/ctx.sampleRate,early:energy(a.slice(0,Math.floor(.025*ctx.sampleRate))),tail:energy(a.slice(Math.floor(.05*ctx.sampleRate))),last:a.at(-1)}});assert(foley.distinct&&foley.duration<.1&&foley.early>20*foley.tail&&foley.last===0);
  await page.locator('#page-review .piece-sound-toggle').click();
  const count=await page.evaluate(()=>window.playedAudio.length);await page.locator('#reviewNext').click();assert.equal(await page.evaluate(()=>window.playedAudio.length),count);
  await page.locator('#page-review .piece-sound-toggle').click();await page.locator('#reviewPrev').click();assert(await page.evaluate(()=>window.playedAudio.length)>count);
@@ -55,6 +61,7 @@ let browser;
  await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'As brancas jogaram d4'}).waitFor({timeout:15000});
  assert.match(await page.locator('#freePositionCoach .review-coach-message').textContent(),/e4/);
  assert(!/\bmotor\b/i.test(await page.locator('#freePositionCoach').textContent()));
+ assert.match(await page.locator('#freePositionCoach [data-coach-section=position]').textContent(),/pretas têm a vez/);assert.match(await page.locator('#freePositionCoach [data-coach-section=best]').textContent(),/e5/);
  await page.waitForFunction(()=>!analysisRunning);
  // Free positioning: promotion choices are on the destination file, never below the board.
  const whiteFen='4k3/P7/8/8/8/8/8/4K3 w - - 0 1',blackFen='4k3/8/8/8/8/8/p7/4K3 b - - 0 1';

@@ -36,26 +36,38 @@ for(const id of Object.keys(medievalEditions))pieceURLs[id]=pieceURLs.medievalHD
 function applyPieceFinish(img,set,p){const finish=medievalEditions[set];if(finish){img.dataset.medievalFinish='true';img.style.setProperty('--medieval-finish',finish[p===p.toUpperCase()?0:1])}}
 function piece(p){const img=document.createElement('img');img.className='piece';img.alt='';img.src=(pieceURLs[document.body.dataset.pieceSet]||pieceURLs[DEFAULT_PIECE_SET])[p];applyPieceFinish(img,document.body.dataset.pieceSet,p);img.draggable=false;return img}
 let flipped=false,soundContext=null,bestArrow=null,currentEval=null;
-// Original synthesized wooden-piece sounds. No external samples or network.
-const soundBuffers=new Map();
+// Original, offline foley-style impact model: short broadband contact, wooden
+// body resonance and slight incidental variations. No melodic cues for chess moves.
+const soundBuffers=new Map(),soundVariant=new Map();
 function woodenBuffer(kind,style,ctx){
- const key=kind+'|'+style+'|'+ctx.sampleRate;if(soundBuffers.has(key))return soundBuffers.get(key);
- const duration=kind==='capture'?.145:kind==='castle'?.15:kind==='wrong'?.16:kind==='check'?.13:.095;
- const rate=ctx.sampleRate,len=Math.ceil(duration*rate),buffer=ctx.createBuffer(1,len,rate),samples=buffer.getChannelData(0);
- const impacts=kind==='capture'?[[0,1],[.034,.64]]:kind==='castle'?[[0,.9],[.055,.7]]:[[0,1]];
- let seed=0x67c3b2f1;
- const soft=style==='soft',retro=style==='retro',base=kind==='capture'?185:kind==='wrong'?138:kind==='check'?340:kind==='promotion'?295:245;
- for(let i=0;i<len;i++){
-  const t=i/rate;seed=(Math.imul(seed,1664525)+1013904223)>>>0;const noise=seed/2147483648-1;
-  let sample=0;
-  for(const [offset,weight] of impacts){
-   const u=t-offset;if(u<0)continue;
-   const attack=Math.min(1,u/.0015),tail=Math.exp(-u*(soft?48:65));
-   const resonance=Math.sin(2*Math.PI*base*u)*.58+Math.sin(2*Math.PI*base*2.71*u)*.22+Math.sin(2*Math.PI*base*5.31*u)*.1;
-   sample+=weight*attack*(retro?Math.sin(2*Math.PI*base*u)*tail:resonance*tail+noise*.32*Math.exp(-u*150));
+ const group=kind+'|'+style,variant=(soundVariant.get(group)||0)%8;soundVariant.set(group,(variant+1)%8);
+ const key=group+'|'+ctx.sampleRate+'|'+variant;if(soundBuffers.has(key))return soundBuffers.get(key);
+ const rate=ctx.sampleRate,soft=style==='soft',retro=style==='retro';
+ const duration=kind==='capture'?.112:kind==='castle'?.125:kind==='promotion'?.105:kind==='wrong'?.075:.076;
+ const len=Math.ceil(duration*rate),buffer=ctx.createBuffer(1,len,rate),samples=buffer.getChannelData(0);
+ let seed=(0x67c3b2f1^Math.imul(variant+1,0x9e3779b9)^Math.imul(kind.length,0x85ebca6b))>>>0;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
+ const jitter=(random()-.5)*.006;
+ const impacts=kind==='capture'?[[.002,.75],[.021+jitter,1]]:kind==='castle'?[[.002,1],[.048+jitter,.81]]:kind==='promotion'?[[.002,.72],[.024+jitter,.9]]:[[.002,kind==='wrong'?.46:1]];
+ for(const [offset,weight] of impacts){
+  const first=Math.floor(offset*rate),body=soft?310:390,scale=.91+random()*.18;
+  // Irregular short-lived modes, excited by a noisy contact rather than musical tones.
+  const modes=[body,body*1.79,body*3.17,body*5.23].map((f,i)=>({f:f*scale*(.94+.12*random()),gain:[.32,.21,.12,.06][i],decay:[175,240,365,520][i]*(soft?1.15:1),phase:random()*Math.PI*2}));
+  let low=0,slow=0;const fastA=1-Math.exp(-2*Math.PI*(soft?2600:4300)/rate),slowA=1-Math.exp(-2*Math.PI*420/rate);
+  for(let n=first;n<len;n++){
+   const t=(n-first)/rate,noise=random()*2-1;
+   low+=fastA*(noise-low);slow+=slowA*(noise-slow);
+   const onset=Math.min(1,t/.00055),contact=(low-slow*.65)*Math.exp(-t*(soft?260:390))*1.25;
+   let knock=0;for(const m of modes)knock+=Math.sin(2*Math.PI*m.f*t+m.phase)*m.gain*Math.exp(-t*m.decay);
+   // A small felt/wood friction transient and very low board resonance.
+   const brush=low*.19*Math.exp(-t*110),thud=slow*.35*Math.exp(-t*140);
+   const sample=retro?Math.sin(2*Math.PI*230*t)*Math.exp(-t*80)*.55:contact+knock+brush+thud;
+   samples[n]+=sample*onset*weight*(soft?.74:1);
   }
-  samples[i]=Math.max(-.95,Math.min(.95,sample*.78));
  }
+ let peak=0;for(const x of samples)peak=Math.max(peak,Math.abs(x));const target=(soft?.48:.73)*(.92+random()*.12);
+ const gain=peak>0?target/peak:0;
+ for(let i=0;i<len;i++)samples[i]=Math.max(-.95,Math.min(.95,samples[i]*gain*Math.min(1,(len-1-i)/(rate*.006))));
  soundBuffers.set(key,buffer);return buffer;
 }
 function sound(kind){
@@ -69,8 +81,7 @@ function sound(kind){
 }
 function pieceSound(pos,m){
  if(!pos||!m)return;
- const next=C.apply(pos,m);
- sound(m[3]==='castle'?'castle':pos.b[m[1]]!=='.'||m[3]==='ep'?'capture':m[2]?'promotion':C.checked(next)?'check':'move');
+ sound(m[3]==='castle'?'castle':pos.b[m[1]]!=='.'||m[3]==='ep'?'capture':m[2]?'promotion':'move');
 }
 function reviewStepSound(positions,from,to){
  if(Math.abs(to-from)!==1)return;
@@ -818,14 +829,15 @@ CaissaLab();
   if(freeCoach.hidden||!pos)return;
   if(line&&!provisional)freeCoachCache.set(pos,line);
   const prev=analysisHistory.at(-2),prior=prev&&freeCoachCache.get(prev),m=prev&&C.legal(prev).find(m=>C.fen(C.apply(prev,m))===C.fen(pos));
-  let d=reviewModel.positionCoach(C,pos,line);
+  let last=m?reviewModel.moveCoach(C,prev,C.key(m),prior,line,null):null;
   if(m&&line&&!provisional&&prior?.depth>=14&&prior.depth===line.depth&&Number.isFinite(prior.score)&&Number.isFinite(line.score)&&C.legal(prev).some(x=>C.key(x)===prior.pv?.[0])&&C.legal(pos).some(x=>C.key(x)===line.pv?.[0])){
-   const row=reviewModel.reviewClassification(prior,line,C.key(m));d=reviewModel.moveCoach(C,prev,C.key(m),prior,line,row)||d;
+   const row=reviewModel.reviewClassification(prior,line,C.key(m));last=reviewModel.moveCoach(C,prev,C.key(m),prior,line,row)||last;
   }
-  freeCoach.replaceChildren(el('small','EXPLICADOR CAISSA','muted'),el('strong',d.headline),el('p',d.message,'review-coach-message'));
+  const d=last||reviewModel.positionCoach(C,pos,line);
+  freeCoach.replaceChildren(el('small','EXPLICADOR CAISSA','muted'),el('strong',d.headline),reviewModel.coachSections(C,pos,{last,line,detailed:reviewModel.detailedCoach(stats.preferences?.coachDetail||'auto',stats.rating)}));
   if(!line&&C.legal(pos).length)freeCoach.append(el('small','Clique em Analisar ou ative a análise automática para entender a melhor opção.','muted'));
   if(line&&provisional)freeCoach.append(el('small','Avaliação provisória · Stockfish ao vivo','muted'));
-  if(d.facts?.length||d.best){const details=el('details','','review-coach-details');details.append(el('summary','Entender a posição'));for(const fact of (d.facts||[]).slice(0,7))details.append(el('p',fact));if(d.best)details.append(el('p','Melhor linha: '+d.best));freeCoach.append(details)}
+  if(d.facts?.length||d.best){const details=el('details','','review-coach-details');details.append(el('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));for(const fact of (d.facts||[]).slice(0,7))details.append(el('p',fact));if(d.best)details.append(el('p','Melhor linha: '+d.best));freeCoach.append(details)}
  }
  
  let freeJob=null,reviewJob=null,reviewTimer=null,reviewSignature='',reviewSnapshot=null,reviewSnapshotPos=null,reviewSnapshotFinal=false;
