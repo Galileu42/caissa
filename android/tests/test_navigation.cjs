@@ -22,7 +22,7 @@ let browser;
       const p=await browser.newPage({viewport,isMobile:true,hasTouch:true});
       const errors=[];p.on('pageerror',e=>errors.push(String(e)));
       await p.goto(url);await p.locator('.android-nav').waitFor({state:'visible'});
-      await p.waitForFunction(()=>!document.body.classList.contains('profile-loading'));
+      await p.locator('body.profile-loading').waitFor({state:'hidden'});
       assert.equal(await p.locator('.android-nav button').count(),5);
       assert.equal(await p.locator('.sidebar').isVisible(),false);
       const bounds=await p.locator('.android-nav').boundingBox();assert(bounds.y+bounds.height<=viewport.height+1,JSON.stringify(bounds));
