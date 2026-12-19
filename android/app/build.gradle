@@ -1,0 +1,43 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+android {
+    namespace 'br.com.caissa.android'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'br.com.caissa.android'
+        minSdk 24
+        targetSdk 35
+        versionCode 1501401
+        versionName '1.50.14-android-preview'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging true
+            keepDebugSymbols += ['**/libstockfish.so']
+        }
+    }
+    sourceSets {
+        main.assets.srcDir layout.buildDirectory.dir('generated/coreAssets')
+    }
+}
+chaquopy {
+    defaultConfig {
+        version '3.11'
+        buildPython 'python3.11'
+        pip {
+            install 'python-chess==1.999'
+            install 'zstandard==0.23.0'
+            install 'certifi==2025.11.12'
+        }
+    }
+}
+def syncCore = tasks.register('syncCore', Sync) {
+    from(rootProject.projectDir.parentFile) {
+        include 'server.py', 'engine.py', 'updates.py', 'launcher.py', 'index.html', 'app.js', 'chess.js', 'training.js', 'style.css', 'demo.csv', 'version.json'
+    }
+    into layout.buildDirectory.dir('generated/coreAssets/caissa-core')
+}
+tasks.named('preBuild').configure { dependsOn syncCore }
