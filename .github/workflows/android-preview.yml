@@ -43,6 +43,8 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk dist/CAISSA-Android-ARM64-preview.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/*.apk
           unzip -l dist/*.apk | grep 'lib/arm64-v8a/libstockfish.so'
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/*.apk | tee /tmp/caissa-apk-badging.txt
+          grep -E "^application(-icon[^:]*|):.*ic_launcher" /tmp/caissa-apk-badging.txt
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -54,4 +56,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="android-preview-${GITHUB_SHA:0:8}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "CAISSA Android (experimental ARM64)" --notes 'APK debug assinado para testes, não versão estável. Compilação e assinatura verificadas; funcionamento em aparelho ARM64, análise Stockfish, downloads de grande escala e paridade desktop ainda não homologados. Stockfish 19 GPLv3: https://github.com/official-stockfish/Stockfish/tree/sf_19 ; código-fonte correspondente: https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz'
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "CAISSA Android (experimental ARM64)" --notes 'Inclui ícone adaptativo do CAISSA e versão monocromática. APK debug assinado para testes; a chave temporária pode mudar entre compilações. Faça backup antes de desinstalar uma versão anterior. APK não versão estável. Compilação e assinatura verificadas; funcionamento em aparelho ARM64, análise Stockfish, downloads de grande escala e paridade desktop ainda não homologados. Stockfish 19 GPLv3: https://github.com/official-stockfish/Stockfish/tree/sf_19 ; código-fonte correspondente: https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz'

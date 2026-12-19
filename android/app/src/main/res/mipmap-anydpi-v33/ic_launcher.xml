@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/caissa_icon_background"/>
+    <foreground android:drawable="@drawable/caissa_knight"/>
+    <monochrome android:drawable="@drawable/caissa_knight_monochrome"/>
+</adaptive-icon>
