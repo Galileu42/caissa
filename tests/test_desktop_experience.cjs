@@ -61,12 +61,26 @@ let browser;
  assert.match(await coach.locator('[data-coach-section=position]').textContent(),/pretas têm a vez/);
  assert.match(await coach.locator('[data-coach-section=position]').textContent(),/Tensões e ameaças/);
  assert.match(await coach.locator('[data-coach-section=best]').textContent(),/e5/);
+ // Move ownership, order and action placement are explicit, independent of theme.
+ assert.deepEqual(await coach.locator('[data-coach-section]').evaluateAll(xs=>xs.map(x=>x.dataset.coachSection)),['last','best','position']);
+ assert.equal(await coach.locator('.coach-last .coach-side').textContent(),'Brancas');
+ assert.equal(await coach.locator('.coach-best .coach-side').textContent(),'Pretas');
+ assert.equal(await coach.locator('.coach-last .coach-move').textContent(),'1. e4');
+ assert.equal(await coach.locator('.coach-best .coach-move').textContent(),'1... e5');
+ assert.equal(await coach.locator('.coach-best').getByRole('button',{name:'Explorar a continuação sugerida'}).count(),1);
+ for(const width of [1280,800,390]){
+  await page.setViewportSize({width,height:800});
+  assert(await coach.locator('.coach-section').evaluateAll(xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)));
+  assert(await coach.locator('.coach-section h4').evaluateAll(xs=>new Set(xs.map(x=>getComputedStyle(x).color)).size===3));
+ }
+ await page.setViewportSize({width:1280,height:800});
+
  const candidates=coach.locator('.coach-candidates');await candidates.locator('summary').click();
  assert.match(await candidates.textContent(),/d5/);
  assert.match(await candidates.textContent(),/mesma profundidade/);
  const highlight=coach.locator('[data-coach-section=position] .coach-highlight').first();
  await highlight.click();assert(await page.locator('#reviewBoard .coach-square').count()>0);
- await highlight.click();assert.equal(await page.locator('#reviewBoard .coach-square').count(),0);
+ await highlight.click();assert.equal(await page.locator('#reviewBoard .coach-square').count(),0);assert.equal(await highlight.textContent(),'Destacar no tabuleiro');
  await page.locator('#reviewPhaseReport summary').click();
  assert.match(await page.locator('#reviewPhaseReport').textContent(),/Abertura/);
 
@@ -82,7 +96,7 @@ let browser;
  assert.equal(result.length,2);assert.notEqual(result[0].length,result[1].length);assert(result.every(x=>x.peak>0&&x.peak<=.95));
  const foley=await page.evaluate(()=>{const ctx=new AudioContext();const take=()=>Array.from(woodenBuffer('move','classic',ctx).getChannelData(0));const a=take(),b=take(),energy=x=>x.reduce((s,v)=>s+v*v,0);return {distinct:a.some((v,i)=>v!==b[i]),duration:a.length/ctx.sampleRate,early:energy(a.slice(0,Math.floor(.025*ctx.sampleRate))),tail:energy(a.slice(Math.floor(.05*ctx.sampleRate))),last:a.at(-1)}});assert(foley.distinct&&foley.duration<.1&&foley.early>20*foley.tail&&foley.last===0);
  await page.locator('#page-review .piece-sound-toggle').click();
- const count=await page.evaluate(()=>window.playedAudio.length);await page.locator('#reviewNext').click();assert.equal(await page.evaluate(()=>window.playedAudio.length),count);
+ const count=await page.evaluate(()=>window.playedAudio.length);await page.locator('#reviewNext').click();assert.equal(await page.evaluate(()=>window.playedAudio.length),count);assert.equal(await coach.locator('.coach-last .coach-side').textContent(),'Pretas');assert.equal(await coach.locator('.coach-best .coach-side').textContent(),'Brancas');
  await page.locator('#page-review .piece-sound-toggle').click();await page.locator('#reviewPrev').click();assert(await page.evaluate(()=>window.playedAudio.length)>count);
  await page.locator('nav [data-nav="train"]').click();
  await page.locator('#analyze').click();await page.locator('#freePositionCoach').waitFor({state:'visible'});
