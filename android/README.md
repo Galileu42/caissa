@@ -8,6 +8,6 @@ usa o seletor de destino, com limite de 16 MiB para blobs, sem limite fixo para 
 Não há garantia de compatibilidade com armazenamento externo/HD nem de execução em segundo
 plano, e o catálogo completo não está incluído no APK. Este é um build debug de teste,
 não uma release de produção; testar em dispositivo ARM64 antes de aprovar.
-Compilação: JDK 17, Python 3.11, Gradle 8.9, SDK 35, python android/prepare_stockfish.py,
+Compilação: JDK 17, Python 3.12, Gradle 8.9, SDK 35, python android/prepare_stockfish.py,
 gradle -p android :app:assembleDebug. O código-fonte GPLv3 do binário oficial está
 em https://github.com/official-stockfish/Stockfish/tree/sf_19.

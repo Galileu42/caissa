@@ -25,11 +25,11 @@ android {
 }
 chaquopy {
     defaultConfig {
-        version '3.11'
-        buildPython 'python3.11'
+        version '3.12'
+        buildPython 'python3.12'
         pip {
             install 'python-chess==1.999'
-            install 'zstandard==0.23.0'
+            install 'zstandard==0.22.0'
             install 'certifi==2025.11.12'
         }
     }
