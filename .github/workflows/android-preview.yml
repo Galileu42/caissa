@@ -4,6 +4,9 @@ on:
     branches: ['android/standalone-preview']
     paths: ['android/**', '.github/workflows/android-preview.yml']
   workflow_dispatch:
+concurrency:
+  group: caissa-android-preview
+  cancel-in-progress: true
 permissions:
   contents: write
 jobs:
@@ -23,6 +26,8 @@ jobs:
         with:
           gradle-version: '8.9'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Test local backend
         run: python -m unittest discover -s android/tests -v
       - name: Prepare Android SDK and pinned Stockfish
