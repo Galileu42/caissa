@@ -227,6 +227,38 @@ const pgn='[Event "World Chess Championship Test"]\n[Site "Fixture"]\n[Date "201
   await page.locator('#reviewFile').setInputFiles({name:'preview.pgn',mimeType:'application/x-chess-pgn',buffer:Buffer.from(pgn.replace('Alice','Carla'))});
   await page.locator('#reviewWhite').filter({hasText:'Carla'}).waitFor();
   assert.equal(await page.locator('#reviewPly').textContent(),'0 / 4');
+  // Resume a real browser upload against an application-owned partial file.
+  const lumData=Buffer.from(pgn.replace('Alice','Lumbra Test'));
+  const lumArgs={accepted:true,name:'OTB.pgn',size:lumData.length};
+  const lumRequest=async(action,body)=>{
+   const r=await fetch(base+'/api/broadcast/lumbra/'+action,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+   assert.ok(r.ok,await r.clone().text());return r.json();
+  };
+  const first=await lumRequest('start',lumArgs);
+  const half=Math.floor(lumData.length/2);
+  const part=await fetch(base+'/api/broadcast/lumbra/chunk?offset=0',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Caissa-Import':first.token},body:lumData.subarray(0,half)});
+  assert.equal((await part.json()).offset,half);
+  await lumRequest('pause',{});
+  await page.locator('nav [data-nav=database]').click();
+  await page.locator('[data-db-tab=storage]').click();
+  await page.locator('#lumbraResource').evaluate(e=>e.open=true);
+  await page.locator('#lumbraAccepted').check();
+  const wrong=Buffer.from(lumData);wrong[0]=wrong[0]===65?66:65;
+  await page.locator('#lumbraFile').setInputFiles({name:'OTB.pgn',mimeType:'text/plain',buffer:wrong});
+  await page.getByRole('button',{name:'Conferir e retomar envio'}).waitFor();
+  await page.locator('#lumbraStart').click();
+  await page.locator('#lumbraStatus').filter({hasText:'não corresponde ao parcial'}).waitFor();
+  let lumStatus=await (await fetch(base+'/api/broadcast/lumbra/status')).json();
+  assert.equal(lumStatus.staged.offset,half);
+  assert.equal(lumStatus.games,0);
+  await page.locator('#lumbraFile').setInputFiles({name:'OTB.pgn',mimeType:'text/plain',buffer:lumData});
+  const sent=page.waitForRequest(r=>r.url().includes('/api/broadcast/lumbra/chunk?offset='));
+  await page.locator('#lumbraStart').click();
+  assert.match((await sent).url(),new RegExp('offset='+half+'$'));
+  await page.locator('#lumbraStatus').filter({hasText:'Importação concluída'}).waitFor();
+  lumStatus=await (await fetch(base+'/api/broadcast/lumbra/status')).json();
+  assert.equal(lumStatus.games,1);assert.equal(lumStatus.staged,undefined);
+  console.log('Lumbra: retomada por SHA-256, arquivo incorreto recusado e envio incremental OK');
   assert.deepEqual(errors,[]);
   console.log('Database tabs, responsive layouts, search, exact position, game review and study disclosure OK');
  }finally{

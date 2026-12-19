@@ -678,6 +678,73 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(server.lumbra_status()['phase'],'paused')
             self.assertFalse((Path(self.temp.name)/'lumbra-upload.pgn').exists())
 
+    def test_lumbra_resume_survives_restart_and_preserves_prefix(self):
+        import hashlib,threading,time
+        data=PGN.encode()
+        name='OTB.pgn'
+        args={'accepted':True,'name':name,'size':len(data)}
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')),patch.object(server,'LUMBRA_SESSION',None),patch.object(server,'LUMBRA_STOP',threading.Event()),patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            first=server.lumbra_begin(args)
+            half=len(data)//2
+            server.lumbra_chunk(first['token'],0,data[:half])
+            server.lumbra_pause()
+            path=Path(self.temp.name)/'lumbra-upload.pgn'
+            self.assertEqual(path.read_bytes(),data[:half])
+            self.assertEqual(server.lumbra_status()['staged']['offset'],half)
+            # Simulate process restart: only the disk state survives.
+            server.LUMBRA_STATE.update(phase='idle',bytes=0)
+            server.LUMBRA_SESSION=None
+            with self.assertRaisesRegex(ValueError,'parcial preservado'):
+                server.lumbra_begin(dict(args,name='different.pgn'))
+            self.assertEqual(path.read_bytes(),data[:half])
+            second=server.lumbra_begin(args)
+            self.assertEqual(second['offset'],half)
+            self.assertEqual(second['prefix_hashes'],[hashlib.sha256(data[:half]).hexdigest()])
+            with self.assertRaises(ValueError):server.lumbra_chunk(first['token'],half,data[half:])
+            server.lumbra_chunk(second['token'],half,data[half:])
+            server.lumbra_finish({'token':second['token']})
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline and server.lumbra_status()['phase']=='import':time.sleep(.02)
+            self.assertEqual(server.lumbra_status()['phase'],'done')
+            self.assertEqual(server.lumbra_status()['games'],1)
+            self.assertNotIn('staged',server.lumbra_status())
+            self.assertFalse(path.exists())
+
+    def test_lumbra_restart_requires_explicit_confirmation(self):
+        import threading
+        data=PGN.encode()
+        args={'accepted':True,'name':'OTB.pgn','size':len(data)}
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')),patch.object(server,'LUMBRA_SESSION',None),patch.object(server,'LUMBRA_STOP',threading.Event()):
+            first=server.lumbra_begin(args)
+            server.lumbra_chunk(first['token'],0,data[:10])
+            server.lumbra_pause()
+            self.assertEqual(server.lumbra_begin(dict(args,restart=True))['offset'],0)
+            server.lumbra_pause()
+            self.assertNotIn('staged',server.lumbra_status())
+
+    def test_lumbra_all_rejected_is_not_success(self):
+        import threading
+        path=Path(self.temp.name)/'OTB.pgn'
+        path.write_text(PGN.replace('Fixture','?'),encoding='utf-8')
+        with patch.object(server,'LUMBRA_STATE',dict(server.LUMBRA_STATE,phase='idle')),patch.object(server,'LUMBRA_STOP',threading.Event()),patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            server.lumbra_run(path,keep_source=True)
+            status=server.lumbra_status()
+            self.assertEqual((status['phase'],status['seen'],status['added'],status['rejected']),('error',1,0,1))
+            self.assertTrue(path.exists())
+            path.write_text(PGN,encoding='utf-8')
+            server.lumbra_run(path,keep_source=True)
+            self.assertEqual(server.lumbra_status()['phase'],'done')
+            server.lumbra_run(path,keep_source=True)
+            self.assertEqual(server.lumbra_status()['phase'],'done')
+            self.assertEqual(server.lumbra_status()['added'],0)
+
+    def test_unidentified_event_is_excluded_from_new_tournament_imports(self):
+        for event in ('?', '-', 'Unknown','Training game','Private game','Live Chess'):
+            self.assertTrue(server.competition_exclusion({'Event':event,'Site':'?'}))
+        self.assertFalse(server.competition_exclusion({'Event':'Candidates Tournament','Site':'?'}))
+        self.assertEqual(server.broadcast_import_stream(io.StringIO(PGN.replace('Fixture','?')),None,None,chess.pgn),(0,1))
+        self.assertEqual(server.library_query({'catalogue':['1']})['total'],0)
+
     def test_lumbra_complete_accepts_current_games(self):
         import zipfile
         path=Path(self.temp.name)/'complete.zip'

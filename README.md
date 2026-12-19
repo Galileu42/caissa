@@ -2,6 +2,12 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.15
+
+- **Lumbra:** pausar o envio local preserva o arquivo parcial, inclusive após fechar o CAISSA. Selecione novamente o mesmo arquivo e clique em **Conferir e retomar envio**. O navegador compara SHA-256 de cada bloco previamente recebido antes de continuar a partir do último byte. Se o arquivo for diferente, o parcial não é sobrescrito; **Reiniciar envio** exige confirmação. A leitura direta do disco continua disponível e evita a cópia temporária.
+- Importações sem nenhuma partida válida agora mostram erro, enquanto a reimportação de partidas já presentes pode terminar normalmente. Após uma falha, o arquivo preparado permanece disponível. Lotes já gravados permanecem no acervo; a importação Lumbra ainda relê o PGN e ignora duplicatas.
+- Novas importações de torneios também rejeitam cabeçalhos de evento ausente ou genérico e partidas pessoais explicitamente identificadas. Isso não certifica homologação FIDE; registros antigos não são apagados e alguns eventos históricos sem nome poderão ficar de fora.
+
 ## Versão 1.50.14
 
 - A revisão de partidas e a exploração de variantes usam os mesmos critérios para destacar um lance. Abaixo da profundidade 14 em uma das duas posições, a classificação é provisória. A marca de lance brilhante exige profundidade mínima de 18, comparação com alternativas, captura da peça jogada e compensação indicada na variante. Esses limites são critérios do treinador e não garantem a correção da busca.
