@@ -37,6 +37,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: python -m pip install python-chess==1.999 zstandard
       - run: node tests/test_browser.cjs
+      - run: node tests/test_desktop_experience.cjs
       - run: node tests/test_database_browser.cjs
   desktop-deps:
     runs-on: windows-latest

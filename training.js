@@ -589,33 +589,41 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
- const boardPanel=document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
+ const boardPanel=document.querySelector('.review-side')||document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
  const card=document.createElement('section');card.id='reviewCoach';card.className='review-coach';card.setAttribute('aria-label','Treinador de revisão');boardPanel.prepend(card);
  const make=(tag,str,cls)=>{const n=document.createElement(tag);n.textContent=str;if(cls)n.className=cls;return n};
- let detailOpen=false,signature='';
+ let detailOpen=false,signature='',liveEvidence=null;
  function explore(start,line){
   if(reviewBusy||!line?.pv?.length)return;
   let p=start,positions=[p],moves=[];
   for(const u of line.pv.slice(0,12)){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;moves.push(C.san(p,m));p=C.apply(p,m);positions.push(p)}
   if(!moves.length)return;
-  reviewVariation={positions,moves,index:1};reviewArrowOverride=null;renderGameReview();
+  if(typeof reviewStepSound==='function')reviewStepSound(positions,0,1);reviewVariation={positions,moves,index:1};reviewArrowOverride=null;renderGameReview();
  }
- function renderCoach(){
+ function renderCoach(evidence){
   const v=reviewVariation,p=v?v.positions[v.index]:reviewGame.positions[reviewIndex];if(!p)return;
+  if(evidence?.clear)liveEvidence=null;
+  if(evidence?.pos===p)liveEvidence=evidence;
+  if(boardPanel.firstElementChild!==card)boardPanel.prepend(card);
+  if(liveEvidence?.pos!==p||!$('liveReviewEnabled')?.checked)liveEvidence=null;
   const i=v?v.index:reviewIndex,positions=v?v.positions:reviewGame.positions,prev=positions[i-1],r=v?reviewLiveRow(v):reviewRows[i-1],meta=v?reviewLiveMeta(v):null;
   const prior=prev?(v?meta.scores.get(C.fen(prev))?.lines?.[0]:reviewScores[i-1]?.lines?.[0]):null;
   const next=v?meta.scores.get(C.fen(p))?.lines?.[0]:reviewScores[i]?.lines?.[0];
   const move=prev?C.legal(prev).find(m=>C.fen(C.apply(prev,m))===C.fen(p)):null;
-  const d=move?reviewModel.moveCoach(C,prev,C.key(move),prior,next,r):reviewModel.positionCoach(C,p,next);
-  if(!d)return;
+  const line=next||liveEvidence?.line;
+  let d=move&&r?reviewModel.moveCoach(C,prev,C.key(move),prior,next,r):reviewModel.positionCoach(C,p,line);
+  if(!d)d=reviewModel.positionCoach(C,p,line);
+  if(move&&!r){d={...d,headline:C.san(prev,move)+' · posição após o lance',message:d.message+' A classificação exige avaliação antes e depois do lance.'};}
+  if(!line&&!r&&C.legal(p).length)d={...d,message:d.message+' Para receber a explicação do motor, clique em Analisar partida/posição ou ative Stockfish ao vivo.'};
   const key=C.fen(p)+'|'+(prev?C.fen(prev):'')+'|'+(v?'variation':'game');
   if(key!==signature){detailOpen=false;signature=key}
   card.replaceChildren();card.dataset.kind=d.kind||'position';
   const header=make('div','','review-coach-head'),avatar=make('span','♞','review-coach-avatar');
   avatar.setAttribute('aria-hidden','true');
-  const title=make('div','','review-coach-title');title.append(make('small',v?'TREINADOR · VARIANTE':'TREINADOR CAISSA'),make('strong',d.headline));
+  const title=make('div','','review-coach-title');title.append(make('small',v?'EXPLICADOR · VARIANTE':'EXPLICADOR CAISSA'),make('strong',d.headline));
   header.append(avatar,title);const evaluation=make('span',$('reviewEval').textContent,'review-coach-eval');header.append(evaluation);
   card.append(header,make('p',d.message,'review-coach-message'));
+  if(liveEvidence?.line&&!next)card.append(make('small',liveEvidence.provisional?'Stockfish ao vivo · avaliação provisória':'Stockfish · avaliação da posição','review-provisional muted'));
   if(r?.provisional&&C.legal(p).length)card.append(make('small','Classificação provisória. Para conferir o lance, analise com profundidade 14 ou maior.','review-provisional muted'));
   if(r?.kind==='brilliant')card.append(make('small','Na linha do motor, a peça jogada é capturada e há compensação apesar da perda de material.','muted'));
   const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
@@ -629,7 +637,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   function action(label,fn){const b=make('button',label);b.type='button';b.disabled=reviewBusy;b.onclick=fn;actions.append(b)}
   if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Ver melhor lance',()=>explore(prev,prior));
   if(next&&d.replyUci)action('Ver resposta',()=>explore(p,next));
-  if(!prev&&next&&d.best)action('Ver ideia do motor',()=>explore(p,next));
+  if((!prev||!r)&&line&&d.best)action('Ver ideia do motor',()=>explore(p,line));
+  if(!line&&!r&&C.legal(p).length)action('Analisar agora',()=>$('reviewRun').click());
   if(v)action('Voltar à partida',()=>{reviewVariation=null;reviewArrowOverride=null;renderGameReview()});
   if(actions.children.length)card.append(actions);
   if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
@@ -641,6 +650,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    card.append(details);
   }
  }
+ window.caissaRefreshReviewCoach=renderCoach;
  const previous=renderGameReview;renderGameReview=function(...args){const result=previous.apply(this,args);renderCoach();return result};
  renderCoach();
 });

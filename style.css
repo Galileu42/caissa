@@ -883,3 +883,9 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .training-launch #configMsg:empty{display:none}
 
 .download-center-list{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}.download-center-row{border:1px solid var(--border,#7775);border-radius:.6rem;padding:.75rem;min-width:0;display:grid;gap:.4rem}.download-center-head{display:flex;justify-content:space-between;align-items:center;gap:.75rem}.download-center-row progress{width:100%}.download-center-row small{overflow-wrap:anywhere}.nav-downloads{margin:.5rem 0}.review-coach select{max-width:100%}
+
+/* Explain the position alongside the board, above input and move controls. */
+.review-side>#reviewCoach {max-width:none;order:0;margin:0 0 12px;padding:12px;border-color:color-mix(in srgb,var(--accent) 48%,var(--line));}
+.review-side>#reviewCoach .review-coach-title small {color:var(--accent)}
+.piece-sound-toggle {min-height:34px;padding:5px 8px;font-size:12px;white-space:nowrap}
+.piece-sound-toggle[aria-pressed="true"] {color:var(--accent)}
