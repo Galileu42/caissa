@@ -2,6 +2,11 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.17
+
+- **Windows:** o ícone do cavalo e a identidade do CAISSA são associados à janela nativa e ao atalho, inclusive para a fixação na barra de tarefas. Após atualizar, remova e fixe novamente um atalho antigo que ainda mostre o ícone do Python.
+- **Promoção:** quatro peças visuais aparecem na própria coluna de chegada do peão, com a ordem adaptada à orientação do tabuleiro. Clique na peça ou use Escape para cancelar. Disponível no treino, análise livre e variantes de revisão.
+
 ## Versão 1.50.15
 
 - **Lumbra:** pausar o envio local preserva o arquivo parcial, inclusive após fechar o CAISSA. Selecione novamente o mesmo arquivo e clique em **Conferir e retomar envio**. O navegador compara SHA-256 de cada bloco previamente recebido antes de continuar a partir do último byte. Se o arquivo for diferente, o parcial não é sobrescrito; **Reiniciar envio** exige confirmação. A leitura direta do disco continua disponível e evita a cópia temporária.

@@ -47,5 +47,30 @@ let browser;
  await page.locator('nav [data-nav="train"]').click();
  await page.locator('#analyze').click();await page.locator('#freePositionCoach').waitFor({state:'visible'});
  await page.locator('#analyzeNow').click();await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
- assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis passed.');
+
+ // Free positioning: promotion choices are on the destination file, never below the board.
+ const whiteFen='4k3/P7/8/8/8/8/8/4K3 w - - 0 1',blackFen='4k3/8/8/8/8/8/p7/4K3 b - - 0 1';
+ const trainingPosition=fen=>page.evaluate(f=>{state=C.parse(f);analysisHistory=[state];selection=-1;orientation=1;flipped=false;analysisRunning=false;resetMarks();draw()},fen);
+ async function choosePromotion(board,panel,from,to,flipped=false){
+  const source=page.locator(board+' [data-sq="'+from+'"]'),dest=page.locator(board+' [data-sq="'+to+'"]');
+  await source.click();await dest.click();
+  const picker=page.locator(panel);await picker.waitFor({state:'visible'});
+  assert.equal(await picker.locator('.promotion-option img').count(),4);
+  const [d,b,p]=await Promise.all([dest.boundingBox(),page.locator(board).boundingBox(),picker.boundingBox()]);
+  assert(Math.abs(p.x-d.x)<3&&p.y>=b.y-2&&p.y+p.height<=b.y+b.height+2,'promotion must fit destination file and board: '+JSON.stringify({d,b,p}));
+  assert(p.y<=d.y+2&&p.y+p.height>=d.y+d.height-2,'promotion overlaps destination square');
+ }
+ await trainingPosition(whiteFen);await choosePromotion('#board','#promotion',16,0);await page.locator('#promotion').getByRole('button',{name:'Promover para Cavalo'}).click();
+ assert.equal(await page.locator('#board [data-sq="0"]').getAttribute('data-p'),'N');
+ await trainingPosition(blackFen);await page.locator('#flipBoard').click();await choosePromotion('#board','#promotion',96,112,true);
+ await page.keyboard.press('Escape');assert.equal(await page.locator('#promotion .promotion-option').count(),0);assert.equal(await page.locator('#board [data-sq="96"]').getAttribute('data-p'),'p');
+ await choosePromotion('#board','#promotion',96,112,true);await page.locator('#promotion').getByRole('button',{name:'Promover para Torre'}).click();
+ assert.equal(await page.locator('#board [data-sq="112"]').getAttribute('data-p'),'r');
+ // Same experience from the original review position (no existing variation).
+ await page.locator('nav [data-nav="review"]').click();
+ await page.evaluate(f=>{reviewGame={positions:[C.parse(f)],moves:[],tags:{}};reviewIndex=0;reviewVariation=null;reviewFlipped=false;reviewScores=[];reviewRows=[];renderGameReview()},whiteFen);
+ await choosePromotion('#reviewBoard','#reviewPromotion',16,0);
+ await page.locator('#reviewPromotion').getByRole('button',{name:'Promover para Bispo'}).click();
+ assert.equal(await page.evaluate(()=>reviewLivePos().b[0]),'B');
+ assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis and on-board promotion for both colors passed.');
  }finally{if(browser)await browser.close();proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

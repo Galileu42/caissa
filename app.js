@@ -200,6 +200,7 @@ function draw(){
   cell.onclick=()=>{if(performance.now()>=suppressClickUntil)click(i)};cell.draggable=false;cell.dataset.movable=sources.has(i)?'1':'0';cell.ondragstart=e=>e.preventDefault();
  }
  if(animation){const {from,to}=animation;animation=null;const node=[...b.children].find(x=>+x.dataset.sq===to)?.querySelector('.piece');if(node&&node.animate&&document.body.dataset.academyAnimations!=='off'&&!matchMedia('(prefers-reduced-motion: reduce)').matches){const sign=view===1?1:-1;node.animate([{transform:'translate('+((from%16-to%16)*100*sign)+'%,'+(((from>>4)-(to>>4))*100*sign)+'%)'},{transform:'translate(0,0)'}],{duration:130,easing:'cubic-bezier(.2,.75,.3,1)'})}}
+ if($('promotion').children.length)promotionPosition($('promotion'),b);
  drawArrow();if(currentEval)setEvaluation(currentEval,state);
 }
 const keyboardBoard=$('board');
@@ -230,7 +231,29 @@ function streamPlan(q){const ordered=q.get('order')==='asc';q.set('order',ordere
 function wrapStream(plan,q){plan.wrapped=true;q.delete('afterId');q.delete('afterRating');q.set('beforeId',plan.pivot)}
 $('start').onclick=async()=>{const min=+$('min').value,max=+$('max').value;if(!Number.isInteger(min)||!Number.isInteger(max)||min<0||max>4000||min>max){$('configMsg').textContent='Intervalo inválido.';return}const kind=$('sessionKind').value,timed=kind==='rush',infinite=kind==='unlimited';const q=new URLSearchParams({min,max,n:timed?'200':infinite?'40':$('amount').value,mode:$('mode').value,order:timed?'random':$('order').value,pop:$('pop').value});selected.forEach(t=>q.append('theme',t));const plan=infinite?streamPlan(q):null;$('start').disabled=true;$('configMsg').textContent='Selecionando exercícios…';const epoch=++requestEpoch;try{let p=await api('/api/puzzles?'+q);if(plan&&!p.length&&plan.pivot){wrapStream(plan,q);p=await api('/api/puzzles?'+q)}if(epoch!==requestEpoch)return;if(timed)p.sort((a,b)=>a.rating-b.rating);if(startSession(p,timed?'rush':'normal',plan)&&timed)beginRush()}catch(e){$('configMsg').textContent=e.message}finally{$('start').disabled=false}};
 $('review').onclick=()=>{let last=new Map();stats.history.forEach(x=>last.set(x.puzzle.id,x));for(const p of Object.values(stats.rushErrors||{}))if(!last.has(p.id)||!last.get(p.id).ok)last.set(p.id,{puzzle:p,ok:false});startSession([...last.values()].filter(x=>!x.ok).map(x=>x.puzzle).slice(0,200),'review')};
-function click(i){if((done&&!analysisMode)||busy||!state||$('promotion').children.length)return;if(C.side(state.b[i])===state.t){selection=selection===i?-1:i;draw();return}const choices=C.legal(state).filter(m=>m[0]===selection&&m[1]===i);if(choices.length>1){for(const m of choices){let b=el('button',({q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'})[m[2]]);b.onclick=()=>{$('promotion').replaceChildren();attempt(m)};$('promotion').append(b)}const cancel=el('button','Cancelar');cancel.onclick=()=>$('promotion').replaceChildren();$('promotion').append(cancel)}else if(choices.length===1)attempt(choices[0]);else feedback('Selecione um destino legal.');}
+const promotionNames={q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'};
+function promotionPosition(panel,board){
+ const cell=board.querySelector('[data-sq="'+panel.dataset.target+'"]');if(!cell)return;
+ const index=Array.from(board.children).indexOf(cell);
+ panel.style.setProperty('--promotion-column',index%8);
+ panel.classList.toggle('promotion-bottom',index>=32);
+}
+function showPromotion(panel,board,pos,choices,choose,cancel){
+ const target=String(choices[0][1]),key=C.fen(pos)+' '+choices.map(C.key).join(' ');
+ if(panel.dataset.key===key&&panel.children.length){promotionPosition(panel,board);return}
+ panel.replaceChildren();panel.dataset.key=key;panel.dataset.target=target;
+ panel.setAttribute('role','group');panel.setAttribute('aria-label','Escolher peça da promoção');
+ promotionPosition(panel,board);
+ for(const type of ['q','r','b','n']){
+  const move=choices.find(m=>m[2]===type);if(!move)continue;
+  const b=el('button','','promotion-option');b.type='button';b.title='Promover para '+promotionNames[type];b.setAttribute('aria-label',b.title);
+  b.append(piece(pos.t===1?type.toUpperCase():type));b.onclick=()=>{panel.replaceChildren();choose(move)};panel.append(b);
+ }
+ const close=el('button','×','promotion-cancel');close.type='button';close.title='Cancelar promoção (Esc)';close.setAttribute('aria-label','Cancelar promoção');close.onclick=()=>{panel.replaceChildren();cancel()};panel.append(close);
+ panel.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close.click()}};
+ panel.querySelector('.promotion-option')?.focus({preventScroll:true});
+}
+function click(i){if((done&&!analysisMode)||busy||!state||$('promotion').children.length)return;if(C.side(state.b[i])===state.t){selection=selection===i?-1:i;draw();return}const choices=C.legal(state).filter(m=>m[0]===selection&&m[1]===i);if(choices.length>1){showPromotion($('promotion'),$('board'),state,choices,attempt,()=>{selection=-1;draw();$('board').querySelector('[data-sq="'+i+'"]')?.focus({preventScroll:true})})}else if(choices.length===1)attempt(choices[0]);else feedback('Selecione um destino legal.');}
 function record(ok){
  if(retrying)return;
  results.push(ok);
@@ -555,13 +578,15 @@ renderGameReview=function(){
  else cur.append(el('p',last?C.san(v.positions[v.index-1],last)+' · '+(err?'sem avaliação':'aguardando classificação'):'Posição da variante'));
  variants.replaceChildren();for(const x of score?.lines||[]){const m=moves.find(m=>C.key(m)===x.pv?.[0]);if(!m)continue;const button=el('button',reviewLiveEval(p,x)+' · '+reviewLineSAN(p,x,12)+' · prof. '+x.depth,'review-variant');button.title='Jogar primeiro lance desta variante';button.onclick=()=>reviewLivePlay(m);variants.append(button)}
  if(!moves.length)variants.append(el('p',C.checked(p)?'Xeque-mate.':'Afogamento.'));
- if(reviewLivePromotion?.p===p){const choices=el('div','','review-board-tools');choices.append(el('span','Promover para:'));for(const m of reviewLivePromotion.choices){const button=el('button',({q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'})[m[2]]);button.onclick=()=>reviewLivePlay(m);choices.append(button)}const cancel=el('button','Cancelar');cancel.onclick=()=>{reviewLivePromotion=null;renderGameReview()};choices.append(cancel);hint.append(choices)}
+
  reviewLiveRequest(v);
 };
 // Promotion is also offered on the original position, before any branch exists.
 const renderLiveReview=renderGameReview;
 renderGameReview=function(){
- renderLiveReview();if(!reviewVariation&&reviewLivePromotion?.p===reviewLivePos()){const tools=el('div','','review-board-tools');tools.append(el('span','Promover para:'));for(const m of reviewLivePromotion.choices){const button=el('button',({q:'Dama',r:'Torre',b:'Bispo',n:'Cavalo'})[m[2]]);button.onclick=()=>reviewLivePlay(m);tools.append(button)}const cancel=el('button','Cancelar');cancel.onclick=()=>{reviewLivePromotion=null;renderGameReview()};tools.append(cancel);$('reviewBoardHint').append(tools)}
+ renderLiveReview();const panel=$('reviewPromotion'),board=$('reviewBoard'),pending=reviewLivePromotion;
+ if(pending?.p===reviewLivePos()&&!reviewBusy){showPromotion(panel,board,pending.p,pending.choices,reviewLivePlay,()=>{reviewLivePromotion=null;reviewLiveSelection=-1;renderGameReview()})}
+ else panel.replaceChildren();
 };
 $('reviewBoard').addEventListener('pointerdown',e=>{if(e.button!==0||reviewBusy||reviewLivePromotion)return;const cell=e.target.closest('.square'),p=reviewLivePos();if(!cell||C.side(p.b[+cell.dataset.sq])!==p.t)return;reviewLiveDrag={id:e.pointerId,p,from:+cell.dataset.sq,x:e.clientX,y:e.clientY,node:null};});
 function reviewLiveClearDrag(){if(reviewLiveDrag?.node)reviewLiveDrag.node.remove();reviewLiveDrag=null;}

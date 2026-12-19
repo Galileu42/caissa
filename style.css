@@ -889,3 +889,13 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .review-side>#reviewCoach .review-coach-title small {color:var(--accent)}
 .piece-sound-toggle {min-height:34px;padding:5px 8px;font-size:12px;white-space:nowrap}
 .piece-sound-toggle[aria-pressed="true"] {color:var(--accent)}
+
+/* Promotion: four native-set pieces, directly on the pawn's destination file. */
+.promotion-picker:empty{display:none}
+.promotion-picker{position:absolute;z-index:20;left:calc(var(--promotion-column,0)*12.5%);top:0;width:12.5%;height:50%;display:flex;flex-direction:column;background:#f4f2ed;border:1px solid #77776f;border-radius:5px;box-shadow:0 4px 18px #0008;box-sizing:border-box;overflow:visible}
+.promotion-picker.promotion-bottom{top:auto;bottom:0;flex-direction:column-reverse}
+.promotion-picker .promotion-option{display:grid;place-items:center;width:100%;height:25%;min-height:0;flex:1 1 25%;padding:3px;border:0;border-radius:0;background:transparent;cursor:pointer;box-sizing:border-box}
+.promotion-picker .promotion-option:hover,.promotion-picker .promotion-option:focus-visible{background:#b9cf8e;outline:2px solid #537c37;outline-offset:-2px}
+.promotion-picker .promotion-option .piece{width:100%;height:100%;object-fit:contain;pointer-events:none;max-height:100%;min-height:0}
+.promotion-picker .promotion-cancel{position:absolute;left:0;top:100%;width:100%;height:25px;min-height:0;padding:0;background:#202520;color:white;border:0;border-radius:0 0 5px 5px;line-height:1;font-size:20px}
+.promotion-picker.promotion-bottom .promotion-cancel{top:auto;bottom:100%;border-radius:5px 5px 0 0}
