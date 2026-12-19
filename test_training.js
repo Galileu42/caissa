@@ -62,12 +62,25 @@ console.log('Nested PGN import/export and strategic features OK');}
  const d=T.moveCoach(C,p,'d6b6',before,after,r);
  assert.equal(d.kind,'blunder');assert.match(d.message,/torre em b6/);assert.match(d.message,/sem recaptura imediata legal/);assert.equal(d.replyUci,'b8b6');assert.equal(d.bestUci,'d6d8');
  assert.equal(T.moveCoach(C,p,'d6b6',null,null,null).kind,'pending');
- assert(!T.moveCoach(C,p,'d6b6',before,{...after,pv:['a1a8']},r).message.includes('capturar torre'));
- const pos=T.positionCoach(C,C.apply(p,C.legal(p).find(x=>C.key(x)==='d6b6')),after);assert.match(pos.message,/capturar torre em b6/);
+ assert(!T.moveCoach(C,p,'d6b6',before,{...after,pv:['a1a8']},r).message.includes('capturar a torre'));
+ const pos=T.positionCoach(C,C.apply(p,C.legal(p).find(x=>C.key(x)==='d6b6')),after);assert.match(pos.message,/capturar a torre em b6/);
  const mate=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
  assert.match(T.moveCoach(C,mate,'g6g7',null,null,null).message,/Xeque-mate/);
  const stall=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
  assert.match(T.moveCoach(C,stall,'g6f7',null,null,null).message,/afogamento/);
+ assert.match(d.message,/As brancas jogaram Rxb6/);
+ assert.match(d.message,/Uma escolha mais forte seria Rd8\+/);
+ assert.match(d.message,/0,00 para -5,00/);
+ assert(!/\bmotor\b/i.test([d.message,...d.facts,pos.message].join(' ')));
+ const opening=C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+ const openingIdea=T.positionCoach(C,opening,{type:'cp',score:28,pv:['g1f3','d7d5','d2d4'],depth:18});
+ assert.match(openingIdea.message,/desenvolve o cavalo para f3/);
+ assert.match(openingIdea.message,/d4 e e5 no centro/);
+ const black=C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
+ const blackBefore={type:'cp',score:70,pv:['g8f6','d2d4'],depth:18},blackAfter={type:'cp',score:80,pv:['e2e4','h7h5'],depth:18};
+ const blackCoach=T.moveCoach(C,black,'a7a6',blackBefore,blackAfter,T.reviewClassification(blackBefore,blackAfter,'a7a6'));
+ assert.match(blackCoach.message,/As pretas jogaram a6/);assert.match(blackCoach.message,/Nf6/);assert.match(blackCoach.message,/\+0,70 para -0,80/);
+ assert(!/\bmotor\b/i.test([blackCoach.message,...blackCoach.facts,openingIdea.message].join(' ')));
  console.log('Coach: legal PV, unrecapturable rook, illegal PV rejection, pending analysis, mate and stalemate OK');
 }
 

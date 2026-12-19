@@ -31,7 +31,7 @@ let browser;
  // No stale evaluation after switching to another position.
  await page.locator('#reviewPGN').fill('1. e4 e5 2. Nf3 Nc6 *');await page.locator('#reviewRun').click();
  await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor({timeout:20000});
- await page.locator('#reviewNext').click();assert.match(await coach.textContent(),/e4/);
+ await page.locator('#reviewNext').click();assert.match(await coach.locator('.review-coach-message').textContent(),/As brancas jogaram e4/);assert(!/\bmotor\b/i.test(await coach.textContent()));assert.match(await page.locator('#reviewCurrent .review-explanation').textContent(),/As brancas jogaram e4/);
  const audio=await page.evaluate(()=>window.playedAudio);assert(audio.length>0&&audio[0].peak>0);
  // Test a simple and capturing move and the mute toggle as distinct generated signals.
  const result=await page.evaluate(()=>{
@@ -48,6 +48,14 @@ let browser;
  await page.locator('#analyze').click();await page.locator('#freePositionCoach').waitFor({state:'visible'});
  await page.locator('#analyzeNow').click();await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
 
+ // A completed free analysis on either side of a move gives an actual comparison.
+ await page.waitForFunction(()=>!analysisRunning);
+ await page.locator('#board [data-sq="99"]').click();await page.locator('#board [data-sq="67"]').click();
+ await page.locator('#analyzeNow').click();
+ await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'As brancas jogaram d4'}).waitFor({timeout:15000});
+ assert.match(await page.locator('#freePositionCoach .review-coach-message').textContent(),/e4/);
+ assert(!/\bmotor\b/i.test(await page.locator('#freePositionCoach').textContent()));
+ await page.waitForFunction(()=>!analysisRunning);
  // Free positioning: promotion choices are on the destination file, never below the board.
  const whiteFen='4k3/P7/8/8/8/8/8/4K3 w - - 0 1',blackFen='4k3/8/8/8/8/8/p7/4K3 b - - 0 1';
  const trainingPosition=fen=>page.evaluate(f=>{state=C.parse(f);analysisHistory=[state];selection=-1;orientation=1;flipped=false;analysisRunning=false;resetMarks();draw()},fen);

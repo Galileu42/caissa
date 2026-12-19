@@ -2,6 +2,10 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.18
+
+- **Explicador:** textos naturais em português mostram o lance jogado, a resposta adversária, a alternativa e os efeitos concretos nas variantes (material, desenvolvimento, centro, estrutura de peões e segurança dos reis). Quando faltam evidências, a explicação não inventa uma causa. Na análise livre e ao vivo, dois resultados consecutivos concluídos na mesma profundidade permitem comparar os lances sem alterar a classificação salva da partida.
+
 ## Versão 1.50.17
 
 - **Windows:** o ícone do cavalo e a identidade do CAISSA são associados à janela nativa e ao atalho, inclusive para a fixação na barra de tarefas. Após atualizar, remova e fixe novamente um atalho antigo que ainda mostre o ícone do Python.
