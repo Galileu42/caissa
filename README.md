@@ -2,6 +2,11 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.20
+
+- **Sons das peças:** em Configurações → Aparência, escolha A · Madeira seca ou B · Madeira encorpada, escute uma prévia de movimento/captura e ajuste o volume. As gravações reais funcionam offline e a preferência é salva automaticamente. O estilo retrô permanece disponível. O botão de prévia não altera a preferência de som ativado/desativado.
+- **Créditos dos sons:** [Piece Placement](https://freesound.org/people/el_boss/sounds/546119/) e [Piece Capture](https://freesound.org/people/el_boss/sounds/546120/), por el_boss (Freesound), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). A e B foram recortadas e editadas; roque e promoção combinam gravações de colocação de peças. Não são arquivos do Chess.com.
+
 ## Versão 1.50.19
 
 - **Áudio:** impactos curtos e variados, com transientes de contato e ressonância amortecida de madeira. Captura, roque e promoção usam contatos distintos; os sons continuam offline, com volume, estilos e mudo configuráveis.

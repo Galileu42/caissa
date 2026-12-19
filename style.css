@@ -913,3 +913,5 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .coach-best{background:var(--panel2)}
 .coach-variation{font-size:12px!important;color:var(--muted);font-variant-numeric:tabular-nums}
 @media(max-width:480px){.coach-section{padding:8px}.coach-section p{font-size:12px}}
+
+.sound-preview-buttons{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}.sound-preview-buttons button{flex:1 1 110px;min-height:36px;white-space:normal}

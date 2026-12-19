@@ -12,13 +12,37 @@ let browser;
  const page=await browser.newPage({viewport:{width:1280,height:800}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.addInitScript(()=>{
   window.playedAudio=[];
-  class AudioMock{constructor(){this.sampleRate=44100;this.state='running';this.destination={}}createBuffer(channels,length){const a=new Float32Array(length);return{getChannelData:()=>a,length}}createBufferSource(){return{connect(){},disconnect(){},start(){const samples=this.buffer.getChannelData(0);window.playedAudio.push({length:samples.length,peak:Math.max(...samples.map(Math.abs)),sum:samples.reduce((a,b)=>a+Math.abs(b),0)});this.onended?.()}}}createGain(){return{gain:{value:1},connect(){},disconnect(){}}}}
+  class AudioMock{constructor(){this.sampleRate=44100;this.state='running';this.destination={}}createBuffer(channels,length,sampleRate){const a=new Float32Array(length);return{getChannelData:()=>a,length,sampleRate}}createBufferSource(){return{connect(){},disconnect(){},start(){const samples=this.buffer.getChannelData(0);window.playedAudio.push({length:samples.length,sampleRate:this.buffer.sampleRate,peak:Math.max(...samples.map(Math.abs)),sum:samples.reduce((a,b)=>a+Math.abs(b),0)});this.onended?.()}}}createGain(){return{gain:{value:1},connect(){},disconnect(){}}}}
   window.AudioContext=AudioMock;
  });
  await page.route('**/api/status',async r=>{const res=await r.fetch();const d=await res.json();await r.fulfill({json:{...d,engine:true,engine_info:{state:'ready',name:'Stockfish teste',path:'test'}}})});
  await page.route('**/api/analyze',async r=>{const d=r.request().postDataJSON();const pv=d.fen.includes(' w ')?['e2e4']:['e7e5'];await r.fulfill({json:{lines:[{type:'cp',score:20,depth:18,pv}]}})});
  await page.route('**/api/analyze/batch',r=>{const d=r.request().postDataJSON();return r.fulfill({json:{results:d.fens.map(fen=>({lines:[{type:'cp',score:10,depth:18,pv:fen.includes(' w ')?['e2e4']:['e7e5'] }]}))}})});
  await page.goto(url);await page.waitForFunction(()=>!document.body.classList.contains('profile-loading'));
+ // Real licensed recordings are selectable and previewable in Appearance only.
+ await page.locator('nav [data-nav="settings"]').click();
+ await page.locator('[data-tab=settingsAppearance]').click();
+ const style=page.locator('#academySoundStyle');
+ assert.equal(await style.inputValue(),'classic');
+ assert.equal(await page.locator('#settingsAppearance #academySoundStyle').count(),1);
+ assert.equal(await page.locator('#page-review #academySoundStyle, #page-train #academySoundStyle').count(),0);
+ await page.locator('#sound').selectOption('off');
+ const audioBefore=await page.evaluate(()=>window.playedAudio.length);
+ await page.locator('#academySoundPreview').click();
+ assert.equal(await page.locator('#sound').inputValue(),'off');
+ assert.equal(await page.evaluate(()=>window.playedAudio.length),audioBefore+1);
+ await style.selectOption('soft');
+ assert.equal(await page.evaluate(()=>document.body.dataset.academySoundStyle),'soft');
+ await page.locator('#academySoundPreview').click();
+ const two=await page.evaluate(()=>window.playedAudio.slice(-2));
+ assert.notEqual(two[0].sum,two[1].sum);
+ assert(two.every(x=>x.sampleRate===48000&&x.peak>0&&x.peak<=.95));
+ await page.locator('#academyCapturePreview').click();
+ assert.notEqual(await page.evaluate(()=>window.playedAudio.at(-1).length),two[1].length);
+ const recorded=await page.evaluate(()=>{const ctx=new AudioContext();return ['classic','soft'].every(style=>['move','capture','castle','promotion'].every(kind=>{const b=recordedBuffer(kind,style,ctx);return b===recordedBuffer(kind,style,ctx)&&b.sampleRate===48000&&b.getChannelData(0).some(v=>v!==0)}))});
+ assert(recorded);
+ await page.locator('#sound').selectOption('on');
+ await style.selectOption('classic');
  await page.locator('nav [data-nav="review"]').click();
  const coach=page.locator('#reviewCoach');await coach.waitFor({state:'visible'});
  assert.match(await coach.textContent(),/EXPLICADOR CAISSA/);
