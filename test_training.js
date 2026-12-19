@@ -273,3 +273,35 @@ function TrainingForPositionTest(){return require('./training.js')}
  a.equal(T.adaptiveCoachPlan([recent,old],60,now).plan[1].action,'endgame');
  console.log('Candidate evidence, exact highlighted squares, phase diagnostics and chronological training plan OK');
 }
+
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const checks=[
+ ['4k3/8/8/8/3p1N2/8/8/4K3 w - - 0 1','f4d3',['f4h5','d4d3'],['denial','blockade']],
+ ['4k3/8/8/3P1n2/8/8/8/4K3 b - - 0 1','f5d6',['f5h4','d5d6'],['denial','blockade']],
+ ['4k3/8/8/8/3p4/8/8/R5K1 w - - 0 1','a1d1',['a1a2','d4d3'],['contested','file']],
+ ['4k3/4b3/8/8/8/8/8/R5K1 w - - 0 1','a1e1',['a1d1','e7d6'],['restriction']],
+ ['4k3/8/8/8/2P5/2N5/8/4K3 w - - 0 1','c3d5',[],['outpost']],
+ ['4k3/8/4p3/8/2P5/2N5/8/4K3 w - - 0 1','c3d5',[],[]],
+ ];
+ for(const [fen,best,alt,kinds] of checks){
+  const p=C.parse(fen),line={pv:[best]},other={pv:alt};
+  const facts=T.strategyReport(C,p,line,[other]);a.deepEqual(facts.map(f=>f.kind),kinds,fen);
+  for(const fact of facts){
+   a(fact.squares.every(s=>/^[a-h][1-8]$/.test(s)));
+   if(fact.kind==='denial')a(!C.legal(C.move(p,best)).some(m=>C.key(m)===fact.reply));
+   if(fact.kind==='contested')a(C.legal(C.move(C.move(p,best),fact.reply)).some(m=>C.key(m)===fact.counter));
+   if(fact.kind==='restriction'){
+    const after=C.move(p,best),before=C.move(p,alt[0]);a(fact.lost.every(u=>C.legal(before).some(m=>C.key(m)===u)&&!C.legal(after).some(m=>C.key(m)===u)));
+   }
+  }
+ }
+ const p=C.parse(checks[0][0]),best={type:'cp',score:100,depth:18,pv:['f4d3']},after={type:'cp',score:100,depth:18,pv:['d4d3']};
+ const coach=T.moveCoach(C,p,'f4h5',best,after,T.reviewClassification(best,after,'f4h5'));
+ a.match(coach.message,/Nd3 impede essa resposta específica/);a.match(T.positionCoach(C,p,best).message,/peão passado adversário/);
+ a.deepEqual(T.strategyReport(C,p,{pv:['a1a8']},[]),[]);
+ a.equal(T.strategicFeatures(C,p,-p.t).mobility,null);
+ // Check response is a tactical necessity, not a quiet prophylactic manoeuvre.
+ const checked=C.parse('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1');a.deepEqual(T.strategyReport(C,checked,{pv:['e1e2']},[]),[]);
+ console.log('Prophylaxis: legal denial, mirrored blockade, contested advance, pin restriction, supported outpost and false-positive rejection passed');
+}

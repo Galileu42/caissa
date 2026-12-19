@@ -13,7 +13,7 @@
  };
  T.clockCredit=function(last,now){const n=now-last;return Number.isFinite(n)&&n>=0&&n<=15000?n:0};
  const previous=T.strategicChanges;
- T.strategicChanges=function(C,p,q){const result=previous(C,p,q),side=p.t,a=T.strategicFeatures(C,p,side),b=T.strategicFeatures(C,q,side);if(Math.abs(b.mobility-a.mobility)>=3)result.push('Mobilidade legal estimada: '+a.mobility+' → '+b.mobility+' lances (indicador, não avaliação).');return result};
+ T.strategicChanges=function(C,p,q){const result=previous(C,p,q),side=p.t,a=T.strategicFeatures(C,p,side),b=T.strategicFeatures(C,q,side);if(Number.isFinite(a.mobility)&&Number.isFinite(b.mobility)&&Math.abs(b.mobility-a.mobility)>=3)result.push('Mobilidade legal: '+a.mobility+' → '+b.mobility+' lances (indicador, não avaliação).');return result};
 })(typeof window!=='undefined'?window:globalThis);
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
  const day=$('coachDayProgress');

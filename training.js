@@ -125,7 +125,7 @@ function strategicFeatures(C,p,side){
  const files=Array.from({length:8},(_,f)=>pawns.filter(i=>(i&7)===f).length);
  const isolated=pawns.filter(i=>!files[(i&7)-1]&&!files[(i&7)+1]).length,doubled=files.reduce((n,x)=>n+Math.max(0,x-1),0),passed=pawns.filter(i=>!opp.some(j=>Math.abs((i&7)-(j&7))<=1&&((i>>4)-(j>>4))*side>0)).length;
  const home=side===1?7:0,developed=pieces.filter(i=>['n','b'].includes(p.b[i].toLowerCase())&&(i>>4)!==home).length,openRooks=pieces.filter(i=>p.b[i].toLowerCase()==='r'&&!files[i&7]&&!opp.some(j=>(j&7)===(i&7))).length;
- const mobility=C.legal({...p,t:side,ep:p.t===side?p.ep:-1}).length,king=p.b.indexOf(side===1?'K':'k'),shield=pawns.filter(i=>Math.abs((i&7)-(king&7))<=1&&((king>>4)-(i>>4))*side===1).length;
+ const mobility=p.t===side?C.legal(p).length:null,king=p.b.indexOf(side===1?'K':'k'),shield=pawns.filter(i=>Math.abs((i&7)-(king&7))<=1&&((king>>4)-(i>>4))*side===1).length;
  return {isolated,doubled,passed,developed,openRooks,mobility,shield};
 }
 function strategicChanges(C,before,after){
@@ -360,7 +360,7 @@ globalThis.CaissaLab=function academyLab(){
  const oldMasters=$('academyMasters').onclick;$('academyMasters').onclick=async()=>{if(!token.value.trim()){await oldMasters();return}const root=$('academyMastersResult');root.textContent='Consultando Lichess Masters…';try{const g=reviewModel.parseReviewPGN($('academyExplorerLine').value,C,START_FEN),p=g.positions.at(-1),r=await api('/api/study/masters',{fen:C.fen(p),token:token.value.trim()});root.replaceChildren(el('h3',r.source+(r.opening?' · '+r.opening:'')));for(const x of r.moves||[]){const m=C.legal(p).find(y=>C.key(y)===x.uci);if(m)root.append(button(C.san(p,m)+' · '+(x.white+x.draws+x.black)+' partidas · '+x.white+' B / '+x.draws+' E / '+x.black+' P',()=>{$('academyExplorerLine').value=[...g.moves.map(x=>x.uci),x.uci].join(' ');academyExplorer();$('academyMasters').click()}))}if(!r.moves?.length)root.append(text('Nenhum lance registrado.'))}catch(e){root.textContent=e.message}};
  const stylePicker=select([['normal','Stockfish padrão'],['attack','Agressivo · prioriza xeques e capturas'],['position','Posicional · estrutura e desenvolvimento'],['defense','Defensivo · proteção e atividade do rei']]);stylePicker.id='labOpponentStyle';$('academyTournamentStatus').after(label('Estilo do adversário (experimental)',stylePicker));stylePicker.onchange=()=>{prefs().opponentStyle=stylePicker.value;save()};const defaultReply=engineReply;engineReply=async function(){
  const style=stylePicker.value;if(style==='normal'||!enginePracticeSide||!analysisMode||state.t===enginePracticeSide||!C.legal(state).length){return defaultReply()}
- const pos=state,token=++practiceToken,side=pos.t,skill=Number($('practiceLevel').value);busy=true;draw();feedback('Stockfish · selecionando resposta por estilo…');try{const r=await api('/api/analyze',{fen:C.fen(pos),depth:skill===20?18:Math.max(10,Math.min(16,8+Math.floor(skill/2))),multipv:3,skill:20});if(token!==practiceToken||state!==pos||!enginePracticeSide||!analysisMode)return;const best=r.lines?.[0];if(!best)throw Error('Sem avaliação');const f0=reviewModel.strategicFeatures(C,pos,side),eligible=r.lines.filter(x=>reviewModel.expectedScore(best)-reviewModel.expectedScore(x)<=.025+(20-skill)*.004).map(x=>({m:C.legal(pos).find(y=>C.key(y)===x.pv?.[0]),x})).filter(x=>x.m);if(!eligible.length)throw Error('Sem lance legal');function merit(x){const m=x.m,q=C.apply(pos,m),f=reviewModel.strategicFeatures(C,q,side),capture=pos.b[m[1]]!=='.'||m[3]==='ep';if(style==='attack')return 2*+capture+3*+C.checked(q)+.05*f.mobility;if(style==='position')return 2*(f.developed-f0.developed)+2*(f.passed-f0.passed)+f.openRooks-f0.openRooks-(f.isolated-f0.isolated)-(f.doubled-f0.doubled);return 2*(f.shield-f0.shield)+2*+(m[3]==='castle')}
+ const pos=state,token=++practiceToken,side=pos.t,skill=Number($('practiceLevel').value);busy=true;draw();feedback('Stockfish · selecionando resposta por estilo…');try{const r=await api('/api/analyze',{fen:C.fen(pos),depth:skill===20?18:Math.max(10,Math.min(16,8+Math.floor(skill/2))),multipv:3,skill:20});if(token!==practiceToken||state!==pos||!enginePracticeSide||!analysisMode)return;const best=r.lines?.[0];if(!best)throw Error('Sem avaliação');const f0=reviewModel.strategicFeatures(C,pos,side),eligible=r.lines.filter(x=>reviewModel.expectedScore(best)-reviewModel.expectedScore(x)<=.025+(20-skill)*.004).map(x=>({m:C.legal(pos).find(y=>C.key(y)===x.pv?.[0]),x})).filter(x=>x.m);if(!eligible.length)throw Error('Sem lance legal');function merit(x){const m=x.m,q=C.apply(pos,m),f=reviewModel.strategicFeatures(C,q,side),capture=pos.b[m[1]]!=='.'||m[3]==='ep';if(style==='attack')return 2*+capture+3*+C.checked(q);if(style==='position')return 2*(f.developed-f0.developed)+2*(f.passed-f0.passed)+f.openRooks-f0.openRooks-(f.isolated-f0.isolated)-(f.doubled-f0.doubled);return 2*(f.shield-f0.shield)+2*+(m[3]==='castle')}
  eligible.sort((a,b)=>merit(b)-merit(a)||reviewModel.expectedScore(b.x)-reviewModel.expectedScore(a.x));busy=false;analysisPlay(eligible[0].m);if(!practiceTerminal())feedback('Sua vez · estilo experimental, sem rating.','good')
  }catch(e){if(token===practiceToken){stopEnginePractice();draw();feedback('Treino interrompido: '+e.message,'bad')}}};
  const diagnostics=el('div','','storage-location');diagnostics.append(el('h3','Central de diagnóstico'),button('Verificar bancos e ambiente',async()=>{try{const r=await api('/api/diagnostics');diagnosticsOut.textContent=JSON.stringify(r,null,2)}catch(e){diagnosticsOut.textContent=e.message}}),button('Exportar diagnóstico',async()=>{try{exportJSON(await api('/api/diagnostics'),'caissa-diagnostico-tecnico.json')}catch(e){diagnosticsOut.textContent=e.message}}));const repairDate=select([]),repairStatus=text('');const repairRead=button('Listar cópias recuperáveis',async()=>{try{const r=await api('/api/profile/backups');repairDate.replaceChildren(...r.dates.map(x=>{const o=el('option',x);o.value=x;return o}));repairStatus.textContent=r.dates.length+' cópias disponíveis'}catch(e){repairStatus.textContent=e.message}});const repairButton=button('Restaurar cópia selecionada',async()=>{if(!repairDate.value){repairStatus.textContent='Liste e selecione uma data.';return}if(profileBusy||profilePending){repairStatus.textContent='Há gravação pendente. Exporte o progresso e feche outras janelas.';return}if(!confirm('Restaurar o perfil de '+repairDate.value+'? As alterações posteriores não estarão no perfil restaurado. O banco atual será preservado em quarentena.'))return;try{const r=await api('/api/profile/restore-backup',{date:repairDate.value,confirm:'RESTAURAR'});profileReady=false;profilePending=null;cacheProfile(false);repairStatus.textContent='Restaurado. Banco anterior em '+r.quarantine+'. Recarregue o aplicativo.';window.location.reload()}catch(e){repairStatus.textContent=e.message}});diagnostics.append(el('h3','Recuperar perfil danificado'),text('Restaura um backup para um banco novo. Fecha outras janelas antes de restaurar.'),repairRead,repairDate,repairButton,repairStatus);
@@ -566,6 +566,96 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(pos.full<=12&&g.developed>f.developed)ideas.push('tem mais peças menores desenvolvidas');
   return ideas.slice(0,3);
  }
+ // Strategic interpretation: concrete changes on a legal move and named counterplay.
+ function passedPawn(C,p,i){
+  const own=C.side(p.b[i]);if(!own||p.b[i].toLowerCase()!=='p')return false;
+  return !p.b.some((x,j)=>validSquare(j)&&x===(own===1?'p':'P')&&Math.abs((i&7)-(j&7))<=1&&((i>>4)-(j>>4))*own>0);
+ }
+ function strategicMoveFacts(C,pos,step){
+  if(!step||C.checked(pos)||C.checked(step.next))return [];
+  const q=step.next,side=pos.t,[from,to]=step.move,piece=step.piece.toLowerCase(),out=[];
+  const add=(kind,text,squares)=>out.push({kind,text,squares:[...new Set(squares)]});
+  // A passed pawn remains on the board and a non-pawn occupies its immediate advance square.
+  if(piece!=='p'&&!step.move[2]){
+   const i=to-16*side;
+   if(validSquare(i)&&C.side(q.b[i])===-side&&passedPawn(C,q,i))
+    add('blockade','Com '+step.san+', '+pieceArticle(piece)+' '+names[piece]+' ocupa '+step.to+', imediatamente à frente do peão passado adversário de '+C.sq(i)+'. O avanço direto fica bloqueado; é preciso verificar se o bloqueador pode ser expulso.',[step.from,step.to,C.sq(i)]);
+  }
+  const before=positionalProfile(C,pos,side),after=positionalProfile(C,q,side);
+  if(after.outposts.includes(step.to)&&!before.outposts.includes(step.to))
+   add('outpost','Com '+step.san+', '+pieceArticle(piece)+' '+names[piece]+' ocupa '+step.to+', apoiado por um peão e sem peão adversário capaz de contestar diretamente essa casa. É um posto avançado potencial; trocas e ataques de peças ainda são possíveis.',[step.from,step.to]);
+  // A quiet rook move on a file free of own pawns, with an actual opposing pawn target.
+  if(piece==='r'&&pos.b[to]==='.'&&(from&7)!==(to&7)){
+   const file=to&7,ownP=side===1?'P':'p',enemyP=side===1?'p':'P';
+   const own=q.b.some((x,i)=>validSquare(i)&&(i&7)===file&&x===ownP);
+   const targets=attackSquares(C,q,to).filter(i=>q.b[i]===enemyP);
+   if(!own&&targets.length)add('file','A torre em '+step.to+' passa a pressionar o peão de '+C.sq(targets[0])+' pela coluna semiaberta. Isso cria um alvo concreto, embora a captura precise ser calculada.',[step.from,step.to,C.sq(targets[0])]);
+  }
+  if(['n','b','r'].includes(piece)&&pos.b[to]==='.'&&!step.move[2]){
+   const reach=(p,i)=>attackSquares(C,p,i).filter(j=>C.side(p.b[j])!==side).length;
+   const a=reach(pos,from),b=reach(q,to);
+   if(b-a>=3&&a<=4&&!(T.positionPhase(C,pos)==='Abertura'&&['n','b'].includes(piece)&&(from>>4)===(side===1?7:0)))add('activity','A peça em '+step.from+' tinha poucas casas acessíveis; em '+step.to+' seu alcance geométrico aumenta de '+a+' para '+b+' casas. É uma melhoria de atividade, não uma garantia de mobilidade legal futura.',[step.from,step.to]);
+  }
+  return out.slice(0,3);
+ }
+ function describeReply(C,base,step){
+  if(!step)return null;
+  const pawn=step.piece.toLowerCase()==='p',to=step.move[1],side=base.t;
+  if(step.move[2])return 'uma promoção';
+  if(captureText(step))return 'uma captura de '+captureText(step);
+  if(C.checked(step.next))return 'um xeque';
+  if(pawn){
+   if(passedPawn(C,base,step.move[0]))return 'o avanço de um peão passado';
+   if(attackSquares(C,step.next,to).some(i=>step.next.b[i]===(side===1?'p':'P')))return 'uma ruptura de peões';
+  }
+  if(['r','q'].includes(step.piece.toLowerCase())&&(to>>4)===(side===1?1:6))return 'uma entrada na sétima fileira';
+  if(['n','b'].includes(step.piece.toLowerCase())&&positionalProfile(C,step.next,side).outposts.includes(step.to))return 'a ocupação de um posto avançado potencial';
+  return null;
+ }
+ // A comparison uses two actual legal first moves. Never invent an opponent
+ // move by flipping the turn. Check evasion and forced tactical lines are not
+ // labelled prophylaxis. A legal recapture is evidence, not a winning exchange.
+ function prophylaxisFacts(C,pos,played,preferred){
+  const a=played?.steps?.[0],b=preferred?.steps?.[0],reply=played?.steps?.[1],out=[];
+  if(!a||!b||a.uci===b.uci||C.checked(pos)||C.checked(a.next)||C.checked(b.next))return out;
+  const legalA=C.legal(a.next),legalB=C.legal(b.next);
+  if(!legalA.length||!legalB.length)return out;
+  const add=(kind,text,squares,extra={})=>out.push({kind,text,squares:[...new Set(squares)],alternative:a.uci,preferred:b.uci,...extra});
+  const intent=describeReply(C,a.next,reply);
+  if(intent&&reply){
+   const m=legalB.find(x=>C.key(x)===reply.uci);
+   if(!m)add('denial','Depois de '+a.san+', as '+sideName(-pos.t)+' podem jogar '+reply.san+' ('+intent+'). '+b.san+' impede essa resposta específica: o movimento de '+reply.from+' para '+reply.to+' deixa de ser legal. O adversário ainda pode ter outros recursos.',[a.from,a.to,b.from,b.to,reply.from,reply.to],{reply:reply.uci});
+   else if(a.next.b[reply.move[0]]===b.next.b[m[0]]&&a.next.b[reply.move[1]]===b.next.b[m[1]]&&m[3]===reply.move[3]){
+    const x=reply.next,y=C.apply(b.next,m),captures=(p)=>C.legal(p).filter(z=>z[1]===m[1]&&C.side(p.b[z[1]])===-p.t);
+    const old=captures(x),now=captures(y);
+    if(!old.length&&now.length)add('contested','Depois de '+a.san+', a resposta '+reply.san+' ('+intent+') não admite captura imediata da peça que chega a '+reply.to+'. Com '+b.san+', a mesma manobra permite '+C.san(y,now[0])+'. É uma defesa concreta a investigar, não prova de ganho material.',[b.from,b.to,reply.from,reply.to,C.sq(now[0][0])],{reply:reply.uci,counter:C.key(now[0])});
+   }
+  }
+  // Name the restricted piece, not just a total of legal moves; require
+  // identical piece on its original square on both branches.
+  const restrictions=[];
+  for(let i=0;i<128;i++)if(validSquare(i)&&C.side(a.next.b[i])===-pos.t&&a.next.b[i]===b.next.b[i]&&['n','b','r','q'].includes(a.next.b[i].toLowerCase())){
+   const old=legalA.filter(m=>m[0]===i),now=legalB.filter(m=>m[0]===i);
+   if(old.length-now.length<3)continue;
+   const allowed=new Set(now.map(C.key)),lost=old.filter(m=>!allowed.has(C.key(m)));
+   restrictions.push({i,old,now,lost,piece:a.next.b[i].toLowerCase()});
+  }
+  restrictions.sort((x,y)=>(y.old.length-y.now.length)-(x.old.length-x.now.length));
+  const r=restrictions[0];
+  if(r)add('restriction','Em comparação com '+a.san+', '+b.san+' restringe '+pieceArticle(r.piece)+' '+names[r.piece]+(['r','q'].includes(r.piece)?' adversária em ':' adversário em ')+C.sq(r.i)+': de '+r.old.length+' para '+r.now.length+' lances legais. Por exemplo, '+r.lost.slice(0,2).map(m=>C.san(a.next,m)).join(' e ')+' deixam de estar disponíveis. Isso caracteriza restrição imediata, não necessariamente uma vantagem duradoura.',[b.from,b.to,C.sq(r.i),...r.lost.slice(0,2).map(m=>C.sq(m[1]))],{piece:C.sq(r.i),lost:r.lost.map(C.key)});
+  return out.slice(0,2);
+ }
+ function strategyReport(C,pos,line,lines=[]){
+  const preferred=walk(C,pos,line?.pv),first=preferred.steps[0];if(!first)return [];
+  const facts=strategicMoveFacts(C,pos,first);
+  const seen=new Set([first.uci]),prevent=[];
+  for(const other of (Array.isArray(lines)?lines:[]).slice(0,3)){
+   const branch=walk(C,pos,other?.pv),u=branch.steps[0]?.uci;if(!u||seen.has(u))continue;seen.add(u);
+   prevent.push(...prophylaxisFacts(C,pos,branch,preferred));
+  }
+  const unique=prevent.filter((f,i)=>prevent.findIndex(x=>x.kind===f.kind&&(x.reply||x.piece)===(f.reply||f.piece))===i);
+  return [...unique.sort((a,b)=>(a.kind==='restriction')-(b.kind==='restriction')).slice(0,2),...facts].slice(0,4);
+ }
  // Compare legal replies after two moves from the same starting position.
  function candidateRestriction(C,pos,a,b){
   if(!a||!b||a.uci===b.uci||C.checked(a.next)||C.checked(b.next))return [];
@@ -668,8 +758,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
     const ideas=moveIdeas(C,pos,first),follow=p.steps.slice(1,4),last=p.steps.at(-1),delta=last?material(C,last.next,pos.t)-material(C,pos,pos.t):0;
     let message=(line.type==='cp'&&line.score<=-180?'Uma forma de resistir para as ':'A melhor opção encontrada para as ')+side+' é '+first.san+'.';
     if(capture)message='Com '+first.san+', as '+side+' podem capturar '+capture+'.';
-    const other=ideas.filter(x=>!x.startsWith('captura '));
-    if(other.length)message+=' O lance '+joinIdeas(other)+'.';
+    const other=ideas.filter(x=>!x.startsWith('captura ')),plan=strategicMoveFacts(C,pos,first);
+    if(plan.length)message+=' '+plan[0].text;
+    else if(other.length)message+=' O lance '+joinIdeas(other)+'.';
     if(follow.length&&delta>0)message+=' Na sequência '+p.san+', o saldo material melhora em '+delta+' '+(delta===1?'ponto':'pontos')+'.';
     else if(follow.length&&ideas.length)message+=' A continuação calculada é '+p.san+'.';
     if(!ideas.length&&delta<=0)message+=' Vale explorar a continuação '+(p.san||first.san)+' para entender o plano; não há uma vantagem tática evidente na linha disponível.';
@@ -696,6 +787,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const movedVictim=response&&response.move[1]===m[1]&&cap;
   const alternative=best.steps[0],different=alternative&&alternative.uci!==uci;
   const played='As '+side+' jogaram '+san+'.';
+  const plan=strategicMoveFacts(C,pos,step),prevention=different?prophylaxisFacts(C,pos,actual,best):[];
   const why=moveIdeas(C,pos,step),better=moveIdeas(C,pos,alternative),contrast=different?[...comparisonIdeas(C,pos,actual,best),...candidateRestriction(C,pos,step,alternative)].slice(0,3):[];
   const evalBefore=scoreText(before),evalAfter=scoreText(after,-1);
   const evaluation=evalBefore!==null&&evalAfter!==null&&evalBefore!==evalAfter?' A avaliação para as '+side+' passa de '+evalBefore+' para '+evalAfter+'.':'';
@@ -710,6 +802,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   else if(bad&&response&&C.checked(response.next))reason='As '+enemy+' respondem com '+response.san+', dando xeque e obrigando uma defesa.';
   else if(bad)reason='O lance piora a posição'+(contrast.length?' em comparação com a outra sequência.':', mas a linha disponível não revela uma causa tática clara.');
   else if(row.forced)reason='Era a única resposta legal.';
+  else if(plan.length)reason=plan[0].text;
   else if(why.length)reason='O lance '+joinIdeas(why)+'.';
   else if(row.kind==='book')reason='O lance segue uma linha conhecida de abertura.';
   else reason='A posição mantém aproximadamente seu valor; não há uma perda relevante de avaliação.';
@@ -717,10 +810,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(different){
    comparison=' '+(bad?'Uma escolha mais forte seria ':'Outra opção é ')+alternative.san+'.';
    if(better.length)comparison+=' Esse lance '+joinIdeas(better)+'.';
-   if(contrast.length)comparison+=' Comparando as sequências calculadas, a alternativa '+joinIdeas(contrast)+'.';
+   if(prevention.length)comparison+=' '+prevention[0].text;
+   else if(contrast.length)comparison+=' Comparando as sequências calculadas, a alternativa '+joinIdeas(contrast)+'.';
    if(!better.length&&!contrast.length)comparison+=' A linha '+best.san+' merece ser examinada; não há evidência suficiente para explicar a diferença com segurança.';
   }
   result.message=played+' '+reason+comparison+(bad?evaluation:'');
+  facts.push(...plan.map(x=>x.text),...prevention.map(x=>x.text));
   facts.push(...continuationFacts(C,pos,actual,best));
   if(best.steps[0]?.uci!==uci)facts.push(...strategicContrast(C,pos,actual,best));
   if(C.checked(next))facts.push('Dá xeque: o adversário precisa responder.');
@@ -758,13 +853,15 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const idea=T.positionCoach(C,pos,line),best=section('best',C.legal(pos).length?'Melhor lance agora · '+(pos.t===1?'Brancas':'Pretas'):'Resultado da posição');
   best.append(make('p',idea.message,last?'coach-best-message':'review-coach-message'));
   if(idea.best)best.append(make('p','Variante: '+idea.best,'coach-variation'));
+  const strategy=strategyReport(C,pos,line,lines);
+  if(strategy.length){const details=make('details','','review-coach-details coach-strategy');details.open=detailed;details.append(make('summary','Plano estratégico e profilaxia'));for(const fact of strategy){const label=({denial:'Prevenir o contrajogo',contested:'Contestar a manobra',restriction:'Restringir uma peça',blockade:'Bloquear um peão passado',outpost:'Ocupar um posto avançado',file:'Pressionar uma fraqueza',activity:'Melhorar a atividade'})[fact.kind];appendFact(details,{label,text:fact.text,squares:fact.squares})}details.append(make('small','Efeitos observados em lances legais. A intenção do jogador e a vantagem de longo prazo não podem ser inferidas com certeza.','muted'));best.append(details)}
   const candidates=candidateReport(C,pos,lines);
   if(candidates.length>1){const detail=make('details','','review-coach-details coach-candidates');detail.append(make('summary','Comparar '+candidates.length+' lances candidatos'));for(const [i,c] of candidates.entries()){const value=c.type==='mate'?'Mate '+(c.score>0?'+':'')+c.score:(c.score>0?'+':'')+(c.score/100).toFixed(2).replace('.',',');const item=make('div','','coach-position-fact');item.append(make('strong',c.san+' · '+value+(i===0?' · primeira escolha':'')),make('p',c.ideas.length?'O lance '+joinIdeas(c.ideas)+'.':'A linha calculada é '+c.variation+'.'));if(i&&c.gap!==null)item.append(make('small','Diferença para a primeira opção: '+(c.gap/100).toFixed(2).replace('.',',')+' peões · mesma profundidade'));if(c.comparisons.length)item.append(make('p','A primeira opção '+joinIdeas(c.comparisons)+'.'));detail.append(item)}detail.append(make('small','Avaliações para o lado a jogar; os indicadores geométricos não provam a causa da avaliação.','muted'));best.append(detail)}
 
   return root;
  };
  T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
- T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
+ T.strategyReport=strategyReport;T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -1445,7 +1542,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  };
  T.clockCredit=function(last,now){const n=now-last;return Number.isFinite(n)&&n>=0&&n<=15000?n:0};
  const previous=T.strategicChanges;
- T.strategicChanges=function(C,p,q){const result=previous(C,p,q),side=p.t,a=T.strategicFeatures(C,p,side),b=T.strategicFeatures(C,q,side);if(Math.abs(b.mobility-a.mobility)>=3)result.push('Mobilidade legal estimada: '+a.mobility+' → '+b.mobility+' lances (indicador, não avaliação).');return result};
+ T.strategicChanges=function(C,p,q){const result=previous(C,p,q),side=p.t,a=T.strategicFeatures(C,p,side),b=T.strategicFeatures(C,q,side);if(Number.isFinite(a.mobility)&&Number.isFinite(b.mobility)&&Math.abs(b.mobility-a.mobility)>=3)result.push('Mobilidade legal: '+a.mobility+' → '+b.mobility+' lances (indicador, não avaliação).');return result};
 })(typeof window!=='undefined'?window:globalThis);
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
  const day=$('coachDayProgress');

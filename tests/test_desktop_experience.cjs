@@ -121,5 +121,13 @@ let browser;
  await choosePromotion('#reviewBoard','#reviewPromotion',16,0);
  await page.locator('#reviewPromotion').getByRole('button',{name:'Promover para Bispo'}).click();
  assert.equal(await page.evaluate(()=>reviewLivePos().b[0]),'B');
+ // Specific prophylactic comparison, not a generic mobility count.
+ await page.evaluate(()=>{const p=C.parse('4k3/8/8/8/3p1N2/8/8/4K3 w - - 0 1');reviewGame={positions:[p],moves:[],tags:{}};reviewIndex=0;reviewVariation=null;reviewFlipped=false;reviewRows=[];reviewScores=[{lines:[{type:'cp',score:70,depth:18,pv:['f4d3']},{type:'cp',score:0,depth:18,pv:['f4h5','d4d3']}]}];renderGameReview()});
+ const plan=page.locator('#reviewCoach .coach-strategy');await plan.locator('summary').click();
+ assert.match(await plan.textContent(),/Nd3 impede essa resposta específica/);
+ assert.match(await plan.textContent(),/Bloquear um peão passado/);
+ await plan.locator('.coach-highlight').first().click();
+ assert(await page.locator('#reviewBoard [aria-label="d3"].coach-square').count());
+
  assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis and on-board promotion for both colors passed.');
  }finally{if(browser)await browser.close();proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});
