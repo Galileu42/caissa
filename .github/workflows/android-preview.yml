@@ -35,9 +35,9 @@ jobs:
           node-version: '22'
       - name: Test Android navigation in phone and tablet viewports
         run: |
-          npm install --prefix "$RUNNER_TEMP/caissa-ui" --no-save --no-package-lock playwright@1.58.2
-          "$RUNNER_TEMP/caissa-ui/node_modules/.bin/playwright" install --with-deps chromium
-          NODE_PATH="$RUNNER_TEMP/caissa-ui/node_modules" node android/tests/test_navigation.cjs
+          npm install --prefix "$RUNNER_TEMP/caissa-ui" --no-save --no-package-lock playwright@1.62.1 @sparticuz/chromium@158.0.1
+          chromium_path=$(node --input-type=module -e 'const {default:c}=await import("file://"+process.argv[1]);console.log(await c.executablePath())' "$RUNNER_TEMP/caissa-ui/node_modules/@sparticuz/chromium/build/index.js")
+          NODE_PATH="$RUNNER_TEMP/caissa-ui/node_modules" CAISSA_CHROMIUM="$chromium_path" node android/tests/test_navigation.cjs
       - name: Prepare Android SDK and pinned Stockfish
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'

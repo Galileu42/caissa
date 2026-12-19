@@ -70,3 +70,6 @@ body.android-app .home-progress .stats {gap:6px}
 body.android-app.lab-focus .shell {grid-template-rows:minmax(0,1fr)}
 body.android-app.lab-focus .android-nav {display:none}
 body.android-app .shell>main {scroll-padding-top:62px}
+body.android-app .android-nav .android-nav-item>span:last-child {font-size:12px;font-weight:600;line-height:1.2}
+body.android-app .android-nav .android-nav-item>span.android-nav-icon {font-size:23px;line-height:1}
+@media(max-width:420px){body.android-app .android-nav .android-nav-item>span:last-child{font-size:11px}}
