@@ -883,3 +883,46 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .training-launch #configMsg:empty{display:none}
 
 .download-center-list{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}.download-center-row{border:1px solid var(--border,#7775);border-radius:.6rem;padding:.75rem;min-width:0;display:grid;gap:.4rem}.download-center-head{display:flex;justify-content:space-between;align-items:center;gap:.75rem}.download-center-row progress{width:100%}.download-center-row small{overflow-wrap:anywhere}.nav-downloads{margin:.5rem 0}.review-coach select{max-width:100%}
+
+/* Explain the position alongside the board, above input and move controls. */
+.review-side>#reviewCoach {max-width:none;order:0;margin:0 0 12px;padding:12px;border-color:color-mix(in srgb,var(--accent) 48%,var(--line));}
+.review-side>#reviewCoach .review-coach-title small {color:var(--accent)}
+.piece-sound-toggle {min-height:34px;padding:5px 8px;font-size:12px;white-space:nowrap}
+.piece-sound-toggle[aria-pressed="true"] {color:var(--accent)}
+
+/* Promotion: four native-set pieces, directly on the pawn's destination file. */
+.promotion-picker:empty{display:none}
+.promotion-picker{position:absolute;z-index:20;left:calc(var(--promotion-column,0)*12.5%);top:0;width:12.5%;height:50%;display:flex;flex-direction:column;background:#f4f2ed;border:1px solid #77776f;border-radius:5px;box-shadow:0 4px 18px #0008;box-sizing:border-box;overflow:visible}
+.promotion-picker.promotion-bottom{top:auto;bottom:0;flex-direction:column-reverse}
+.promotion-picker .promotion-option{display:grid;place-items:center;width:100%;height:25%;min-height:0;flex:1 1 25%;padding:3px;border:0;border-radius:0;background:transparent;cursor:pointer;box-sizing:border-box}
+.promotion-picker .promotion-option:hover,.promotion-picker .promotion-option:focus-visible{background:#b9cf8e;outline:2px solid #537c37;outline-offset:-2px}
+.promotion-picker .promotion-option .piece{width:100%;height:100%;object-fit:contain;pointer-events:none;max-height:100%;min-height:0}
+.promotion-picker .promotion-cancel{position:absolute;left:0;top:100%;width:100%;height:25px;min-height:0;padding:0;background:#202520;color:white;border:0;border-radius:0 0 5px 5px;line-height:1;font-size:20px}
+.promotion-picker.promotion-bottom .promotion-cancel{top:auto;bottom:100%;border-radius:5px 5px 0 0}
+
+/* Distinct, compact views of the previous move, current board and next idea. */
+.coach-sections{display:grid;gap:9px;min-width:0}
+.coach-section{border:1px solid var(--line);border-radius:8px;padding:9px 10px;display:grid;gap:6px;min-width:0}
+.coach-section h4{font-size:12px;letter-spacing:.015em;margin:0;color:var(--accent);font-weight:750}
+.coach-section p{margin:0;line-height:1.48;font-size:13px;overflow-wrap:anywhere}
+.coach-position-fact{display:grid;gap:2px;padding-top:5px;border-top:1px solid var(--line)}
+.coach-position-fact strong{font-size:12px}
+.coach-position-fact p{font-size:12px}
+.coach-position-details:not([open]){padding-top:3px}
+.coach-position-details[open] .coach-position-fact{margin-top:6px}
+.coach-best{background:var(--panel2)}
+.coach-variation{font-size:12px!important;color:var(--muted);font-variant-numeric:tabular-nums}
+@media(max-width:480px){.coach-section{padding:8px}.coach-section p{font-size:12px}}
+
+.sound-preview-buttons{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}.sound-preview-buttons button{flex:1 1 110px;min-height:36px;white-space:normal}
+
+/* Highlights use an overlay so piece images and move indicators remain visible. */
+.square.coach-square{outline:3px solid #e3ad35;outline-offset:-4px;z-index:1}
+.coach-highlight{font-size:.82rem;padding:.35rem .65rem;margin-top:.25rem}
+.coach-highlight[aria-pressed="true"]{border-color:#e3ad35}
+.coach-candidates .coach-position-fact{margin:.4rem 0;padding:.45rem 0;border-bottom:1px solid currentColor}
+.review-phase-report{margin-top:.75rem;padding:.5rem}
+.review-phase-row{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .65rem;padding:.4rem 0}
+.review-phase-row strong{min-width:5.5rem}
+.review-phase-row button{margin-left:auto}
+@media(max-width:600px){.review-phase-row button{margin-left:0}.review-phase-row{align-items:flex-start}}

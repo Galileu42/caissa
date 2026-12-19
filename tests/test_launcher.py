@@ -22,6 +22,7 @@ if sys.platform=='win32':
         folder=Path(tmp);link=folder/'CAISSA.lnk'
         assert launcher.ensure_desktop_shortcut(folder)
         assert link.is_file() and link.stat().st_size>0
+        assert launcher._shell_identity(shortcut=link,read_only=True)==launcher.APP_ID
         first=link.read_bytes()
         assert launcher.ensure_desktop_shortcut(folder)
         assert link.read_bytes()==first
@@ -66,6 +67,8 @@ if sys.platform=='win32':
             assert result,'Native top-level HWND unavailable'
             return result
         assert user.IsWindowVisible(hwnd()),'Startup window not visible'
+        assert launcher._shell_identity(hwnd=hwnd())
+        assert launcher._shell_identity(hwnd=hwnd(),read_only=True)==launcher.APP_ID
         assert user.GetWindowLongW(hwnd(),-20)&0x80,'Startup window is not a tool window'
         launcher.launcher_visibility(root,False)
         root.update()

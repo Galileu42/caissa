@@ -55,13 +55,81 @@ def icon_file():
     try:os.replace(tmp,ICON)
     finally:tmp.unlink(missing_ok=True)
     return ICON
+def _desktop_target():
+    exe=Path(sys.executable).resolve()
+    pythonw=exe.with_name('pythonw.exe')
+    return pythonw if pythonw.is_file() else exe
+
+def _shell_identity(*, hwnd=None, shortcut=None, read_only=False):
+    """Assign the Shell's own AppUserModel properties, not just the window icon."""
+    if os.name!='nt':return False
+    import uuid
+    from ctypes import wintypes as w
+    class GUID(ctypes.Structure):
+        _fields_=[('bytes',ctypes.c_ubyte*16)]
+        @classmethod
+        def parse(cls,value):return cls.from_buffer_copy(uuid.UUID(value).bytes_le)
+    class KEY(ctypes.Structure):
+        _fields_=[('fmtid',GUID),('pid',w.DWORD)]
+    class VALUE(ctypes.Structure):
+        _fields_=[('vt',w.WORD),('reserved',w.WORD*3),('payload',ctypes.c_void_p*2)]
+    ole=ctypes.windll.ole32
+    shell=ctypes.windll.shell32
+    def check(hr):
+        if hr<0:raise OSError(f'Windows Shell HRESULT 0x{hr & 0xffffffff:08x}')
+    def method(obj,slot,restype,*args):
+        vtable=ctypes.cast(obj,ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        return ctypes.WINFUNCTYPE(restype,ctypes.c_void_p,*args)(vtable[slot])
+    def release(obj):
+        if obj:method(obj,2,w.ULONG)(obj)
+    def key(pid):return KEY(GUID.parse('9f4c2855-9f79-4b39-a8d0-e1d42de1d5f3'),pid)
+    store=ctypes.c_void_p();link=ctypes.c_void_p()
+    ole.CoInitializeEx.argtypes=[ctypes.c_void_p,w.DWORD];ole.CoInitializeEx.restype=ctypes.c_long
+    hr=ole.CoInitializeEx(None,2)
+    if hr<0 and hr & 0xffffffff!=0x80010106:check(hr)
+    try:
+        iid=GUID.parse('886d8eeb-8cf2-4446-8d02-cdba1dbdcf99')
+        if hwnd:
+            shell.SHGetPropertyStoreForWindow.argtypes=[w.HWND,ctypes.POINTER(GUID),ctypes.POINTER(ctypes.c_void_p)]
+            shell.SHGetPropertyStoreForWindow.restype=ctypes.c_long
+            check(shell.SHGetPropertyStoreForWindow(hwnd,ctypes.byref(iid),ctypes.byref(store)))
+        else:
+            clsid=GUID.parse('00021401-0000-0000-c000-000000000046')
+            persist=GUID.parse('0000010b-0000-0000-c000-000000000046')
+            ole.CoCreateInstance.argtypes=[ctypes.POINTER(GUID),ctypes.c_void_p,w.DWORD,ctypes.POINTER(GUID),ctypes.POINTER(ctypes.c_void_p)]
+            ole.CoCreateInstance.restype=ctypes.c_long
+            check(ole.CoCreateInstance(ctypes.byref(clsid),None,1,ctypes.byref(persist),ctypes.byref(link)))
+            check(method(link,5,ctypes.c_long,w.LPCWSTR,w.DWORD)(link,str(shortcut),0 if read_only else 2))
+            check(method(link,0,ctypes.c_long,ctypes.POINTER(GUID),ctypes.POINTER(ctypes.c_void_p))(link,ctypes.byref(iid),ctypes.byref(store)))
+        ole.PropVariantClear.argtypes=[ctypes.POINTER(VALUE)];ole.PropVariantClear.restype=ctypes.c_long
+        def get(pid):
+            v=VALUE()
+            try:
+                check(method(store,5,ctypes.c_long,ctypes.POINTER(KEY),ctypes.POINTER(VALUE))(store,ctypes.byref(key(pid)),ctypes.byref(v)))
+                return ctypes.wstring_at(v.payload[0]) if v.vt==31 and v.payload[0] else None
+            finally:ole.PropVariantClear(ctypes.byref(v))
+        if read_only:return get(5)
+        if shortcut and get(5)==APP_ID:return True
+        values=[(2,subprocess.list2cmdline([str(_desktop_target()),str(ROOT/'launcher.py')])),(3,str(icon_file())+',0'),(4,'CAISSA'),(5,APP_ID)] if hwnd else [(5,APP_ID)]
+        for pid,value in values:
+            # SetValue copies the input PROPVARIANT; keep the UTF-16 buffer alive for the call.
+            buf=ctypes.create_unicode_buffer(value)
+            v=VALUE();v.vt=31;v.payload[0]=ctypes.addressof(buf)
+            check(method(store,6,ctypes.c_long,ctypes.POINTER(KEY),ctypes.POINTER(VALUE))(store,ctypes.byref(key(pid)),ctypes.byref(v)))
+        # Window store changes are immediate; file store must be committed and saved.
+        if shortcut:
+            check(method(store,7,ctypes.c_long)(store))
+            check(method(link,6,ctypes.c_long,w.LPCWSTR,w.BOOL)(link,str(shortcut),True))
+        return True
+    finally:
+        release(store);release(link)
+        if hr>=0:ole.CoUninitialize()
+
 def ensure_desktop_shortcut(desktop_dir=None):
     """Create or repair our own .lnk, never overwrite an unrelated shortcut."""
     if os.name!='nt': return False
     try:
-        exe=Path(sys.executable).resolve()
-        pythonw=exe.with_name('pythonw.exe')
-        target=pythonw if pythonw.is_file() else exe
+        target=_desktop_target()
         args=subprocess.list2cmdline([str(ROOT/'launcher.py')])
         icon=icon_file()
         powershell=Path(os.environ.get('SystemRoot',r'C:\Windows'))/'System32'/'WindowsPowerShell'/'v1.0'/'powershell.exe'
@@ -69,6 +137,7 @@ def ensure_desktop_shortcut(desktop_dir=None):
         env.update(CAISSA_LINK_TARGET=str(target),CAISSA_LINK_ARGS=args,CAISSA_LINK_ROOT=str(ROOT),CAISSA_LINK_ICON=str(icon),CAISSA_LINK_DESKTOP=str(desktop_dir) if desktop_dir is not None else '')
         script=r"""
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $ws = New-Object -ComObject WScript.Shell
 $desktop = $env:CAISSA_LINK_DESKTOP
 if ([string]::IsNullOrWhiteSpace($desktop)) { $desktop = $ws.SpecialFolders.Item('Desktop') }
@@ -81,7 +150,7 @@ if (Test-Path -LiteralPath $path) {
   if ($shortcut.Description -ne $description -and ($shortcut.TargetPath -ne $env:CAISSA_LINK_TARGET -or $shortcut.Arguments -ne $env:CAISSA_LINK_ARGS)) {
     throw 'Existing CAISSA.lnk is not managed by CAISSA'
   }
-  if ($shortcut.TargetPath -eq $env:CAISSA_LINK_TARGET -and $shortcut.Arguments -eq $env:CAISSA_LINK_ARGS -and $shortcut.WorkingDirectory -eq $env:CAISSA_LINK_ROOT -and $shortcut.IconLocation -eq $icon -and $shortcut.Description -eq $description) { exit 0 }
+  if ($shortcut.TargetPath -eq $env:CAISSA_LINK_TARGET -and $shortcut.Arguments -eq $env:CAISSA_LINK_ARGS -and $shortcut.WorkingDirectory -eq $env:CAISSA_LINK_ROOT -and $shortcut.IconLocation -eq $icon -and $shortcut.Description -eq $description) { [Console]::WriteLine($path); exit 0 }
 }
 $shortcut.TargetPath = $env:CAISSA_LINK_TARGET
 $shortcut.Arguments = $env:CAISSA_LINK_ARGS
@@ -89,12 +158,14 @@ $shortcut.WorkingDirectory = $env:CAISSA_LINK_ROOT
 $shortcut.IconLocation = $icon
 $shortcut.Description = $description
 $shortcut.Save()
+[Console]::WriteLine($path)
 """
         # Encode the static script; paths are supplied as environment values, not code.
         import base64
         encoded=base64.b64encode(script.encode('utf-16-le')).decode('ascii')
-        subprocess.run([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],env=env,cwd=ROOT,creationflags=NO_WINDOW,capture_output=True,timeout=20,check=True)
-        return True
+        result=subprocess.run([str(powershell),'-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand',encoded],env=env,cwd=ROOT,creationflags=NO_WINDOW,capture_output=True,timeout=20,check=True)
+        path=Path(result.stdout.decode('utf-8',errors='replace').strip()) if desktop_dir is None else Path(desktop_dir)/'CAISSA.lnk'
+        return _shell_identity(shortcut=path)
     except Exception as e:
         log('Atalho da area de trabalho: '+str(e))
         return False
@@ -144,7 +215,7 @@ def native_icon(window):
             form.Icon=Icon(str(ICON))
             form.ShowIcon=True
         form.Invoke(Action(change))
-        return True
+        return _shell_identity(hwnd=int(form.Handle.ToInt64()))
     except Exception as e:
         log('Ícone da janela: '+str(e))
         # Win32 fallback, with pointer-size-safe function signatures.
@@ -156,10 +227,13 @@ def native_icon(window):
             user.SendMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM];user.SendMessageW.restype=ctypes.c_ssize_t
             hwnd=user.FindWindowW(None,'CAISSA — Academia de xadrez')
             if hwnd:
+                user.GetWindowThreadProcessId.argtypes=[wintypes.HWND,ctypes.POINTER(wintypes.DWORD)]
+                pid=wintypes.DWORD();user.GetWindowThreadProcessId(hwnd,ctypes.byref(pid))
+                if pid.value!=os.getpid():return False
                 for kind,size in ((0,16),(1,32)):
                     h=user.LoadImageW(None,str(ICON),1,size,size,0x10)
                     if h:user.SendMessageW(hwnd,0x80,kind,h)
-                return True
+                return _shell_identity(hwnd=hwnd)
         except Exception as err:log('Ícone Win32: '+str(err))
     return False
 def desktop(smoke=False):

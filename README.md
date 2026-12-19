@@ -2,6 +2,38 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.21
+
+- Explicador: até três opções legais comparadas na mesma posição, diferença de avaliação apenas em buscas de mesma profundidade e indicadores de restrição/capturas legais. Destaques das casas citadas, acionados a pedido, em análise livre e revisão.
+- Revisão: precisão por fase e acesso direto ao erro mais relevante de cada cor. Exclui lances forçados e avaliações provisórias; a fase é uma estimativa.
+- Treino adaptativo: seleciona o registro mais recente mesmo se o histórico importado estiver fora de ordem. Perfil: preserva a última revisão válida após recuperar um arquivo corrompido.
+- Acervo: descarta apenas o temporário histórico com MD5 inválido e evita consulta duplicada de espaço quando o banco está na mesma pasta. Nenhuma migração de dados.
+
+## Versão 1.50.20
+
+- **Sons das peças:** em Configurações → Aparência, escolha A · Madeira seca ou B · Madeira encorpada, escute uma prévia de movimento/captura e ajuste o volume. As gravações reais funcionam offline e a preferência é salva automaticamente. O estilo retrô permanece disponível. O botão de prévia não altera a preferência de som ativado/desativado.
+- **Créditos dos sons:** [Piece Placement](https://freesound.org/people/el_boss/sounds/546119/) e [Piece Capture](https://freesound.org/people/el_boss/sounds/546120/), por el_boss (Freesound), [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). A e B foram recortadas e editadas; roque e promoção combinam gravações de colocação de peças. Não são arquivos do Chess.com.
+
+## Versão 1.50.19
+
+- **Áudio:** impactos curtos e variados, com transientes de contato e ressonância amortecida de madeira. Captura, roque e promoção usam contatos distintos; os sons continuam offline, com volume, estilos e mudo configuráveis.
+- **Explicador:** três seções independentes para o lance jogado, posição atual e melhor lance agora. A posição descreve tensões, capturas legais, peças expostas, centro, estrutura, atividade e segurança dos reis. A recomendação usa somente variantes legais da posição atual, sem confundir o melhor lance anterior com a próxima jogada.
+
+## Versão 1.50.18
+
+- **Explicador:** textos naturais em português mostram o lance jogado, a resposta adversária, a alternativa e os efeitos concretos nas variantes (material, desenvolvimento, centro, estrutura de peões e segurança dos reis). Quando faltam evidências, a explicação não inventa uma causa. Na análise livre e ao vivo, dois resultados consecutivos concluídos na mesma profundidade permitem comparar os lances sem alterar a classificação salva da partida.
+
+## Versão 1.50.17
+
+- **Windows:** o ícone do cavalo e a identidade do CAISSA são associados à janela nativa e ao atalho, inclusive para a fixação na barra de tarefas. Após atualizar, remova e fixe novamente um atalho antigo que ainda mostre o ícone do Python.
+- **Promoção:** quatro peças visuais aparecem na própria coluna de chegada do peão, com a ordem adaptada à orientação do tabuleiro. Clique na peça ou use Escape para cancelar. Disponível no treino, análise livre e variantes de revisão.
+
+## Versão 1.50.15
+
+- **Lumbra:** pausar o envio local preserva o arquivo parcial, inclusive após fechar o CAISSA. Selecione novamente o mesmo arquivo e clique em **Conferir e retomar envio**. O navegador compara SHA-256 de cada bloco previamente recebido antes de continuar a partir do último byte. Se o arquivo for diferente, o parcial não é sobrescrito; **Reiniciar envio** exige confirmação. A leitura direta do disco continua disponível e evita a cópia temporária.
+- Importações sem nenhuma partida válida agora mostram erro, enquanto a reimportação de partidas já presentes pode terminar normalmente. Após uma falha, o arquivo preparado permanece disponível. Lotes já gravados permanecem no acervo; a importação Lumbra ainda relê o PGN e ignora duplicatas.
+- Novas importações de torneios também rejeitam cabeçalhos de evento ausente ou genérico e partidas pessoais explicitamente identificadas. Isso não certifica homologação FIDE; registros antigos não são apagados e alguns eventos históricos sem nome poderão ficar de fora.
+
 ## Versão 1.50.14
 
 - A revisão de partidas e a exploração de variantes usam os mesmos critérios para destacar um lance. Abaixo da profundidade 14 em uma das duas posições, a classificação é provisória. A marca de lance brilhante exige profundidade mínima de 18, comparação com alternativas, captura da peça jogada e compensação indicada na variante. Esses limites são critérios do treinador e não garantem a correção da busca.

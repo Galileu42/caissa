@@ -39,6 +39,11 @@ let browser;
         assert(!(await p.locator('.android-catalog').isVisible()));
       }
       await find('stockfish','Stockfish');assert(await p.locator('#settingsEngine').isVisible());
+      await find('sons das peças','Sons das peças');assert(await p.locator('#academySoundStyle').isVisible());
+      await p.locator('#academySoundStyle').selectOption('soft');
+      assert.equal(await p.evaluate(()=>document.body.dataset.academySoundStyle),'soft');
+      await p.locator('#academySoundStyle').selectOption('classic');
+
       await find('syzygy offline','Syzygy offline');assert(await p.locator('#syzygyManager').isVisible());
       await find('aberturas e repertorio','Aberturas e repertório');assert(await p.locator('#academyOpenings').isVisible());
       await find('baixar partidas','Baixar partidas');assert(await p.locator('#db-pane-storage').isVisible());

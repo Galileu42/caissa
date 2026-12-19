@@ -75,7 +75,12 @@ def audit_generated_positions():
             board.push(rng.choice(list(board.legal_moves)))
             if ply%2 or len(positions)>=3000:continue
             if not board.is_game_over():
-                positions.append({'fen':board.fen(),'moves':sorted(m.uci() for m in board.legal_moves),'check':board.is_check()})
+                tensions=[]
+                for a in board.pieces(chess.PAWN,board.turn):
+                    for b in board.pieces(chess.PAWN,not board.turn):
+                        if b in board.attacks(a) and a in board.attacks(b):
+                            tensions.append(chess.square_name(a)+' × '+chess.square_name(b))
+                positions.append({'fen':board.fen(),'moves':sorted(m.uci() for m in board.legal_moves),'check':board.is_check(),'tensions':tensions})
         if len(positions)>=3000:break
     assert len(positions)==3000,len(positions)
     script=r"""
@@ -91,6 +96,11 @@ for(const row of positions){
  for(const sq of profile.outposts){assert(['n','b'].includes(p.b[C.idx(sq)].toLowerCase()));assert.equal(C.side(p.b[C.idx(sq)]),p.t);outposts++}
  for(const x of profile.exposed){assert.equal(C.side(p.b[C.idx(x.square)]),p.t);exposed++}
  const d=T.positionCoach(C,p,null);assert(d.headline&&d.message);
+ const overview=T.positionOverview(C,p);assert(overview.summary&&overview.facts.length===5,row.fen);
+ const tensionText=overview.facts.find(x=>x.label==='Tensões e ameaças').text,reported=tensionText.match(/[a-h][1-8] × [a-h][1-8]/g)||[];
+ assert.equal(reported.length,Math.min(4,row.tensions.length),row.fen);
+ assert(reported.every(x=>row.tensions.includes(x)),row.fen);
+
 }
 console.log(JSON.stringify({generated:positions.length,checks,outposts,exposed,scope:'Independent legal move parity and structural invariants; not master annotation quality'}));
 """

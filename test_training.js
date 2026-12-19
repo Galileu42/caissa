@@ -62,12 +62,25 @@ console.log('Nested PGN import/export and strategic features OK');}
  const d=T.moveCoach(C,p,'d6b6',before,after,r);
  assert.equal(d.kind,'blunder');assert.match(d.message,/torre em b6/);assert.match(d.message,/sem recaptura imediata legal/);assert.equal(d.replyUci,'b8b6');assert.equal(d.bestUci,'d6d8');
  assert.equal(T.moveCoach(C,p,'d6b6',null,null,null).kind,'pending');
- assert(!T.moveCoach(C,p,'d6b6',before,{...after,pv:['a1a8']},r).message.includes('capturar torre'));
- const pos=T.positionCoach(C,C.apply(p,C.legal(p).find(x=>C.key(x)==='d6b6')),after);assert.match(pos.message,/capturar torre em b6/);
+ assert(!T.moveCoach(C,p,'d6b6',before,{...after,pv:['a1a8']},r).message.includes('capturar a torre'));
+ const pos=T.positionCoach(C,C.apply(p,C.legal(p).find(x=>C.key(x)==='d6b6')),after);assert.match(pos.message,/capturar a torre em b6/);
  const mate=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
  assert.match(T.moveCoach(C,mate,'g6g7',null,null,null).message,/Xeque-mate/);
  const stall=C.parse('7k/8/5KQ1/8/8/8/8/8 w - - 0 1');
  assert.match(T.moveCoach(C,stall,'g6f7',null,null,null).message,/afogamento/);
+ assert.match(d.message,/As brancas jogaram Rxb6/);
+ assert.match(d.message,/Uma escolha mais forte seria Rd8\+/);
+ assert.match(d.message,/0,00 para -5,00/);
+ assert(!/\bmotor\b/i.test([d.message,...d.facts,pos.message].join(' ')));
+ const opening=C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+ const openingIdea=T.positionCoach(C,opening,{type:'cp',score:28,pv:['g1f3','d7d5','d2d4'],depth:18});
+ assert.match(openingIdea.message,/desenvolve o cavalo para f3/);
+ assert.match(openingIdea.message,/d4 e e5 no centro/);
+ const black=C.parse('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 1');
+ const blackBefore={type:'cp',score:70,pv:['g8f6','d2d4'],depth:18},blackAfter={type:'cp',score:80,pv:['e2e4','h7h5'],depth:18};
+ const blackCoach=T.moveCoach(C,black,'a7a6',blackBefore,blackAfter,T.reviewClassification(blackBefore,blackAfter,'a7a6'));
+ assert.match(blackCoach.message,/As pretas jogaram a6/);assert.match(blackCoach.message,/Nf6/);assert.match(blackCoach.message,/\+0,70 para -0,80/);
+ assert(!/\bmotor\b/i.test([blackCoach.message,...blackCoach.facts,openingIdea.message].join(' ')));
  console.log('Coach: legal PV, unrecapturable rook, illegal PV rejection, pending analysis, mate and stalemate OK');
 }
 
@@ -227,4 +240,36 @@ function TrainingForPositionTest(){return require('./training.js')}
  history.push({...history[0],ok:true,rated:false});
  assert.equal(T.adaptiveCoachPlan(history,60,now).plan[1].action,'endgame');
  console.log('Sacrifices, forced lines, mate perspective and plan actions OK');
+}
+
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const p=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1');
+ const overview=T.positionOverview(C,p);
+ a.match(overview.summary,/brancas têm a vez/);
+ a.match(overview.facts.find(x=>x.label==='Tensões e ameaças').text,/e4 × d5/);
+ a.match(overview.facts.find(x=>x.label==='Tensões e ameaças').text,/exd5/);
+ a.match(overview.facts.find(x=>x.label==='Centro').text,/d5.*e4/);
+ const black=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 b - - 0 1');
+ const b=T.positionOverview(C,black);a.match(b.summary,/pretas têm a vez/);a.match(b.facts[0].text,/d5 × e4/);a.match(b.facts[0].text,/dxe4/);
+ const end=C.parse('4k3/8/4P3/8/8/8/8/R3K3 w - - 0 1');
+ const e=T.positionOverview(C,end);a.match(e.facts.find(x=>x.label==='Estrutura de peões').text,/passados em e6/);a.match(e.facts.find(x=>x.label==='Posicionamento e atividade').text,/a1 \(aberta\)/);
+ const mate=C.parse('7k/6Q1/5K2/8/8/8/8/8 b - - 0 1');a.match(T.positionOverview(C,mate).summary,/Xeque-mate/);
+ const best=T.positionCoach(C,p,{type:'cp',score:80,depth:18,pv:['e4d5','e8d7']});a.match(best.message,/exd5/);a.match(best.message,/capturar o peão em d5/);
+ const invalid=T.positionCoach(C,p,{type:'cp',score:100,pv:['a1a8']});a(!invalid.best);
+ console.log('Position overview: both sides, pawn tension, legal captures, central control, passed pawn, open rook file, mate; current recommendation verified');
+}
+
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const p=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1');
+ const report=T.candidateReport(C,p,[{type:'cp',score:100,depth:18,pv:['e4d5','e8d7']},{type:'cp',score:30,depth:18,pv:['e4e5']},{type:'cp',score:90,depth:19,pv:['e4d5']},{type:'cp',score:200,depth:18,pv:['a1a8']},{type:'cp',score:10,depth:16,pv:['e1d1']}]);
+ a.equal(report.length,3);a.equal(report[0].san,'exd5');a.equal(report[1].gap,70);a.equal(report[2].gap,null);
+ a(report[0].ideas.some(x=>x.includes('captura')));
+ const facts=T.positionOverview(C,p).facts;a(facts[0].squares.includes('e4')&&facts[0].squares.includes('d5'));
+ const rows=[{side:1,weight:1,accuracy:65,loss:.12,provisional:false},{side:-1,weight:1,accuracy:99,loss:.01,provisional:true},{side:1,weight:0,accuracy:100,loss:0}];
+ const phase=T.phaseReport(C,[p,p,p],rows);a.equal(phase.find(x=>x.side===1&&x.phase==='Final').worstPly,1);a.equal(phase.find(x=>x.side===-1&&x.phase==='Final').n,0);
+ const now=Date.now(),old={puzzle:{id:'same',themes:'fork'},time:new Date(now-1000).toISOString(),ok:false},recent={...old,time:new Date(now).toISOString(),ok:true};
+ a.equal(T.adaptiveCoachPlan([recent,old],60,now).plan[1].action,'endgame');
+ console.log('Candidate evidence, exact highlighted squares, phase diagnostics and chronological training plan OK');
 }

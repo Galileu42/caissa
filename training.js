@@ -79,7 +79,7 @@ function reviewClassification(before,after,move,{great=false,brilliant=false,boo
 // Transparent independent score: combine weighted arithmetic and harmonic means.
 // Exclude forced moves unless no alternative exists anywhere; penalize costly errors.
 function gameAccuracy(rows){if(!rows.length)return null;let active=rows.filter(x=>x.weight>0);if(!active.length)return null;let w=0,a=0,h=0;for(const x of active){w+=x.weight;a+=x.weight*x.accuracy;h+=x.weight/Math.max(1,x.accuracy)}return Math.max(0,Math.min(100,(a/w+w/h)/2))}
-function reviewMotifs(C,pos,move){const next=C.apply(pos,move),side=pos.t,from=move[1],piece=next.b[from].toLowerCase(),value={p:1,n:3,b:3,r:5,q:9,k:100},names={p:'peão',n:'cavalo',b:'bispo',r:'torre',q:'dama',k:'rei'},out=[];const dirs={n:[-33,-31,-18,-14,14,18,31,33],b:[-17,-15,15,17],r:[-16,-1,1,16],q:[-17,-16,-15,-1,1,15,16,17],k:[-17,-16,-15,-1,1,15,16,17],p:[-16*side-1,-16*side+1]};const targets=[];const on=i=>i>=0&&i<128&&!(i&0x88);const sliding=['b','r','q'].includes(piece);for(const d of dirs[piece]||[]){let first=null;for(let i=from+d;on(i);i+=d){const p=next.b[i];if(p!=='.'){if(C.side(p)===-side){if(first===null){if(value[p.toLowerCase()]>=3)targets.push(i);first=i;if(!sliding||p.toLowerCase()==='k')break}else{if(p.toLowerCase()==='k')out.push('Cravada absoluta: '+names[next.b[first].toLowerCase()]+' em '+C.sq(first)+' está entre a peça atacante e o rei.');break}}else break}if(!sliding)break}}if(targets.length>=2)out.push('Ataque duplo: a peça em '+C.sq(from)+' ataca '+targets.map(i=>names[next.b[i].toLowerCase()]+' em '+C.sq(i)).join(' e ')+'. Isso não garante ganho de material.');return out}
+function reviewMotifs(C,pos,move){const next=C.apply(pos,move),side=pos.t,from=move[1],piece=next.b[from].toLowerCase(),value={p:1,n:3,b:3,r:5,q:9,k:100},names={p:'peão',n:'cavalo',b:'bispo',r:'torre',q:'dama',k:'rei'},out=[];const dirs={n:[-33,-31,-18,-14,14,18,31,33],b:[-17,-15,15,17],r:[-16,-1,1,16],q:[-17,-16,-15,-1,1,15,16,17],k:[-17,-16,-15,-1,1,15,16,17],p:[-16*side-1,-16*side+1]};const targets=[];const on=i=>i>=0&&i<128&&!(i&0x88);const sliding=['b','r','q'].includes(piece);for(const d of dirs[piece]||[]){let first=null;for(let i=from+d;on(i);i+=d){const p=next.b[i];if(p!=='.'){if(C.side(p)===-side){if(first===null){if(value[p.toLowerCase()]>=3)targets.push(i);first=i;if(!sliding||p.toLowerCase()==='k')break}else{if(p.toLowerCase()==='k')out.push('Cravada absoluta: '+names[next.b[first].toLowerCase()]+' em '+C.sq(first)+' está entre a peça atacante e o rei.');break}}else break}if(!sliding)break}}if(targets.length>=2)out.push('Ataque duplo: a peça em '+C.sq(from)+' ataca '+targets.map(i=>names[next.b[i].toLowerCase()]+' em '+C.sq(i)).join(' e ')+'. O ataque duplo não garante ganho de material.');return out}
 function parseReviewPGN(text,C,startFen){
  if(typeof text!=='string'||text.length>150000)throw Error('PGN muito grande');
  const tags={};let body=text.replace(/^\s*\[([A-Za-z0-9_]+)\s+"((?:\\.|[^"\\])*)"\s*\]\s*$/gm,(_,k,v)=>{tags[k]=v.replace(/\\"/g,'"');return ''});
@@ -445,7 +445,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    current=next;
   }return {steps,position:current,san:steps.map(x=>x.san).join(' ')};
  }
- function captureText(step){return step&&step.victim!=='.'&&step.victim?names[step.victim.toLowerCase()]+' em '+step.to:null}
+ function captureText(step){return step&&step.victim!=='.'&&step.victim?( ['r','q'].includes(step.victim.toLowerCase())?'a ':'o ')+names[step.victim.toLowerCase()]+' em '+step.to:null}
  const validSquare=i=>i>=0&&i<128&&!(i&0x88);
  const geometry={n:[-33,-31,-18,-14,14,18,31,33],b:[-17,-15,15,17],r:[-16,-1,1,16],q:[-17,-16,-15,-1,1,15,16,17],k:[-17,-16,-15,-1,1,15,16,17]};
  function attackSquares(C,p,i){
@@ -504,8 +504,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const aStatic=T.strategicFeatures(C,a,side),bStatic=T.strategicFeatures(C,b,side);
   const missing=x.exposed.filter(v=>!y.exposed.some(w=>w.square===v.square&&w.piece===v.piece));
   if(missing.length&&x.exposed.length>y.exposed.length)notes.push('Na alternativa, após '+n+' meios-lances, há menos peças próprias atacadas sem defesa geométrica ('+x.exposed.length+' contra '+y.exposed.length+'). Pode ser um recurso defensivo; confirme as capturas nas variantes.');
-  if(x.kingPressure>y.kingPressure)notes.push('A alternativa reduz a pressão geométrica sobre as casas vizinhas ao rei ('+x.kingPressure+' → '+y.kingPressure+'). Possível ideia profilática, não prova de intenção.');
-  if(y.enemyKingPressure>x.enemyKingPressure)notes.push('A alternativa aumenta a pressão geométrica sobre o rei adversário ('+x.enemyKingPressure+' → '+y.enemyKingPressure+'). Investigue a iniciativa na linha calculada.');
+  if(x.kingPressure>y.kingPressure)notes.push('A alternativa reduz a pressão geométrica sobre as casas vizinhas ao rei ('+x.kingPressure+' → '+y.kingPressure+'). Isso pode ajudar na defesa do rei.');
+  if(y.enemyKingPressure>x.enemyKingPressure)notes.push('A alternativa aumenta a pressão geométrica sobre o rei adversário ('+x.enemyKingPressure+' → '+y.enemyKingPressure+'). Veja como essa pressão se desenvolve na variante.');
   const stable=[];
   for(const [key,name] of [['passed','peões passados'],['isolated','peões isolados'],['doubled','peões dobrados'],['openRooks','torres em colunas abertas']])if(aStatic[key]!==bStatic[key])stable.push(name+': '+aStatic[key]+' / '+bStatic[key]);
   if(stable.length)notes.push('Fatores estruturais no lance jogado / alternativa: '+stable.join('; ')+'. São indicadores, não uma avaliação independente.');
@@ -515,23 +515,166 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const notes=[],n=Math.min(played.steps.length,reference.steps.length,6);
   if(n>=2){
    const a=material(C,played.steps[n-1].next,start.t),b=material(C,reference.steps[n-1].next,start.t);
-   if(a!==b)notes.push('Após '+n+' meios-lances das variantes exibidas, saldo material: '+(a>0?'+':'')+a+' no lance jogado e '+(b>0?'+':'')+b+' na alternativa, na perspectiva de quem jogou. Não equivale à avaliação do motor.');
+   if(a!==b)notes.push('Após '+n+' meios-lances das variantes exibidas, saldo material: '+(a>0?'+':'')+a+' no lance jogado e '+(b>0?'+':'')+b+' na alternativa, para o lado que jogou. O material é apenas um dos fatores da posição.');
   }
   const captures=played.steps.slice(1,5).filter(x=>captureText(x));
   if(captures.length)notes.push('Capturas na continuação calculada: '+captures.map(x=>x.san+' ('+captureText(x)+')').join(', ')+'.');
   return notes;
  }
+ // Narrate only verifiable board effects; descriptions are not NNUE attributions.
+ function joinIdeas(items){return items.length<2?items[0]||'':items.slice(0,-1).join(', ')+' e '+items.at(-1)}
+ function pieceArticle(piece){return ['b','r','q'].includes(piece)?(piece==='b'?'o':'a'):'o'}
+ function moveIdeas(C,pos,step){
+  if(!step)return [];
+  const m=step.move,q=step.next,side=pos.t,piece=step.piece.toLowerCase(),label=pieceArticle(piece)+' '+names[piece],ideas=[];
+  const cap=captureText(step);
+  if(cap)ideas.push('captura '+cap);
+  if(m[2])ideas.push('promove o peão a '+names[m[2]]);
+  if(m[3]==='castle')ideas.push('leva o rei para '+step.to+' e coloca a torre em jogo');
+  if(C.checked(q))ideas.push('dá xeque');
+  if(['n','b'].includes(piece)&&(m[0]>>4)===(side===1?7:0)&&(m[1]>>4)!==(side===1?7:0)&&pos.full<=12)
+   ideas.push('desenvolve '+label+' para '+step.to);
+  const center=['d4','e4','d5','e5'],old=new Set(attackSquares(C,pos,m[0]).map(C.sq)),now=attackSquares(C,q,m[1]).map(C.sq);
+  const gained=center.filter(x=>now.includes(x)&&!old.has(x));
+  if(piece==='p'&&center.includes(step.to))ideas.push('ocupa o centro com um peão');
+  if(gained.length)ideas.push('passa a controlar '+joinIdeas(gained)+' no centro');
+  const a=T.strategicFeatures(C,pos,side),b=T.strategicFeatures(C,q,side);
+  if(b.passed>a.passed)ideas.push('cria um peão passado');
+  if(b.openRooks>a.openRooks)ideas.push('coloca uma torre em coluna aberta');
+  if(piece==='p'&&b.passed&&q.b[m[1]].toLowerCase()==='p'){
+   const passed=!q.b.some((x,i)=>validSquare(i)&&x===(side===1?'p':'P')&&Math.abs((i&7)-(m[1]&7))<=1&&((m[1]>>4)-(i>>4))*side>0);
+   if(passed&&!cap&&b.passed===a.passed)ideas.push('avança o peão passado até '+step.to);
+  }
+  const motifs=T.reviewMotifs(C,pos,m);
+  if(motifs.some(x=>x.startsWith('Cravada absoluta')))ideas.push('crava uma peça contra o rei');
+  if(motifs.some(x=>x.startsWith('Ataque duplo')))ideas.push('ataca duas ou mais peças simultaneamente');
+  return [...new Set(ideas)].slice(0,3);
+ }
+ function comparisonIdeas(C,pos,actual,best){
+  const n=Math.min(actual.steps.length,best.steps.length,6);if(n<2)return [];
+  const a=actual.steps[n-1].next,b=best.steps[n-1].next,side=pos.t,ideas=[];
+  const delta=material(C,b,side)-material(C,a,side);if(delta>0)ideas.push('fica com saldo material '+delta+' '+(delta===1?'ponto':'pontos')+' superior');
+  const x=tacticalPressure(C,a,side),y=tacticalPressure(C,b,side);
+  if(x.exposed.length>y.exposed.length)ideas.push('deixa menos peças próprias atacadas sem defesa');
+  if(x.kingPressure>y.kingPressure)ideas.push('reduz o número de casas atacadas ao redor do próprio rei');
+  if(y.enemyKingPressure>x.enemyKingPressure)ideas.push('ataca mais casas ao redor do rei adversário');
+  const f=T.strategicFeatures(C,a,side),g=T.strategicFeatures(C,b,side);
+  if(g.passed>f.passed)ideas.push('mantém mais peões passados');
+  if(g.isolated<f.isolated)ideas.push('fica com menos peões isolados');
+  if(g.doubled<f.doubled)ideas.push('fica com menos peões dobrados');
+  if(g.openRooks>f.openRooks)ideas.push('tem mais torres em colunas abertas');
+  if(pos.full<=12&&g.developed>f.developed)ideas.push('tem mais peças menores desenvolvidas');
+  return ideas.slice(0,3);
+ }
+ // Compare legal replies after two moves from the same starting position.
+ function candidateRestriction(C,pos,a,b){
+  if(!a||!b||a.uci===b.uci||C.checked(a.next)||C.checked(b.next))return [];
+  const legalA=C.legal(a.next),legalB=C.legal(b.next),ideas=[];
+  if(!legalA.length||!legalB.length)return ideas;
+  const captures=(p,moves)=>moves.filter(m=>p.b[m[1]]!=='.'||m[3]==='ep');
+  const ca=captures(a.next,legalA),cb=captures(b.next,legalB);
+  if(legalA.length-legalB.length>=4)ideas.push('limita as respostas legais do adversário de '+legalA.length+' para '+legalB.length+' (isso não garante vantagem)');
+  if(ca.length>cb.length)ideas.push('reduz as capturas legais disponíveis ao adversário de '+ca.length+' para '+cb.length+'; nem toda captura é favorável');
+  return ideas;
+ }
+ function candidateReport(C,pos,lines){
+  const rows=[],seen=new Set();
+  for(const line of Array.isArray(lines)?lines.slice(0,8):[]){
+   if(!line||!Number.isFinite(line.score)||!['cp','mate'].includes(line.type))continue;
+   const path=walk(C,pos,line.pv),first=path.steps[0];
+   if(!first||seen.has(first.uci))continue;
+   seen.add(first.uci);rows.push({line,first,san:first.san,uci:first.uci,variation:path.san,ideas:moveIdeas(C,pos,first),path});
+   if(rows.length===3)break;
+  }
+  const best=rows[0];
+  return rows.map((r,i)=>{
+   const comparable=best&&best.line.type==='cp'&&r.line.type==='cp'&&best.line.depth===r.line.depth&&Number.isFinite(r.line.depth)&&r.line.depth>0;
+   const gap=comparable?Math.max(0,best.line.score-r.line.score):null;
+   const comparisons=i?candidateRestriction(C,pos,r.first,best.first):[];
+   return {san:r.san,uci:r.uci,variation:r.variation,ideas:r.ideas,score:r.line.score,type:r.line.type,depth:r.line.depth,gap,comparisons};
+  });
+ }
+ function scoreText(line,sign=1){
+  if(!line||!Number.isFinite(line.score)||line.type!=='cp')return null;
+  const cp=line.score*sign;return (cp>0?'+':'')+(cp/100).toFixed(2).replace('.',',');
+ }
+ // Show the position on the board independently of the previous move and score.
+ function positionOverview(C,pos){
+  const sides={1:[],'-1':[]},maps={1:new Map(),'-1':new Map()},facts=[];
+  for(let i=0;i<128;i++)if(validSquare(i)&&C.side(pos.b[i])){
+   const side=C.side(pos.b[i]),x={i,square:C.sq(i),piece:pos.b[i].toLowerCase(),attacks:attackSquares(C,pos,i)};
+   sides[side].push(x);for(const sq of x.attacks){const list=maps[side].get(sq)||[];list.push(x);maps[side].set(sq,list)}
+  }
+  const side=pos.t,opp=-side,own=sides[side],enemy=sides[opp],pawns=own.filter(x=>x.piece==='p'),otherPawns=enemy.filter(x=>x.piece==='p');
+  const legal=C.legal(pos),balance=material(C,pos,1),phase=T.positionPhase(C,pos);
+  const summary=C.mate(pos)?'Xeque-mate. As '+sideName(opp)+' venceram.':!legal.length?'A posição terminou empatada por afogamento.':'As '+sideName(side)+' têm a vez. '+(balance===0?'O material está equilibrado.':'As '+sideName(balance>0?1:-1)+' têm '+Math.abs(balance)+' '+(Math.abs(balance)===1?'ponto':'pontos')+' de material a mais.');
+  if(!legal.length)return {summary,phase,facts};
+  const add=(label,text,squares=[])=>facts.push({label,text,squares:[...new Set(squares)]});
+  const tensions=[];
+  for(const x of pawns)for(const y of otherPawns)if(x.attacks.includes(y.i)&&y.attacks.includes(x.i))tensions.push(x.square+' × '+y.square);
+  const captures=legal.filter(m=>pos.b[m[1]]!=='.'||m[3]==='ep').sort((a,b)=>(values[pos.b[b[1]]?.toLowerCase()]||1)-(values[pos.b[a[1]]?.toLowerCase()]||1));
+  const loose=[];
+  for(const color of [side,opp])for(const x of sides[color])if(x.piece!=='k'&&maps[-color].has(x.i)&&!maps[color].has(x.i))loose.push(names[x.piece]+' '+(color===1?(['r','q'].includes(x.piece)?'branca':'branco'):(['r','q'].includes(x.piece)?'preta':'preto'))+' em '+x.square);
+  const tensionParts=[];
+  if(C.checked(pos))tensionParts.push('O rei das '+sideName(side)+' está em xeque; a prioridade é defendê-lo.');
+  if(tensions.length)tensionParts.push('Há tensão entre os peões de '+joinIdeas(tensions.slice(0,4))+'. Uma troca pode mudar a estrutura e abrir linhas.');
+  if(loose.length)tensionParts.push('Peças atacadas sem defesa geométrica: '+joinIdeas(loose.slice(0,4))+'.');
+  if(captures.length)tensionParts.push('Capturas legais disponíveis: '+captures.slice(0,3).map(m=>C.san(pos,m)).join(', ')+'. Confira se a troca compensa.');
+  if(!tensionParts.length)tensionParts.push('Não há captura imediata legal nem tensão direta entre peões. Procure melhorar as peças antes de criar ameaças.');
+  add('Tensões e ameaças',tensionParts.join(' '),[...tensions.flatMap(t=>t.split(' × ')),...captures.slice(0,3).flatMap(m=>[C.sq(m[0]),C.sq(m[1])]),...own.filter(x=>maps[-side].has(x.i)&&!maps[side].has(x.i)).map(x=>x.square)]);
+  const center=['d4','e4','d5','e5'],control=(color)=>center.filter(sq=>maps[color].has(C.idx(sq))),white=control(1),black=control(-1);
+  const occupied=center.filter(sq=>C.side(pos.b[C.idx(sq)])!==0).map(sq=>sq+' ('+sideName(C.side(pos.b[C.idx(sq)]))+')');
+  add('Centro','As brancas '+(white.length?'controlam '+joinIdeas(white):'não controlam nenhuma das quatro casas centrais')+'; as pretas '+(black.length?'controlam '+joinIdeas(black):'não controlam nenhuma delas')+'. '+(occupied.length?'Casas centrais ocupadas: '+occupied.join(', ')+'.':'O centro está livre de peças.')+' O controle inclui defesas geométricas.',[...white,...black,...occupied.map(x=>x.slice(0,2))]);
+  const structure=[];
+  const pieces=[];
+  const kingParts=[],pawnSquares=[],pieceSquares=[],kingSquares=[];
+  for(const color of [1,-1]){
+   const ownP=sides[color].filter(x=>x.piece==='p'),oppP=sides[-color].filter(x=>x.piece==='p'),name='As '+sideName(color);
+   const passed=ownP.filter(x=>!oppP.some(y=>Math.abs((x.i&7)-(y.i&7))<=1&&((x.i>>4)-(y.i>>4))*color>0)).map(x=>x.square);
+   const isolated=ownP.filter(x=>!ownP.some(y=>Math.abs((x.i&7)-(y.i&7))===1)).map(x=>x.square);
+   const doubled=[...new Set(ownP.filter(x=>ownP.some(y=>y!==x&&(y.i&7)===(x.i&7))).map(x=>x.square[0]))];
+   pawnSquares.push(...passed,...isolated,...ownP.filter(x=>doubled.includes(x.square[0])).map(x=>x.square));
+   const structural=[];if(passed.length)structural.push('peões passados em '+joinIdeas(passed));if(isolated.length)structural.push('peões isolados em '+joinIdeas(isolated));if(doubled.length)structural.push('peões dobrados nas colunas '+joinIdeas(doubled));
+   if(structural.length)structure.push(name+' têm '+joinIdeas(structural)+'.');
+   const profile=positionalProfile(C,pos,color),home=color===1?7:0;
+   const undeveloped=sides[color].filter(x=>['n','b'].includes(x.piece)&&(x.i>>4)===home);
+   if(phase==='Abertura'&&undeveloped.length)pieces.push(name+' ainda têm '+joinIdeas(undeveloped.map(x=>names[x.piece]+' em '+x.square))+' na primeira fileira.');
+   pieceSquares.push(...profile.outposts);if(phase==='Abertura')pieceSquares.push(...undeveloped.map(x=>x.square));
+   if(profile.outposts.length)pieces.push(name+' têm peças em postos avançados potenciais: '+joinIdeas(profile.outposts)+'.');
+   const rooks=sides[color].filter(x=>x.piece==='r'&&!ownP.some(y=>(y.i&7)===(x.i&7))).map(x=>x.square+' ('+(oppP.some(y=>(y.i&7)===(x.i&7))?'semiaberta':'aberta')+')');
+   pieceSquares.push(...rooks.map(x=>x.slice(0,2)));
+   if(rooks.length)pieces.push(name+' têm torre'+(rooks.length>1?'s':'')+' em '+joinIdeas(rooks)+'.');
+   const cramped=sides[color].filter(x=>['n','b','r'].includes(x.piece)).map(x=>({...x,reach:x.attacks.filter(i=>C.side(pos.b[i])!==color).length})).sort((a,b)=>a.reach-b.reach);
+   if(cramped[0]&&cramped[0].reach<=1&&phase!=='Abertura')pieceSquares.push(cramped[0].square);
+   if(cramped[0]&&cramped[0].reach<=1&&phase!=='Abertura')pieces.push('A mobilidade geométrica de '+names[cramped[0].piece]+' em '+cramped[0].square+' é limitada; avalie como ativar essa peça.');
+   const king=sides[color].find(x=>x.piece==='k');if(king)kingSquares.push(king.square);if(king)kingParts.push('Rei das '+sideName(color)+' em '+king.square+': '+profile.kingPressure+' '+(profile.kingPressure===1?'casa vizinha atacada':'casas vizinhas atacadas')+'.');
+  }
+  add('Estrutura de peões',structure.join(' ')||'Não há peões isolados, dobrados ou passados neste momento.',pawnSquares);
+  add('Posicionamento e atividade',pieces.join(' ')||'Não há uma restrição simples de mobilidade ou torre em coluna livre a destacar; avalie as peças pelas variantes.',pieceSquares);
+  add('Segurança dos reis',kingParts.join(' ')+' A pressão nas casas vizinhas é um indicador, não uma prova de ataque decisivo.',kingSquares);
+  return {summary,phase,facts};
+ }
  function positionCoach(C,pos,line){
   if(C.mate(pos))return {headline:'Xeque-mate',message:'As '+sideName(-pos.t)+' venceram: o rei não tem fuga legal.',facts:[]};
   if(!C.legal(pos).length)return {headline:'Afogamento',message:'Não há lances legais e o rei não está em xeque. A partida está empatada.',facts:[]};
   const facts=[],side=sideName(pos.t),m=material(C,pos,1);
-  if(m!==0)facts.push('Material: '+sideName(m>0?1:-1)+' têm '+Math.abs(m)+' ponto(s) a mais pela contagem convencional. Isso não é a avaliação do motor.');
+  if(m!==0)facts.push('Material: '+sideName(m>0?1:-1)+' têm '+Math.abs(m)+' ponto(s) a mais pela contagem convencional. A contagem de material não representa toda a posição.');
   if(C.checked(pos))facts.push('As '+side+' precisam responder ao xeque.');
   facts.push(...positionalIdeas(C,pos));
   if(line&&Number.isFinite(line.score)){
    const p=walk(C,pos,line.pv),first=p.steps[0],capture=captureText(first);
-   if(line.type==='mate'&&line.score!==0)return {headline:'Atenção ao mate',message:line.score>0?'As '+side+' têm mate em '+line.score+' segundo o motor.':'As '+sideName(-pos.t)+' têm mate forçado segundo o motor.',facts,best:p.san};
-   if(first)return {headline:'Ideia da posição',message:'As '+side+' jogam. '+(capture?'O motor sugere '+first.san+' para capturar '+capture+'.':'O motor prefere '+first.san+' nesta profundidade.'),facts,best:p.san};
+   if(line.type==='mate'&&line.score!==0)return {headline:'Atenção ao mate',message:line.score>0?'As '+side+' têm mate em '+line.score+' na sequência calculada.'+(first?' O primeiro lance é '+first.san+'.':''):'As '+sideName(-pos.t)+' têm mate forçado na sequência calculada.',facts,best:p.san};
+   if(first){
+    const ideas=moveIdeas(C,pos,first),follow=p.steps.slice(1,4),last=p.steps.at(-1),delta=last?material(C,last.next,pos.t)-material(C,pos,pos.t):0;
+    let message=(line.type==='cp'&&line.score<=-180?'Uma forma de resistir para as ':'A melhor opção encontrada para as ')+side+' é '+first.san+'.';
+    if(capture)message='Com '+first.san+', as '+side+' podem capturar '+capture+'.';
+    const other=ideas.filter(x=>!x.startsWith('captura '));
+    if(other.length)message+=' O lance '+joinIdeas(other)+'.';
+    if(follow.length&&delta>0)message+=' Na sequência '+p.san+', o saldo material melhora em '+delta+' '+(delta===1?'ponto':'pontos')+'.';
+    else if(follow.length&&ideas.length)message+=' A continuação calculada é '+p.san+'.';
+    if(!ideas.length&&delta<=0)message+=' Vale explorar a continuação '+(p.san||first.san)+' para entender o plano; não há uma vantagem tática evidente na linha disponível.';
+    return {headline:'Ideia da posição',message,facts,best:p.san};
+   }
   }
   return {headline:'Observe a posição',message:'As '+side+' jogam. '+(C.checked(pos)?'Primeiro, responda ao xeque.':'Analise xeques, capturas e ameaças antes de escolher.'),facts};
  }
@@ -543,7 +686,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const result={headline:san+(row?' · '+(T.reviewClasses[row.kind]?.[1]||'Avaliado'):''),message:'',facts,best:best.san,reply:reply.san,bestUci:best.steps[0]?.uci,replyUci:reply.steps[0]?.uci,kind:row?.kind||'pending'};
   if(C.mate(next)){result.message='Xeque-mate! O lance encerra a partida a favor das '+side+'.';return result}
   if(!C.legal(next).length){result.message='Este lance provoca afogamento: a partida termina empatada.';return result}
-  if(!row||!before||!after){result.message='Lance legal. A qualidade ainda não foi avaliada pelo Stockfish.';return result}
+  if(!row||!before||!after){const ideas=moveIdeas(C,pos,actual.steps[0]);result.message='As '+side+' jogaram '+san+'. '+(ideas.length?'O lance '+joinIdeas(ideas)+'. ':'')+'Ainda não há avaliações suficientes para comparar esse lance com as alternativas.';return result}
   const step=actual.steps[0],response=reply.steps[0],cap=captureText(response);
   const equal=Math.min(best.steps.length,actual.steps.length,6);
   const netActual=equal?material(C,actual.steps[equal-1].next,pos.t):0;
@@ -551,18 +694,33 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const relative=equal>=2?netBest-netActual:0;
   const recapture=response&&cap?C.legal(response.next).some(x=>x[1]===response.move[1]&&response.next.b[x[1]]!=='.'):false;
   const movedVictim=response&&response.move[1]===m[1]&&cap;
-  if(after.type==='mate'&&after.score>0&&!(before.type==='mate'&&before.score<0))result.message='O lance permite mate forçado para as '+enemy+' em '+after.score+' segundo a busca.';
-  else if(before.type==='mate'&&before.score>0&&!(after.type==='mate'&&after.score<0))result.message='Deixa escapar a sequência de mate que o motor havia encontrado.';
-  else if(after.type==='mate'&&after.score<0)result.message='Mantém uma sequência de mate para as '+side+' segundo o motor.';
-  else if(bad&&cap&&movedVictim&&!recapture)result.message='O adversário pode capturar '+cap+' com '+response.san+', sem recaptura imediata legal.';
-  else if(bad&&relative>=2)result.message='Na continuação calculada, as '+side+' ficam com '+relative+' ponto(s) de material a menos do que na melhor alternativa, após '+equal+' meios-lances.';
-  else if(bad&&cap)result.message='A resposta '+response.san+' captura '+cap+'. '+(recapture?'Há possibilidade de recaptura; examine a sequência completa.':'Não há recaptura imediata legal.');
-  else if(bad)result.message='O motor encontra uma alternativa melhor. Este lance reduz a expectativa estimada de resultado das '+side+'; não foi identificado um motivo tático conclusivo.';
-  else if(row.forced)result.message='Era o único lance legal. A posição exigia esta resposta.';
-  else if(good&&step?.victim&&step.victim!=='.'&&equal>=2&&netActual>material(C,pos,pos.t)&&!recapture)result.message='A captura de '+captureText(step)+' aumenta o saldo material na sequência calculada.';
-  else if(m[3]==='castle'&&good)result.message='O roque desloca o rei e ativa a torre. O motor indica que o lance preserva aproximadamente a avaliação.';
-  else if(good&&m[2])result.message='O peão é promovido a '+names[m[2]]+'. A avaliação confirma a qualidade da promoção.';
-  else if(good)result.message=row.kind==='book'?'Segue uma linha do repertório local e preserva a avaliação.':row.kind==='best'?'É a primeira escolha do motor nesta profundidade.':'Preserva aproximadamente a avaliação do motor nesta profundidade.';
+  const alternative=best.steps[0],different=alternative&&alternative.uci!==uci;
+  const played='As '+side+' jogaram '+san+'.';
+  const why=moveIdeas(C,pos,step),better=moveIdeas(C,pos,alternative),contrast=different?[...comparisonIdeas(C,pos,actual,best),...candidateRestriction(C,pos,step,alternative)].slice(0,3):[];
+  const evalBefore=scoreText(before),evalAfter=scoreText(after,-1);
+  const evaluation=evalBefore!==null&&evalAfter!==null&&evalBefore!==evalAfter?' A avaliação para as '+side+' passa de '+evalBefore+' para '+evalAfter+'.':'';
+  let reason='';
+  if(after.type==='mate'&&after.score>0){
+   reason=before.type==='mate'&&before.score<0?'As '+enemy+' já tinham uma sequência de mate; a posição continua perdida.':'O problema é que as '+enemy+' passam a ter mate forçado em '+after.score+' '+(after.score===1?'lance':'lances')+'.';
+  }else if(before.type==='mate'&&before.score>0&&!(after.type==='mate'&&after.score<0))reason='A oportunidade de mate forçado desaparece após esse lance.';
+  else if(after.type==='mate'&&after.score<0)reason='As '+side+' mantêm uma sequência de mate forçado.';
+  else if(bad&&cap&&movedVictim&&!recapture)reason='O problema é que as '+enemy+' podem capturar '+cap+' com '+response.san+', sem recaptura imediata legal.';
+  else if(bad&&relative>=2)reason='Na sequência '+actual.san+', as '+side+' ficam com '+relative+' '+(relative===1?'ponto':'pontos')+' de material a menos do que na alternativa.';
+  else if(bad&&cap)reason='A resposta '+response.san+' captura '+cap+'. '+(recapture?'É possível recapturar, por isso o efeito precisa ser avaliado na sequência completa.':'Não há recaptura imediata legal.');
+  else if(bad&&response&&C.checked(response.next))reason='As '+enemy+' respondem com '+response.san+', dando xeque e obrigando uma defesa.';
+  else if(bad)reason='O lance piora a posição'+(contrast.length?' em comparação com a outra sequência.':', mas a linha disponível não revela uma causa tática clara.');
+  else if(row.forced)reason='Era a única resposta legal.';
+  else if(why.length)reason='O lance '+joinIdeas(why)+'.';
+  else if(row.kind==='book')reason='O lance segue uma linha conhecida de abertura.';
+  else reason='A posição mantém aproximadamente seu valor; não há uma perda relevante de avaliação.';
+  let comparison='';
+  if(different){
+   comparison=' '+(bad?'Uma escolha mais forte seria ':'Outra opção é ')+alternative.san+'.';
+   if(better.length)comparison+=' Esse lance '+joinIdeas(better)+'.';
+   if(contrast.length)comparison+=' Comparando as sequências calculadas, a alternativa '+joinIdeas(contrast)+'.';
+   if(!better.length&&!contrast.length)comparison+=' A linha '+best.san+' merece ser examinada; não há evidência suficiente para explicar a diferença com segurança.';
+  }
+  result.message=played+' '+reason+comparison+(bad?evaluation:'');
   facts.push(...continuationFacts(C,pos,actual,best));
   if(best.steps[0]?.uci!==uci)facts.push(...strategicContrast(C,pos,actual,best));
   if(C.checked(next))facts.push('Dá xeque: o adversário precisa responder.');
@@ -579,68 +737,110 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(good&&equal>=2&&netActual<=material(C,pos,pos.t)-2&&1-T.expectedScore(after)>=.45)facts.push('A variante aceita déficit material, mas a avaliação estimada não é decisivamente desfavorável. Investigue compensação por atividade ou ameaças; não é prova de sacrifício correto.');
   if(bad&&response&&C.checked(response.next))facts.push('A resposta calculada '+response.san+' dá xeque. Examine primeiro as defesas legais.');
   if(response&&cap&&recapture)facts.push('Há recaptura legal imediata; isso por si só não garante que seja boa.');
-  if(good&&best.steps[0]?.uci===uci&&before.depth)facts.push('Preferência do motor na profundidade '+before.depth+'; alternativas próximas podem ser igualmente jogáveis.');
+  if(good&&best.steps[0]?.uci===uci&&before.depth)facts.push('Primeira escolha na profundidade '+before.depth+'; alternativas próximas podem ser igualmente jogáveis.');
   if(Number.isFinite(row.loss)&&row.loss>=.005)facts.push('Perda estimada de resultado: '+(row.loss*100).toFixed(1)+' pontos percentuais.');
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
+ T.coachSections=function(C,pos,{last=null,line=null,lines=[],detailed=false,highlight=null}={}){
+  const root=document.createElement('div');root.className='coach-sections';
+  const make=(tag,text,cls)=>{const x=document.createElement(tag);if(text)x.textContent=text;if(cls)x.className=cls;return x};
+  const section=(name,heading)=>{const x=make('section','','coach-section coach-'+name);x.dataset.coachSection=name;x.append(make('h4',heading));root.append(x);return x};
+  const lastSection=section('last','Lance jogado');
+  if(last)lastSection.append(make('p',last.message,'review-coach-message'));
+  else lastSection.append(make('p','Ainda não há um lance anterior nesta posição.','muted'));
+  const overview=T.positionOverview(C,pos),position=section('position','Posição atual · '+overview.phase);
+  position.append(make('p',overview.summary,'coach-position-summary'));
+  const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));if(highlight&&fact.squares?.length){const b=make('button','Mostrar no tabuleiro','coach-highlight');b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{const active=b.getAttribute('aria-pressed')==='true';for(const x of root.querySelectorAll('.coach-highlight'))x.setAttribute('aria-pressed','false');highlight(active?[]:fact.squares);b.setAttribute('aria-pressed',String(!active))};item.append(b)}parent.append(item)};
+  for(const f of overview.facts.filter(x=>['Tensões e ameaças','Posicionamento e atividade'].includes(x.label)))appendFact(position,f);
+  const more=overview.facts.filter(x=>!['Tensões e ameaças','Posicionamento e atividade'].includes(x.label));
+  if(more.length){const details=make('details','','review-coach-details coach-position-details');details.open=detailed;details.append(make('summary','Centro, peões e segurança dos reis'));for(const f of more)appendFact(details,f);position.append(details)}
+  const idea=T.positionCoach(C,pos,line),best=section('best',C.legal(pos).length?'Melhor lance agora · '+(pos.t===1?'Brancas':'Pretas'):'Resultado da posição');
+  best.append(make('p',idea.message,last?'coach-best-message':'review-coach-message'));
+  if(idea.best)best.append(make('p','Variante: '+idea.best,'coach-variation'));
+  const candidates=candidateReport(C,pos,lines);
+  if(candidates.length>1){const detail=make('details','','review-coach-details coach-candidates');detail.append(make('summary','Comparar '+candidates.length+' lances candidatos'));for(const [i,c] of candidates.entries()){const value=c.type==='mate'?'Mate '+(c.score>0?'+':'')+c.score:(c.score>0?'+':'')+(c.score/100).toFixed(2).replace('.',',');const item=make('div','','coach-position-fact');item.append(make('strong',c.san+' · '+value+(i===0?' · primeira escolha':'')),make('p',c.ideas.length?'O lance '+joinIdeas(c.ideas)+'.':'A linha calculada é '+c.variation+'.'));if(i&&c.gap!==null)item.append(make('small','Diferença para a primeira opção: '+(c.gap/100).toFixed(2).replace('.',',')+' peões · mesma profundidade'));if(c.comparisons.length)item.append(make('p','A primeira opção '+joinIdeas(c.comparisons)+'.'));detail.append(item)}detail.append(make('small','Avaliações para o lado a jogar; os indicadores geométricos não provam a causa da avaliação.','muted'));best.append(detail)}
+
+  return root;
+ };
  T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
- T.positionCoach=positionCoach;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
+ T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
- const boardPanel=document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
+ const boardPanel=document.querySelector('.review-side')||document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
  const card=document.createElement('section');card.id='reviewCoach';card.className='review-coach';card.setAttribute('aria-label','Treinador de revisão');boardPanel.prepend(card);
  const make=(tag,str,cls)=>{const n=document.createElement(tag);n.textContent=str;if(cls)n.className=cls;return n};
- let detailOpen=false,signature='';
+ let detailOpen=false,positionOpen=false,signature='',liveEvidence=null;const liveEvidenceCache=new WeakMap();
  function explore(start,line){
   if(reviewBusy||!line?.pv?.length)return;
   let p=start,positions=[p],moves=[];
   for(const u of line.pv.slice(0,12)){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;moves.push(C.san(p,m));p=C.apply(p,m);positions.push(p)}
   if(!moves.length)return;
-  reviewVariation={positions,moves,index:1};reviewArrowOverride=null;renderGameReview();
+  if(typeof reviewStepSound==='function')reviewStepSound(positions,0,1);reviewVariation={positions,moves,index:1};reviewArrowOverride=null;renderGameReview();
  }
- function renderCoach(){
+ function findLegalPV(pos,line){return C.legal(pos).some(m=>C.key(m)===line.pv?.[0])}
+ function renderCoach(evidence){
   const v=reviewVariation,p=v?v.positions[v.index]:reviewGame.positions[reviewIndex];if(!p)return;
-  const i=v?v.index:reviewIndex,positions=v?v.positions:reviewGame.positions,prev=positions[i-1],r=v?reviewLiveRow(v):reviewRows[i-1],meta=v?reviewLiveMeta(v):null;
-  const prior=prev?(v?meta.scores.get(C.fen(prev))?.lines?.[0]:reviewScores[i-1]?.lines?.[0]):null;
-  const next=v?meta.scores.get(C.fen(p))?.lines?.[0]:reviewScores[i]?.lines?.[0];
+  if(evidence?.clear)liveEvidence=null;
+  if(evidence?.pos===p){liveEvidence=evidence;if(evidence.line&&!evidence.provisional)liveEvidenceCache.set(p,evidence.line)}
+  if(boardPanel.firstElementChild!==card)boardPanel.prepend(card);
+  if(liveEvidence?.pos!==p||!$('liveReviewEnabled')?.checked)liveEvidence=null;
+  const i=v?v.index:reviewIndex,positions=v?v.positions:reviewGame.positions,prev=positions[i-1],meta=v?reviewLiveMeta(v):null;let r=v?reviewLiveRow(v):reviewRows[i-1];
+  let prior=prev?(v?meta.scores.get(C.fen(prev))?.lines?.[0]:reviewScores[i-1]?.lines?.[0]):null;
+  let next=v?meta.scores.get(C.fen(p))?.lines?.[0]:reviewScores[i]?.lines?.[0];
   const move=prev?C.legal(prev).find(m=>C.fen(C.apply(prev,m))===C.fen(p)):null;
-  const d=move?reviewModel.moveCoach(C,prev,C.key(move),prior,next,r):reviewModel.positionCoach(C,p,next);
-  if(!d)return;
+  // Compare consecutive, completed live searches only; never modify the stored game classification.
+  if(!r&&move&&$('liveReviewEnabled')?.checked){
+   const a=prior||liveEvidenceCache.get(prev),b=next||liveEvidenceCache.get(p);
+   if(a?.depth>=14&&a.depth===b?.depth&&Number.isFinite(a.score)&&Number.isFinite(b.score)&&findLegalPV(prev,a)&&findLegalPV(p,b)){
+    prior=a;next=b;r=reviewModel.reviewClassification(a,b,C.key(move));
+   }
+  }
+  const line=next||liveEvidence?.line;
+  const last=move?reviewModel.moveCoach(C,prev,C.key(move),prior,next,r):null;
+  let d=last||reviewModel.positionCoach(C,p,line);
+  if(!d)d=reviewModel.positionCoach(C,p,line);
+  if(move&&!r){d={...d,headline:C.san(prev,move)+' · sem classificação'};}
+  
   const key=C.fen(p)+'|'+(prev?C.fen(prev):'')+'|'+(v?'variation':'game');
-  if(key!==signature){detailOpen=false;signature=key}
+  if(key!==signature){detailOpen=false;positionOpen=false;signature=key}
   card.replaceChildren();card.dataset.kind=d.kind||'position';
   const header=make('div','','review-coach-head'),avatar=make('span','♞','review-coach-avatar');
   avatar.setAttribute('aria-hidden','true');
-  const title=make('div','','review-coach-title');title.append(make('small',v?'TREINADOR · VARIANTE':'TREINADOR CAISSA'),make('strong',d.headline));
+  const title=make('div','','review-coach-title');title.append(make('small',v?'EXPLICADOR · VARIANTE':'EXPLICADOR CAISSA'),make('strong',d.headline));
   header.append(avatar,title);const evaluation=make('span',$('reviewEval').textContent,'review-coach-eval');header.append(evaluation);
-  card.append(header,make('p',d.message,'review-coach-message'));
+  card.append(header);
+  if(!line&&C.legal(p).length)card.append(make('p','Para conhecer o melhor lance agora, clique em Analisar partida/posição ou ative Stockfish ao vivo.','muted'));
+  if(liveEvidence?.line&&!next)card.append(make('small',liveEvidence.provisional?'Stockfish ao vivo · avaliação provisória':'Stockfish · avaliação da posição','review-provisional muted'));
   if(r?.provisional&&C.legal(p).length)card.append(make('small','Classificação provisória. Para conferir o lance, analise com profundidade 14 ou maior.','review-provisional muted'));
-  if(r?.kind==='brilliant')card.append(make('small','Na linha do motor, a peça jogada é capturada e há compensação apesar da perda de material.','muted'));
+  if(r?.kind==='brilliant')card.append(make('small','Na sequência calculada, a peça jogada é capturada e há compensação apesar da perda de material.','muted'));
   const level=make('select');level.setAttribute('aria-label','Detalhamento do treinador');
   for(const [value,label] of [['auto','Automática (rating tático)'],['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
   level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
   const detailed=reviewModel.detailedCoach(level.value,stats.rating);
   level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
-  card.append(level);
-  if(!detailed&&d.facts?.length){const keyFact=d.facts.find(x=>/sem defesa|xeque|Capturas na continuação|peças menores|peão.*passado|posto avançado/i.test(x));if(keyFact)card.append(make('p',keyFact,'muted'))}
+  const board=$('reviewBoard');const mark=squares=>{for(const cell of board.querySelectorAll('.square'))cell.classList.toggle('coach-square',squares.includes(cell.getAttribute('aria-label').slice(0,2)))};mark([]);
+  const lines=(liveEvidence?.pos===p?liveEvidence.lines:null)||(v?meta.scores.get(C.fen(p))?.lines:reviewScores[i]?.lines)||[];
+  const sections=reviewModel.coachSections(C,p,{last,line,lines,detailed,highlight:mark});card.append(level,sections);
+  const positionDetails=sections.querySelector('.coach-position-details');if(positionDetails){positionDetails.open=positionOpen||detailed;positionDetails.ontoggle=()=>{if(positionDetails.isConnected)positionOpen=positionDetails.open}};
   const actions=make('div','','review-coach-actions');
   function action(label,fn){const b=make('button',label);b.type='button';b.disabled=reviewBusy;b.onclick=fn;actions.append(b)}
-  if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Ver melhor lance',()=>explore(prev,prior));
-  if(next&&d.replyUci)action('Ver resposta',()=>explore(p,next));
-  if(!prev&&next&&d.best)action('Ver ideia do motor',()=>explore(p,next));
+  if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Ver alternativa anterior',()=>explore(prev,prior));
+  if(line&&reviewModel.positionCoach(C,p,line).best)action('Explorar a melhor linha',()=>explore(p,line));
+  if(!line&&!r&&C.legal(p).length)action('Analisar agora',()=>$('reviewRun').click());
   if(v)action('Voltar à partida',()=>{reviewVariation=null;reviewArrowOverride=null;renderGameReview()});
   if(actions.children.length)card.append(actions);
   if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
-   details.append(make('summary','Entender a posição'));
+   details.append(make('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));
    for(const fact of (d.facts||[]).slice(0,detailed?18:6))details.append(make('p',fact));
    if(d.best)details.append(make('p','Melhor linha: '+d.best));
    if(d.reply)details.append(make('p','Continuação após o lance: '+d.reply));
-   details.append(make('small','Explicações baseadas nas regras e variantes do Stockfish. O modo automático usa rating tático local, não Elo FIDE; indicadores estratégicos não são provas.'));
+   details.append(make('small','Explicações baseadas nas posições e variantes calculadas. O modo automático usa rating tático local, não Elo FIDE; indicadores estratégicos não são provas.'));
    card.append(details);
   }
  }
+ window.caissaRefreshReviewCoach=renderCoach;
  const previous=renderGameReview;renderGameReview=function(...args){const result=previous.apply(this,args);renderCoach();return result};
  renderCoach();
 });
@@ -976,6 +1176,20 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  return material<=8?'Final':p.full<=12&&material>=20?'Abertura':'Meio-jogo';
 }})(typeof window!=='undefined'?window:globalThis);
 
+// Use only analysed, non-forced and non-provisional moves for phase diagnostics.
+(function(root){
+ const T=root.Training;
+ T.phaseReport=function(C,positions,rows){
+  const groups=[];
+  for(const side of [1,-1])for(const phase of ['Abertura','Meio-jogo','Final']){
+   const selected=rows.map((r,i)=>({r,i})).filter(({r,i})=>r&&r.side===side&&r.weight>0&&!r.provisional&&Number.isFinite(r.accuracy)&&Number.isFinite(r.loss)&&positions[i]&&T.positionPhase(C,positions[i])===phase);
+   const worst=selected.filter(x=>x.r.loss>=.05).sort((a,b)=>b.r.loss-a.r.loss||a.i-b.i)[0];
+   groups.push({side,phase,n:selected.length,accuracy:T.gameAccuracy(selected.map(x=>x.r)),errors:selected.filter(x=>x.r.loss>=.05).length,worstPly:worst?worst.i+1:null});
+  }
+  return groups;
+ };
+})(typeof window!=='undefined'?window:globalThis);
+
 // Study helpers: deterministic board observations and repertoire continuations.
 (function(root){
  const T=root.Training;
@@ -1032,8 +1246,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const body=el('div','','review-compare-grid');compare.append(body);$('reviewBoardHint').after(compare);
  function renderCompare(){
   body.replaceChildren();if($('page-review').hidden||reviewVariation||!reviewIndex){body.append(el('p','Escolha um lance da partida principal.','muted'));return}
-  const p=reviewGame.positions[reviewIndex-1],played=reviewGame.moves[reviewIndex-1],line=reviewScores[reviewIndex-1]?.lines?.[0],best=line&&C.legal(p).find(x=>C.key(x)===line.pv?.[0]);if(!best){body.append(el('p','Analise a posição anterior para comparar com a alternativa do motor.','muted'));return}
-  for(const [name,move,pos] of [['Lance jogado',played.san,reviewGame.positions[reviewIndex]],['Alternativa do motor',C.san(p,best),C.apply(p,best)]]){
+  const p=reviewGame.positions[reviewIndex-1],played=reviewGame.moves[reviewIndex-1],line=reviewScores[reviewIndex-1]?.lines?.[0],best=line&&C.legal(p).find(x=>C.key(x)===line.pv?.[0]);if(!best){body.append(el('p','Analise a posição anterior para comparar com a alternativa recomendada.','muted'));return}
+  for(const [name,move,pos] of [['Lance jogado',played.san,reviewGame.positions[reviewIndex]],['Alternativa recomendada',C.san(p,best),C.apply(p,best)]]){
    const card=el('div'),board=el('div','','board');card.append(el('strong',name+' · '+move),board);academyBoard(board,pos);body.append(card)
   }
   const play=el('button','Explorar alternativa');play.onclick=()=>{reviewGo(reviewIndex-1);academyLoadBranch({fen:C.fen(p),moves:line.pv});};body.append(play);
@@ -1059,7 +1273,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  T.adaptiveCoachPlan=function(history,minutes=60,now=Date.now()){
   const groups=[['Tática',['fork','pin','skewer','discoveredAttack','doubleCheck','mate','mateIn1','mateIn2','mateIn3','mateIn4','mateIn5','sacrifice','hangingPiece']],['Defesa',['defensiveMove','quietMove','interference','deflection']],['Cálculo',['long','veryLong','intermezzo','attraction']],['Aberturas',['opening']],['Estratégia',['middlegame','advantage','crushing','equality','advancedPawn']],['Finais',['endgame','rookEndgame','pawnEndgame','bishopEndgame','knightEndgame','queenEndgame','zugzwang']]];
   const seen=new Set(),records=[];
-  for(const h of (Array.isArray(history)?history:[]).slice().reverse()){
+  const chronological=(Array.isArray(history)?history:[]).filter(h=>h?.puzzle?.id&&typeof h.ok==='boolean'&&Number.isFinite(Date.parse(h.time))&&Date.parse(h.time)<=now).slice().sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+  for(const h of chronological.slice().reverse()){
    const id=h?.puzzle?.id,t=Date.parse(h?.time);if(!id||seen.has(id)||h.rated===false||!Number.isFinite(t)||t>now||t<now-90*86400000)continue;
    seen.add(id);records.push(h);if(records.length>=1000)break;
   }
@@ -1067,7 +1282,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const ranked=skills.filter(x=>x.priority!==null).sort((a,b)=>b.priority-a.priority||b.n-a.n);
   const budget=Math.max(15,Math.min(180,Math.round((Number(minutes)||60)/5)*5)),first=ranked[0],second=ranked[1],a=Math.max(5,Math.floor(budget*.5/5)*5),b=Math.max(5,Math.floor(budget*.3/5)*5);
   const last=new Map();
-  for(const h of Array.isArray(history)?history:[])if(h?.puzzle?.id)last.set(h.puzzle.id,h.ok);
+  for(const h of chronological)last.set(h.puzzle.id,h.ok);
   const errors=[...last.values()].some(ok=>ok===false);
   const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[],action:first?'theme':'mixed'},
    {name:second?.name||(errors?'Revisão de erros':'Prática de finais'),minutes:b,tags:second?.tags||[],action:second?'theme':errors?'errors':'endgame'},

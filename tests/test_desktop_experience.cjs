@@ -1,0 +1,124 @@
+const {chromium}=require('playwright');
+const {spawn}=require('node:child_process');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'caissa-experience-'));
+for(const f of ['server.py','engine.py','updates.py','launcher.py','index.html','app.js','chess.js','training.js','style.css','demo.csv','version.json'])fs.copyFileSync(path.resolve(f),path.join(dir,f));
+const url='http://127.0.0.1:18766',proc=spawn('python',['server.py','--no-browser','--no-auto-import','--port','18766'],{cwd:dir,stdio:'ignore'});
+let browser;
+(async()=>{try{
+ for(let i=0;i<100;i++){try{if((await fetch(url+'/api/status')).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
+ browser=await chromium.launch({headless:true,...(process.env.CAISSA_CHROMIUM?{executablePath:process.env.CAISSA_CHROMIUM}:{}),args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:1280,height:800}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.addInitScript(()=>{
+  window.playedAudio=[];
+  class AudioMock{constructor(){this.sampleRate=44100;this.state='running';this.destination={}}createBuffer(channels,length,sampleRate){const a=new Float32Array(length);return{getChannelData:()=>a,length,sampleRate}}createBufferSource(){return{connect(){},disconnect(){},start(){const samples=this.buffer.getChannelData(0);window.playedAudio.push({length:samples.length,sampleRate:this.buffer.sampleRate,peak:Math.max(...samples.map(Math.abs)),sum:samples.reduce((a,b)=>a+Math.abs(b),0)});this.onended?.()}}}createGain(){return{gain:{value:1},connect(){},disconnect(){}}}}
+  window.AudioContext=AudioMock;
+ });
+ await page.route('**/api/status',async r=>{const res=await r.fetch();const d=await res.json();await r.fulfill({json:{...d,engine:true,engine_info:{state:'ready',name:'Stockfish teste',path:'test'}}})});
+ await page.route('**/api/analyze',async r=>{const d=r.request().postDataJSON();const pv=d.fen.includes(' w ')?['e2e4']:['e7e5'];await r.fulfill({json:{lines:[{type:'cp',score:20,depth:18,pv}]}})});
+ await page.route('**/api/analyze/batch',r=>{const d=r.request().postDataJSON();return r.fulfill({json:{results:d.fens.map(fen=>({lines:[{type:'cp',score:10,depth:18,pv:fen.includes(' w ')?['e2e4']:['e7e5'] },{type:'cp',score:0,depth:18,pv:fen.includes(' w ')?['d2d4']:['d7d5']}]}))}})});
+ await page.goto(url);await page.waitForFunction(()=>!document.body.classList.contains('profile-loading'));
+ // Real licensed recordings are selectable and previewable in Appearance only.
+ await page.locator('nav [data-nav="settings"]').click();
+ await page.locator('[data-tab=settingsAppearance]').click();
+ const style=page.locator('#academySoundStyle');
+ assert.equal(await style.inputValue(),'classic');
+ assert.equal(await page.locator('#settingsAppearance #academySoundStyle').count(),1);
+ assert.equal(await page.locator('#page-review #academySoundStyle, #page-train #academySoundStyle').count(),0);
+ await page.locator('#sound').selectOption('off');
+ const audioBefore=await page.evaluate(()=>window.playedAudio.length);
+ await page.locator('#academySoundPreview').click();
+ assert.equal(await page.locator('#sound').inputValue(),'off');
+ assert.equal(await page.evaluate(()=>window.playedAudio.length),audioBefore+1);
+ await style.selectOption('soft');
+ assert.equal(await page.evaluate(()=>document.body.dataset.academySoundStyle),'soft');
+ await page.locator('#academySoundPreview').click();
+ const two=await page.evaluate(()=>window.playedAudio.slice(-2));
+ assert.notEqual(two[0].sum,two[1].sum);
+ assert(two.every(x=>x.sampleRate===48000&&x.peak>0&&x.peak<=.95));
+ await page.locator('#academyCapturePreview').click();
+ assert.notEqual(await page.evaluate(()=>window.playedAudio.at(-1).length),two[1].length);
+ const recorded=await page.evaluate(()=>{const ctx=new AudioContext();return ['classic','soft'].every(style=>['move','capture','castle','promotion'].every(kind=>{const b=recordedBuffer(kind,style,ctx);return b===recordedBuffer(kind,style,ctx)&&b.sampleRate===48000&&b.getChannelData(0).some(v=>v!==0)}))});
+ assert(recorded);
+ await page.locator('#sound').selectOption('on');
+ await style.selectOption('classic');
+ await page.locator('nav [data-nav="review"]').click();
+ const coach=page.locator('#reviewCoach');await coach.waitFor({state:'visible'});
+ assert.match(await coach.textContent(),/EXPLICADOR CAISSA/);
+ assert.match(await coach.textContent(),/Analisar partida\/posição/);
+ // Live evaluation updates the explainer even without a completed batch.
+ await page.locator('#liveReviewEnabled').check();
+ await coach.locator('.review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
+ assert.match(await coach.textContent(),/Stockfish/);
+ await page.locator('#liveReviewEnabled').uncheck();
+ // No stale evaluation after switching to another position.
+ await page.locator('#reviewPGN').fill('1. e4 e5 2. Nf3 Nc6 *');await page.locator('#reviewRun').click();
+ await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor({timeout:20000});
+ await page.locator('#reviewNext').click();assert.match(await coach.locator('.review-coach-message').textContent(),/As brancas jogaram e4/);assert(!/\bmotor\b/i.test(await coach.textContent()));assert.match(await page.locator('#reviewCurrent .review-explanation').textContent(),/As brancas jogaram e4/);
+ assert.match(await coach.locator('[data-coach-section=last]').textContent(),/e4/);
+ assert.match(await coach.locator('[data-coach-section=position]').textContent(),/pretas têm a vez/);
+ assert.match(await coach.locator('[data-coach-section=position]').textContent(),/Tensões e ameaças/);
+ assert.match(await coach.locator('[data-coach-section=best]').textContent(),/e5/);
+ const candidates=coach.locator('.coach-candidates');await candidates.locator('summary').click();
+ assert.match(await candidates.textContent(),/d5/);
+ assert.match(await candidates.textContent(),/mesma profundidade/);
+ const highlight=coach.locator('[data-coach-section=position] .coach-highlight').first();
+ await highlight.click();assert(await page.locator('#reviewBoard .coach-square').count()>0);
+ await highlight.click();assert.equal(await page.locator('#reviewBoard .coach-square').count(),0);
+ await page.locator('#reviewPhaseReport summary').click();
+ assert.match(await page.locator('#reviewPhaseReport').textContent(),/Abertura/);
+
+ await coach.locator('.coach-position-details summary').click();assert.match(await coach.locator('.coach-position-details').textContent(),/Estrutura de peões/);
+ const audio=await page.evaluate(()=>window.playedAudio);assert(audio.length>0&&audio[0].peak>0);
+ // Test a simple and capturing move and the mute toggle as distinct generated signals.
+ const result=await page.evaluate(()=>{
+  const old=window.playedAudio.length;
+  const p=C.parse(START_FEN),step=C.legal(p).find(m=>C.key(m)==='e2e4');pieceSound(p,step);
+  const cap=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1'),m=C.legal(cap).find(x=>C.key(x)==='e4d5');pieceSound(cap,m);
+  return window.playedAudio.slice(old);
+ });
+ assert.equal(result.length,2);assert.notEqual(result[0].length,result[1].length);assert(result.every(x=>x.peak>0&&x.peak<=.95));
+ const foley=await page.evaluate(()=>{const ctx=new AudioContext();const take=()=>Array.from(woodenBuffer('move','classic',ctx).getChannelData(0));const a=take(),b=take(),energy=x=>x.reduce((s,v)=>s+v*v,0);return {distinct:a.some((v,i)=>v!==b[i]),duration:a.length/ctx.sampleRate,early:energy(a.slice(0,Math.floor(.025*ctx.sampleRate))),tail:energy(a.slice(Math.floor(.05*ctx.sampleRate))),last:a.at(-1)}});assert(foley.distinct&&foley.duration<.1&&foley.early>20*foley.tail&&foley.last===0);
+ await page.locator('#page-review .piece-sound-toggle').click();
+ const count=await page.evaluate(()=>window.playedAudio.length);await page.locator('#reviewNext').click();assert.equal(await page.evaluate(()=>window.playedAudio.length),count);
+ await page.locator('#page-review .piece-sound-toggle').click();await page.locator('#reviewPrev').click();assert(await page.evaluate(()=>window.playedAudio.length)>count);
+ await page.locator('nav [data-nav="train"]').click();
+ await page.locator('#analyze').click();await page.locator('#freePositionCoach').waitFor({state:'visible'});
+ await page.locator('#analyzeNow').click();await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
+
+ // A completed free analysis on either side of a move gives an actual comparison.
+ await page.waitForFunction(()=>!analysisRunning);
+ await page.locator('#board [data-sq="99"]').click();await page.locator('#board [data-sq="67"]').click();
+ await page.locator('#analyzeNow').click();
+ await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'As brancas jogaram d4'}).waitFor({timeout:15000});
+ assert.match(await page.locator('#freePositionCoach .review-coach-message').textContent(),/e4/);
+ assert(!/\bmotor\b/i.test(await page.locator('#freePositionCoach').textContent()));
+ assert.match(await page.locator('#freePositionCoach [data-coach-section=position]').textContent(),/pretas têm a vez/);assert.match(await page.locator('#freePositionCoach [data-coach-section=best]').textContent(),/e5/);
+ await page.waitForFunction(()=>!analysisRunning);
+ // Free positioning: promotion choices are on the destination file, never below the board.
+ const whiteFen='4k3/P7/8/8/8/8/8/4K3 w - - 0 1',blackFen='4k3/8/8/8/8/8/p7/4K3 b - - 0 1';
+ const trainingPosition=fen=>page.evaluate(f=>{state=C.parse(f);analysisHistory=[state];selection=-1;orientation=1;flipped=false;analysisRunning=false;resetMarks();draw()},fen);
+ async function choosePromotion(board,panel,from,to,flipped=false){
+  const source=page.locator(board+' [data-sq="'+from+'"]'),dest=page.locator(board+' [data-sq="'+to+'"]');
+  await source.click();await dest.click();
+  const picker=page.locator(panel);await picker.waitFor({state:'visible'});
+  assert.equal(await picker.locator('.promotion-option img').count(),4);
+  const [d,b,p]=await Promise.all([dest.boundingBox(),page.locator(board).boundingBox(),picker.boundingBox()]);
+  assert(Math.abs(p.x-d.x)<3&&p.y>=b.y-2&&p.y+p.height<=b.y+b.height+2,'promotion must fit destination file and board: '+JSON.stringify({d,b,p}));
+  assert(p.y<=d.y+2&&p.y+p.height>=d.y+d.height-2,'promotion overlaps destination square');
+ }
+ await trainingPosition(whiteFen);await choosePromotion('#board','#promotion',16,0);await page.locator('#promotion').getByRole('button',{name:'Promover para Cavalo'}).click();
+ assert.equal(await page.locator('#board [data-sq="0"]').getAttribute('data-p'),'N');
+ await trainingPosition(blackFen);await page.locator('#flipBoard').click();await choosePromotion('#board','#promotion',96,112,true);
+ await page.keyboard.press('Escape');assert.equal(await page.locator('#promotion .promotion-option').count(),0);assert.equal(await page.locator('#board [data-sq="96"]').getAttribute('data-p'),'p');
+ await choosePromotion('#board','#promotion',96,112,true);await page.locator('#promotion').getByRole('button',{name:'Promover para Torre'}).click();
+ assert.equal(await page.locator('#board [data-sq="112"]').getAttribute('data-p'),'r');
+ // Same experience from the original review position (no existing variation).
+ await page.locator('nav [data-nav="review"]').click();
+ await page.evaluate(f=>{reviewGame={positions:[C.parse(f)],moves:[],tags:{}};reviewIndex=0;reviewVariation=null;reviewFlipped=false;reviewScores=[];reviewRows=[];renderGameReview()},whiteFen);
+ await choosePromotion('#reviewBoard','#reviewPromotion',16,0);
+ await page.locator('#reviewPromotion').getByRole('button',{name:'Promover para Bispo'}).click();
+ assert.equal(await page.evaluate(()=>reviewLivePos().b[0]),'B');
+ assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis and on-board promotion for both colors passed.');
+ }finally{if(browser)await browser.close();proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

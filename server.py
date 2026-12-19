@@ -286,25 +286,26 @@ def query(params):
         else: q+=' ORDER BY random()'
         return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]
 
+def valid_profile_payload(raw):
+    if not raw:return None
+    try:
+        d=json.loads(raw)
+        if isinstance(d,dict) and type(d.get('rating')) in (int,float) and 0<=d['rating']<=4000 and isinstance(d.get('history'),list) and all(isinstance(x,dict) and isinstance(x.get('puzzle'),dict) and type(x.get('ok')) is bool for x in d['history']):return d
+    except (ValueError,TypeError):pass
+    return None
+
 def profile_read():
     with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
         row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
         if not row:return {'revision':0,'state':None}
-        def valid(raw):
-            if not raw:return None
-            try:
-                d=json.loads(raw)
-                if isinstance(d,dict) and type(d.get('rating')) in (int,float) and 0<=d['rating']<=4000 and isinstance(d.get('history'),list) and all(isinstance(x,dict) and isinstance(x.get('puzzle'),dict) and type(x.get('ok')) is bool for x in d['history']):return d
-            except (ValueError,TypeError):pass
-            return None
-        state=valid(row[1])
+        state=valid_profile_payload(row[1])
         if state is not None:return {'revision':row[0],'state':state}
         previous=c.execute('SELECT previous FROM profile WHERE id=1').fetchone()[0]
-        state=valid(previous);source='revisão anterior'
+        state=valid_profile_payload(previous);source='revisão anterior'
         if state is None:
             for path in sorted((DATA/'backups').glob('profile-????-??-??.json'),reverse=True):
-                try:state=valid(path.read_text(encoding='utf-8'))
+                try:state=valid_profile_payload(path.read_text(encoding='utf-8'))
                 except OSError:continue
                 if state is not None:source=path.name;break
         if state is None:raise ValueError('Perfil danificado sem cópia recuperável; preserve o banco original.')
@@ -326,12 +327,21 @@ def profile_write(body):
     with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
         c.execute('BEGIN IMMEDIATE')
-        row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
+        row=c.execute('SELECT revision,payload,previous FROM profile WHERE id=1').fetchone()
         revision=row[0] if row else 0
         if revision!=body['revision']: return {'conflict':True,'revision':revision}
-        c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,row[1] if row else None))
+        # Do not replace the last recoverable revision with a corrupt payload.
+        previous=None
+        if row:
+            previous=next((raw for raw in row[1:] if valid_profile_payload(raw) is not None),None)
+            if previous is None:
+                for path in sorted((DATA/'backups').glob('profile-????-??-??.json'),reverse=True):
+                    try:raw=path.read_text(encoding='utf-8')
+                    except OSError:continue
+                    if valid_profile_payload(raw) is not None:previous=raw;break
+        c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,previous))
         c.commit()
-        backup=daily_profile_backup(row[1] if row else payload)
+        backup=daily_profile_backup(previous if previous is not None else payload)
         return {'revision':revision+1,'saved':True,'backup':backup}
 
 def storage_info():
@@ -1456,10 +1466,12 @@ def competition_exclusion(headers):
     site=headers.get('Site','').strip()
     # Generic Chess.com exports may have only the site or put the URL in Link.
     generic=event in ('','?','-','live chess','daily chess','online chess','chess.com','casual game','rated game','unrated game')
+    # A historical file or OTB filename alone is not evidence of a competition.
+    # Reject unnamed/generic events on new imports; retain existing records.
+    if generic or event in ('unknown','n/a','none','private game','training game','practice game','friendly','casual','rated','unrated'):
+        return True
     for value in (site,headers.get('Link','').strip()):
         if re.fullmatch(r'(?:https?://)?(?:www\.)?lichess\.org/[A-Za-z0-9]{8}(?:[A-Za-z0-9]{4})?(?:/(?:white|black))?/?(?:[?#].*)?',value,re.I):
-            return True
-        if generic and re.fullmatch(r'(?:https?://)?(?:www\.)?(?:chess\.com|lichess\.org)(?:/.*)?',value,re.I):
             return True
     return False
 
@@ -1911,7 +1923,9 @@ def historic_download(meta,dest):
                 library_require_space(len(block));out.write(block)
                 historic_progress(bytes=size,total_bytes=expected)
     if size!=expected:raise ValueError('Download incompleto; bytes preservados')
-    if not verified(temp):raise ValueError('MD5 não corresponde à fonte; próxima tentativa reinicia o arquivo')
+    if not verified(temp):
+        temp.unlink(missing_ok=True)
+        raise ValueError('MD5 não corresponde à fonte; arquivo temporário inválido descartado. A próxima tentativa reinicia o download.')
     os.replace(temp,dest)
 
 class FigsharePgnStream:
@@ -2002,7 +2016,11 @@ LUMBRA_MAX=8*1024**3
 LUMBRA_CHUNK=4*1024**2
 
 def lumbra_status():
-    with LUMBRA_LOCK:result=dict(LUMBRA_STATE)
+    with LUMBRA_LOCK:
+        result=dict(LUMBRA_STATE)
+        staged=lumbra_staged()
+        if staged:
+            result['staged']={k:staged[k] for k in ('name','size','offset')}
     with closing(game_library_conn()) as c:
         result['games']=library_count(c,LUMBRA_FOLDER)
     result['seven_zip_available']=bool(lumbra_7z_binary())
@@ -2018,9 +2036,31 @@ def validate_lumbra_members(names):
     if any(not lumbra_archive_name_ok(name) for name in names):
         raise ValueError('A seleção contém a coleção Online. Escolha OTB Complete ou um período OTB.')
 
+def lumbra_staged():
+    """Read only metadata for the single application-owned staging file."""
+    try:
+        meta=json.loads((DATA/'lumbra-upload.json').read_text(encoding='utf-8'))
+        name,size=meta['name'],meta['size']
+        if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:
+            return None
+        suffix=Path(name).suffix.lower()
+        if suffix not in ('.pgn','.zip','.7z'):return None
+        path=DATA/('lumbra-upload'+suffix)
+        offset=path.stat().st_size
+        if not path.is_file() or not 0<=offset<=size:return None
+        return dict(name=name,size=size,offset=offset,path=path)
+    except (OSError,ValueError,KeyError,TypeError):return None
+
+
+def lumbra_clear_staged():
+    (DATA/'lumbra-upload.json').unlink(missing_ok=True)
+    for suffix in ('.pgn','.zip','.7z'):
+        (DATA/('lumbra-upload'+suffix)).unlink(missing_ok=True)
+
+
 def lumbra_begin(body):
     global LUMBRA_SESSION
-    import secrets
+    import hashlib,secrets
     if not isinstance(body,dict) or body.get('accepted') is not True:raise ValueError('Confirme os termos não comerciais da fonte')
     name=body.get('name','');size=body.get('size')
     if not isinstance(name,str) or len(name)>255 or type(size) is not int or not 0<size<=LUMBRA_MAX:raise ValueError('Arquivo inválido ou acima de 8 GiB')
@@ -2030,15 +2070,28 @@ def lumbra_begin(body):
     if suffix=='.7z' and not lumbra_7z_binary():raise ValueError('Instale o 7-Zip oficial uma vez e tente novamente: https://www.7-zip.org/')
     with LUMBRA_LOCK:
         if LUMBRA_STATE['phase'] in ('upload','import'):raise ValueError('Já existe uma importação Lumbra em andamento')
-        library_require_space(size,minimum=1024**3)
+        staged=lumbra_staged()
+        restart=body.get('restart') is True
+        if staged and staged['offset'] and not restart and (staged['name'],staged['size'])!=(name,size):
+            raise ValueError('Existe um arquivo parcial preservado. Selecione o arquivo original ou use Reiniciar envio.')
         path=DATA/('lumbra-upload'+suffix)
-        for old in (DATA/'lumbra-upload.pgn',DATA/'lumbra-upload.zip',DATA/'lumbra-upload.7z'):old.unlink(missing_ok=True)
-        path.touch(exist_ok=False)
+        offset=staged['offset'] if staged and not restart and (staged['name'],staged['size'])==(name,size) else 0
+        library_require_space(size-offset,minimum=1024**3)
+        hashes=[]
+        if offset:
+            # Verify every previously stored byte in bounded blocks against the
+            # file reselected by the browser before it sends any new bytes.
+            with path.open('rb') as src:
+                while block:=src.read(LUMBRA_CHUNK):hashes.append(hashlib.sha256(block).hexdigest())
+        else:
+            lumbra_clear_staged()
+            path.touch(exist_ok=False)
+            library_write_json(DATA/'lumbra-upload.json',{'name':name,'size':size})
         token=secrets.token_hex(24)
-        LUMBRA_SESSION={'token':token,'path':path,'size':size,'offset':0}
+        LUMBRA_SESSION={'token':token,'path':path,'size':size,'offset':offset}
         LUMBRA_STOP.clear()
-        LUMBRA_STATE.update(phase='upload',message='Preparando arquivo local…',bytes=0,total_bytes=size,seen=0,added=0,rejected=0)
-        return {'token':token,'chunk':LUMBRA_CHUNK}
+        LUMBRA_STATE.update(phase='upload',message='Conferindo arquivo parcial…' if offset else 'Preparando arquivo local…',bytes=offset,total_bytes=size,seen=0,added=0,rejected=0)
+        return {'token':token,'chunk':LUMBRA_CHUNK,'offset':offset,'prefix_hashes':hashes}
 
 def lumbra_chunk(token,offset,data):
     with LUMBRA_LOCK:
@@ -2046,6 +2099,7 @@ def lumbra_chunk(token,offset,data):
         if LUMBRA_STATE['phase']!='upload' or not session or token!=session['token']:raise ValueError('Sessão de importação inválida')
         if offset!=session['offset'] or not 0<len(data)<=LUMBRA_CHUNK or offset+len(data)>session['size']:raise ValueError('Bloco fora de ordem ou tamanho inválido')
         library_require_space(len(data))
+        if session['path'].stat().st_size!=offset:raise ValueError('Arquivo parcial alterado; reinicie o envio.')
         with session['path'].open('ab') as out:out.write(data)
         session['offset']+=len(data);LUMBRA_STATE['bytes']=session['offset']
         return {'offset':session['offset']}
@@ -2098,15 +2152,22 @@ def lumbra_run(path,keep_source=False):
         else:
             with path.open('r',encoding='utf-8-sig',errors='replace') as stream:
                 added,rejected=broadcast_import_stream(stream,None,None,parser,LUMBRA_FOLDER,attribution=attribution,stop=LUMBRA_STOP,progress=report)
-        result=dict(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
+        with LUMBRA_LOCK:seen=LUMBRA_STATE['seen']
+        if not seen or seen==rejected:
+            result=dict(phase='error',message='Nenhuma partida válida foi encontrada neste arquivo. Confira a coleção selecionada.',added=added,rejected=rejected)
+        else:
+            result=dict(phase='done',message='Importação concluída. Duplicatas exatas e partidas inválidas não foram inseridas.',added=added,rejected=rejected)
     except InterruptedError as exc:
         result=dict(phase='paused',message=str(exc))
     except Exception as exc:
         result=dict(phase='error',message=str(exc))
     finally:
         with LUMBRA_LOCK:
-            if not keep_source:
-                try:path.unlink(missing_ok=True)
+            if not keep_source and result['phase']=='done':
+                try:
+                    staged=lumbra_staged()
+                    if staged and staged['path']==path:lumbra_clear_staged()
+                    else:path.unlink(missing_ok=True)
                 except OSError:pass
             LUMBRA_STATE.update(result)
 
@@ -2144,8 +2205,9 @@ def lumbra_pause():
     with LUMBRA_LOCK:
         LUMBRA_STOP.set()
         if LUMBRA_STATE['phase']=='upload' and LUMBRA_SESSION:
-            LUMBRA_SESSION['path'].unlink(missing_ok=True);LUMBRA_SESSION=None
-            LUMBRA_STATE.update(phase='paused',message='Envio local cancelado.')
+            if not LUMBRA_SESSION['offset']:lumbra_clear_staged()
+            LUMBRA_SESSION=None
+            LUMBRA_STATE.update(phase='paused',message='Envio pausado. Selecione novamente o mesmo arquivo para continuar.')
         return {'accepted':True}
 
 
@@ -3023,7 +3085,10 @@ def library_storage_config(body):
 
 def library_require_space(additional=0,minimum=512*1024**2):
     reserve=library_reserve()*GIB
-    if min(shutil.disk_usage(DATA).free,shutil.disk_usage(game_library_path().parent).free)<max(minimum,reserve)+additional:
+    library_dir=game_library_path().parent
+    free=shutil.disk_usage(DATA).free
+    if library_dir!=DATA:free=min(free,shutil.disk_usage(library_dir).free)
+    if free<max(minimum,reserve)+additional:
         raise ValueError('Reserva de espaço livre atingida; dados já gravados preservados. Ajuste em Acervo e backups.')
 
 LIBRARY_AUDIT_LOCK=threading.Lock()
@@ -3403,7 +3468,9 @@ class Handler(BaseHTTPRequestHandler):
             if urlparse(self.path).path=='/api/broadcast/lumbra/chunk':
                 if not 0<size<=LUMBRA_CHUNK or self.headers.get('Content-Type','').split(';')[0]!='application/octet-stream':return self.send_error(400)
                 q=parse_qs(urlparse(self.path).query)
-                return self.reply(lumbra_chunk(self.headers.get('X-Caissa-Import',''),int(q.get('offset',['-1'])[0]),self.rfile.read(size)))
+                block=self.rfile.read(size)
+                if len(block)!=size:return self.send_error(400)
+                return self.reply(lumbra_chunk(self.headers.get('X-Caissa-Import',''),int(q.get('offset',['-1'])[0]),block))
             if self.path=='/api/broadcast/lumbra/local':
                 if size>8192 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(lumbra_local_start(json.loads(self.rfile.read(size))))

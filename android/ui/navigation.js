@@ -43,6 +43,7 @@
     ['Progresso e configurações','♞','Stockfish','Ver estado e opções do motor','engine motor inteligência análise',()=>go('settings','[data-tab="settingsEngine"]')],
     ['Progresso e configurações','♚','Syzygy offline','Gerenciar tabelas de finais','tablebase finais baixar',()=>go('settings','[data-tab="settingsLibrary"]','#syzygyManager')],
     ['Progresso e configurações','◐','Aparência','Trocar peças, tabuleiro e tema','cores interface personalização',()=>go('settings','[data-tab="settingsAppearance"]')],
+    ['Progresso e configurações','♫','Sons das peças','Escolher madeira seca, encorpada ou retrô','áudio volume som movimento captura',()=>go('settings','[data-tab="settingsAppearance"]','#academySoundStyle')],
     ['Progresso e configurações','▣','Meus dados','Exportar ou restaurar o progresso','backup salvar json perfil',()=>go('progress','[data-tab="progressData"]')],
     ['Progresso e configurações','⚙','Configurações','Gerenciar recursos do aplicativo','preferências ajustes versão',()=>go('settings')],
   ];
