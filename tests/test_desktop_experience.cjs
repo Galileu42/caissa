@@ -9,7 +9,8 @@ let browser;
 (async()=>{try{
  for(let i=0;i<100;i++){try{if((await fetch(url+'/api/status')).ok)break}catch{}await new Promise(r=>setTimeout(r,100))}
  browser=await chromium.launch({headless:true,...(process.env.CAISSA_CHROMIUM?{executablePath:process.env.CAISSA_CHROMIUM}:{}),args:['--no-sandbox']});
- const page=await browser.newPage({viewport:{width:1280,height:800}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ const page=await browser.newPage({viewport:{width:1280,height:800}});
+ async function waitForCondition(predicate){const end=Date.now()+15000;while(Date.now()<end){if(await page.evaluate(predicate))return;await page.waitForTimeout(100)}throw Error('Condição de análise não atingida');}const errors=[];page.on('pageerror',e=>errors.push(String(e)));
  await page.addInitScript(()=>{
   window.playedAudio=[];
   class AudioMock{constructor(){this.sampleRate=44100;this.state='running';this.destination={}}createBuffer(channels,length,sampleRate){const a=new Float32Array(length);return{getChannelData:()=>a,length,sampleRate}}createBufferSource(){return{connect(){},disconnect(){},start(){const samples=this.buffer.getChannelData(0);window.playedAudio.push({length:samples.length,sampleRate:this.buffer.sampleRate,peak:Math.max(...samples.map(Math.abs)),sum:samples.reduce((a,b)=>a+Math.abs(b),0)});this.onended?.()}}}createGain(){return{gain:{value:1},connect(){},disconnect(){}}}}
@@ -18,7 +19,7 @@ let browser;
  await page.route('**/api/status',async r=>{const res=await r.fetch();const d=await res.json();await r.fulfill({json:{...d,engine:true,engine_info:{state:'ready',name:'Stockfish teste',path:'test'}}})});
  await page.route('**/api/analyze',async r=>{const d=r.request().postDataJSON();const pv=d.fen.includes(' w ')?['e2e4']:['e7e5'];await r.fulfill({json:{lines:[{type:'cp',score:20,depth:18,pv}]}})});
  await page.route('**/api/analyze/batch',r=>{const d=r.request().postDataJSON();return r.fulfill({json:{results:d.fens.map(fen=>({lines:[{type:'cp',score:10,depth:18,pv:fen.includes(' w ')?['e2e4']:['e7e5'] },{type:'cp',score:0,depth:18,pv:fen.includes(' w ')?['d2d4']:['d7d5']}]}))}})});
- await page.goto(url);await page.waitForFunction(()=>!document.body.classList.contains('profile-loading'));
+ await page.goto(url);await page.locator('body.profile-loading').waitFor({state:'hidden'});
  // Real licensed recordings are selectable and previewable in Appearance only.
  await page.locator('nav [data-nav="settings"]').click();
  await page.locator('[data-tab=settingsAppearance]').click();
@@ -88,14 +89,14 @@ let browser;
  await page.locator('#analyzeNow').click();await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
 
  // A completed free analysis on either side of a move gives an actual comparison.
- await page.waitForFunction(()=>!analysisRunning);
+ await waitForCondition(()=>!analysisRunning);
  await page.locator('#board [data-sq="99"]').click();await page.locator('#board [data-sq="67"]').click();
  await page.locator('#analyzeNow').click();
  await page.locator('#freePositionCoach .review-coach-message').filter({hasText:'As brancas jogaram d4'}).waitFor({timeout:15000});
  assert.match(await page.locator('#freePositionCoach .review-coach-message').textContent(),/e4/);
  assert(!/\bmotor\b/i.test(await page.locator('#freePositionCoach').textContent()));
  assert.match(await page.locator('#freePositionCoach [data-coach-section=position]').textContent(),/pretas têm a vez/);assert.match(await page.locator('#freePositionCoach [data-coach-section=best]').textContent(),/e5/);
- await page.waitForFunction(()=>!analysisRunning);
+ await waitForCondition(()=>!analysisRunning);
  // Free positioning: promotion choices are on the destination file, never below the board.
  const whiteFen='4k3/P7/8/8/8/8/8/4K3 w - - 0 1',blackFen='4k3/8/8/8/8/8/p7/4K3 b - - 0 1';
  const trainingPosition=fen=>page.evaluate(f=>{state=C.parse(f);analysisHistory=[state];selection=-1;orientation=1;flipped=false;analysisRunning=false;resetMarks();draw()},fen);
