@@ -926,3 +926,33 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 .review-phase-row strong{min-width:5.5rem}
 .review-phase-row button{margin-left:auto}
 @media(max-width:600px){.review-phase-row button{margin-left:0}.review-phase-row{align-items:flex-start}}
+
+/* Analysis hierarchy: history, forward recommendation, then the deeper position report. */
+.coach-sections{gap:12px}
+.coach-section{--coach-tone:#a9c8ef;border:1px solid color-mix(in srgb,var(--coach-tone) 30%,var(--line));border-left:4px solid var(--coach-tone);border-radius:10px;padding:13px;gap:10px;background:var(--panel)}
+.coach-best{--coach-tone:var(--accent);background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
+.coach-position{--coach-tone:#e2bd83}
+body[data-appearance=light] .coach-last{--coach-tone:#285b98}
+body[data-appearance=light] .coach-position{--coach-tone:#80561a}
+.coach-section h4{font-size:15px;line-height:1.25;color:var(--coach-tone);letter-spacing:0;font-weight:750}
+.coach-identity{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.coach-side{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:12px;font-weight:700;background:var(--panel2)}
+.coach-side::before{content:'';width:12px;height:12px;border-radius:50%;border:1px solid #92988e;background:#fbf9ee}
+.coach-side[data-side=black]::before{background:#181c1b;border-color:#999}
+.coach-move{font-size:23px;line-height:1.15;letter-spacing:-.5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.coach-context{font-size:11px;font-weight:650;color:var(--muted);overflow-wrap:anywhere}
+.coach-section p{font-size:14px;line-height:1.55}
+.coach-position-fact{padding:10px 0 0;gap:5px}
+.coach-position-fact strong{font-size:13px;color:var(--text)}
+.coach-position-fact p{font-size:13px}
+.coach-variation{display:grid;gap:4px;padding:9px 10px;background:var(--panel2);border-radius:6px;font-variant-numeric:tabular-nums}
+.coach-variation span{font:600 13px/1.5 system-ui;color:var(--text);overflow-wrap:anywhere}
+.coach-section .review-coach-details{padding:5px 0 0}
+.coach-section .review-coach-details summary{color:var(--coach-tone);font-size:13px;padding:6px 0}
+.coach-section .review-coach-details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.coach-highlight,.coach-action{justify-self:start;width:auto;max-width:100%;white-space:normal;text-align:left;font-size:12px;min-height:34px;padding:7px 10px}
+.coach-best .coach-action{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.coach-detail-label{margin:3px 0 5px;font-size:12px;color:var(--muted);display:grid;gap:4px}
+.coach-detail-label select{color:var(--text)}
+@media(max-width:480px){.coach-section{padding:10px;gap:8px}.coach-section p{font-size:13px}.coach-move{font-size:21px}}
+@media(pointer:coarse){.coach-highlight,.coach-action{min-height:44px}.coach-section summary{min-height:44px}}

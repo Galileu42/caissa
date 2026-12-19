@@ -2,6 +2,11 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.23
+
+- Explicador com áreas distintas para o lance efetivamente jogado, recomendação atual e diagnóstico da posição. Identificação explícita de cor, número de lance e estado da avaliação; as ações e os detalhes ficam associados à área relevante.
+- A recomendação aparece antes do diagnóstico detalhado. A interface preserva a análise estratégica e os destaques, com adaptação a telas menores e aos temas claro e escuro.
+
 ## Versão 1.50.22
 
 - **Plano estratégico e profilaxia:** o explicador compara respostas legais concretas depois dos lances candidatos; identifica avanço bloqueado, contestação por captura e restrição de uma peça específica. Distingue esses efeitos de avaliações ou intenções não demonstráveis.

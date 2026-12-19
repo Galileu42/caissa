@@ -863,10 +863,10 @@ CaissaLab();
   }
   const d=last||reviewModel.positionCoach(C,pos,line);
   const mark=squares=>{for(const cell of $('board').querySelectorAll('.square'))cell.classList.toggle('coach-square',squares.includes(C.sq(Number(cell.dataset.sq))))};mark([]);
-  freeCoach.replaceChildren(el('small','EXPLICADOR CAISSA','muted'),el('strong',d.headline),reviewModel.coachSections(C,pos,{last,line,lines,highlight:mark,detailed:reviewModel.detailedCoach(stats.preferences?.coachDetail||'auto',stats.rating)}));
+  freeCoach.replaceChildren(el('small','EXPLICADOR CAISSA','muted'),el('strong','Análise comentada'),reviewModel.coachSections(C,pos,{last,line,lines,highlight:mark,detailed:reviewModel.detailedCoach(stats.preferences?.coachDetail||'auto',stats.rating)}));
   if(!line&&C.legal(pos).length)freeCoach.append(el('small','Clique em Analisar ou ative a análise automática para entender a melhor opção.','muted'));
   if(line&&provisional)freeCoach.append(el('small','Avaliação provisória · Stockfish ao vivo','muted'));
-  if(d.facts?.length||d.best){const details=el('details','','review-coach-details');details.append(el('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));for(const fact of (d.facts||[]).slice(0,7))details.append(el('p',fact));if(d.best)details.append(el('p','Melhor linha: '+d.best));freeCoach.append(details)}
+  if(d.facts?.length||d.best){const details=el('details','','review-coach-details');details.append(el('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));for(const fact of (d.facts||[]).slice(0,7))details.append(el('p',fact));if(d.best)details.append(el('p','Melhor linha: '+d.best));freeCoach.querySelector(last?'.coach-last':'.coach-best').append(details)}
  }
  
  let freeJob=null,reviewJob=null,reviewTimer=null,reviewSignature='',reviewSnapshot=null,reviewSnapshotPos=null,reviewSnapshotFinal=false;
