@@ -566,6 +566,34 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(pos.full<=12&&g.developed>f.developed)ideas.push('tem mais peças menores desenvolvidas');
   return ideas.slice(0,3);
  }
+ // Compare legal replies after two moves from the same starting position.
+ function candidateRestriction(C,pos,a,b){
+  if(!a||!b||a.uci===b.uci||C.checked(a.next)||C.checked(b.next))return [];
+  const legalA=C.legal(a.next),legalB=C.legal(b.next),ideas=[];
+  if(!legalA.length||!legalB.length)return ideas;
+  const captures=(p,moves)=>moves.filter(m=>p.b[m[1]]!=='.'||m[3]==='ep');
+  const ca=captures(a.next,legalA),cb=captures(b.next,legalB);
+  if(legalA.length-legalB.length>=4)ideas.push('limita as respostas legais do adversário de '+legalA.length+' para '+legalB.length+' (isso não garante vantagem)');
+  if(ca.length>cb.length)ideas.push('reduz as capturas legais disponíveis ao adversário de '+ca.length+' para '+cb.length+'; nem toda captura é favorável');
+  return ideas;
+ }
+ function candidateReport(C,pos,lines){
+  const rows=[],seen=new Set();
+  for(const line of Array.isArray(lines)?lines.slice(0,8):[]){
+   if(!line||!Number.isFinite(line.score)||!['cp','mate'].includes(line.type))continue;
+   const path=walk(C,pos,line.pv),first=path.steps[0];
+   if(!first||seen.has(first.uci))continue;
+   seen.add(first.uci);rows.push({line,first,san:first.san,uci:first.uci,variation:path.san,ideas:moveIdeas(C,pos,first),path});
+   if(rows.length===3)break;
+  }
+  const best=rows[0];
+  return rows.map((r,i)=>{
+   const comparable=best&&best.line.type==='cp'&&r.line.type==='cp'&&best.line.depth===r.line.depth&&Number.isFinite(r.line.depth)&&r.line.depth>0;
+   const gap=comparable?Math.max(0,best.line.score-r.line.score):null;
+   const comparisons=i?candidateRestriction(C,pos,r.first,best.first):[];
+   return {san:r.san,uci:r.uci,variation:r.variation,ideas:r.ideas,score:r.line.score,type:r.line.type,depth:r.line.depth,gap,comparisons};
+  });
+ }
  function scoreText(line,sign=1){
   if(!line||!Number.isFinite(line.score)||line.type!=='cp')return null;
   const cp=line.score*sign;return (cp>0?'+':'')+(cp/100).toFixed(2).replace('.',',');
@@ -581,7 +609,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const legal=C.legal(pos),balance=material(C,pos,1),phase=T.positionPhase(C,pos);
   const summary=C.mate(pos)?'Xeque-mate. As '+sideName(opp)+' venceram.':!legal.length?'A posição terminou empatada por afogamento.':'As '+sideName(side)+' têm a vez. '+(balance===0?'O material está equilibrado.':'As '+sideName(balance>0?1:-1)+' têm '+Math.abs(balance)+' '+(Math.abs(balance)===1?'ponto':'pontos')+' de material a mais.');
   if(!legal.length)return {summary,phase,facts};
-  const add=(label,text)=>facts.push({label,text});
+  const add=(label,text,squares=[])=>facts.push({label,text,squares:[...new Set(squares)]});
   const tensions=[];
   for(const x of pawns)for(const y of otherPawns)if(x.attacks.includes(y.i)&&y.attacks.includes(x.i))tensions.push(x.square+' × '+y.square);
   const captures=legal.filter(m=>pos.b[m[1]]!=='.'||m[3]==='ep').sort((a,b)=>(values[pos.b[b[1]]?.toLowerCase()]||1)-(values[pos.b[a[1]]?.toLowerCase()]||1));
@@ -593,33 +621,37 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(loose.length)tensionParts.push('Peças atacadas sem defesa geométrica: '+joinIdeas(loose.slice(0,4))+'.');
   if(captures.length)tensionParts.push('Capturas legais disponíveis: '+captures.slice(0,3).map(m=>C.san(pos,m)).join(', ')+'. Confira se a troca compensa.');
   if(!tensionParts.length)tensionParts.push('Não há captura imediata legal nem tensão direta entre peões. Procure melhorar as peças antes de criar ameaças.');
-  add('Tensões e ameaças',tensionParts.join(' '));
+  add('Tensões e ameaças',tensionParts.join(' '),[...tensions.flatMap(t=>t.split(' × ')),...captures.slice(0,3).flatMap(m=>[C.sq(m[0]),C.sq(m[1])]),...own.filter(x=>maps[-side].has(x.i)&&!maps[side].has(x.i)).map(x=>x.square)]);
   const center=['d4','e4','d5','e5'],control=(color)=>center.filter(sq=>maps[color].has(C.idx(sq))),white=control(1),black=control(-1);
   const occupied=center.filter(sq=>C.side(pos.b[C.idx(sq)])!==0).map(sq=>sq+' ('+sideName(C.side(pos.b[C.idx(sq)]))+')');
-  add('Centro','As brancas '+(white.length?'controlam '+joinIdeas(white):'não controlam nenhuma das quatro casas centrais')+'; as pretas '+(black.length?'controlam '+joinIdeas(black):'não controlam nenhuma delas')+'. '+(occupied.length?'Casas centrais ocupadas: '+occupied.join(', ')+'.':'O centro está livre de peças.')+' O controle inclui defesas geométricas.');
+  add('Centro','As brancas '+(white.length?'controlam '+joinIdeas(white):'não controlam nenhuma das quatro casas centrais')+'; as pretas '+(black.length?'controlam '+joinIdeas(black):'não controlam nenhuma delas')+'. '+(occupied.length?'Casas centrais ocupadas: '+occupied.join(', ')+'.':'O centro está livre de peças.')+' O controle inclui defesas geométricas.',[...white,...black,...occupied.map(x=>x.slice(0,2))]);
   const structure=[];
   const pieces=[];
-  const kingParts=[];
+  const kingParts=[],pawnSquares=[],pieceSquares=[],kingSquares=[];
   for(const color of [1,-1]){
    const ownP=sides[color].filter(x=>x.piece==='p'),oppP=sides[-color].filter(x=>x.piece==='p'),name='As '+sideName(color);
    const passed=ownP.filter(x=>!oppP.some(y=>Math.abs((x.i&7)-(y.i&7))<=1&&((x.i>>4)-(y.i>>4))*color>0)).map(x=>x.square);
    const isolated=ownP.filter(x=>!ownP.some(y=>Math.abs((x.i&7)-(y.i&7))===1)).map(x=>x.square);
    const doubled=[...new Set(ownP.filter(x=>ownP.some(y=>y!==x&&(y.i&7)===(x.i&7))).map(x=>x.square[0]))];
+   pawnSquares.push(...passed,...isolated,...ownP.filter(x=>doubled.includes(x.square[0])).map(x=>x.square));
    const structural=[];if(passed.length)structural.push('peões passados em '+joinIdeas(passed));if(isolated.length)structural.push('peões isolados em '+joinIdeas(isolated));if(doubled.length)structural.push('peões dobrados nas colunas '+joinIdeas(doubled));
    if(structural.length)structure.push(name+' têm '+joinIdeas(structural)+'.');
    const profile=positionalProfile(C,pos,color),home=color===1?7:0;
    const undeveloped=sides[color].filter(x=>['n','b'].includes(x.piece)&&(x.i>>4)===home);
    if(phase==='Abertura'&&undeveloped.length)pieces.push(name+' ainda têm '+joinIdeas(undeveloped.map(x=>names[x.piece]+' em '+x.square))+' na primeira fileira.');
+   pieceSquares.push(...profile.outposts);if(phase==='Abertura')pieceSquares.push(...undeveloped.map(x=>x.square));
    if(profile.outposts.length)pieces.push(name+' têm peças em postos avançados potenciais: '+joinIdeas(profile.outposts)+'.');
    const rooks=sides[color].filter(x=>x.piece==='r'&&!ownP.some(y=>(y.i&7)===(x.i&7))).map(x=>x.square+' ('+(oppP.some(y=>(y.i&7)===(x.i&7))?'semiaberta':'aberta')+')');
+   pieceSquares.push(...rooks.map(x=>x.slice(0,2)));
    if(rooks.length)pieces.push(name+' têm torre'+(rooks.length>1?'s':'')+' em '+joinIdeas(rooks)+'.');
    const cramped=sides[color].filter(x=>['n','b','r'].includes(x.piece)).map(x=>({...x,reach:x.attacks.filter(i=>C.side(pos.b[i])!==color).length})).sort((a,b)=>a.reach-b.reach);
+   if(cramped[0]&&cramped[0].reach<=1&&phase!=='Abertura')pieceSquares.push(cramped[0].square);
    if(cramped[0]&&cramped[0].reach<=1&&phase!=='Abertura')pieces.push('A mobilidade geométrica de '+names[cramped[0].piece]+' em '+cramped[0].square+' é limitada; avalie como ativar essa peça.');
-   const king=sides[color].find(x=>x.piece==='k');if(king)kingParts.push('Rei das '+sideName(color)+' em '+king.square+': '+profile.kingPressure+' '+(profile.kingPressure===1?'casa vizinha atacada':'casas vizinhas atacadas')+'.');
+   const king=sides[color].find(x=>x.piece==='k');if(king)kingSquares.push(king.square);if(king)kingParts.push('Rei das '+sideName(color)+' em '+king.square+': '+profile.kingPressure+' '+(profile.kingPressure===1?'casa vizinha atacada':'casas vizinhas atacadas')+'.');
   }
-  add('Estrutura de peões',structure.join(' ')||'Não há peões isolados, dobrados ou passados neste momento.');
-  add('Posicionamento e atividade',pieces.join(' ')||'Não há uma restrição simples de mobilidade ou torre em coluna livre a destacar; avalie as peças pelas variantes.');
-  add('Segurança dos reis',kingParts.join(' ')+' A pressão nas casas vizinhas é um indicador, não uma prova de ataque decisivo.');
+  add('Estrutura de peões',structure.join(' ')||'Não há peões isolados, dobrados ou passados neste momento.',pawnSquares);
+  add('Posicionamento e atividade',pieces.join(' ')||'Não há uma restrição simples de mobilidade ou torre em coluna livre a destacar; avalie as peças pelas variantes.',pieceSquares);
+  add('Segurança dos reis',kingParts.join(' ')+' A pressão nas casas vizinhas é um indicador, não uma prova de ataque decisivo.',kingSquares);
   return {summary,phase,facts};
  }
  function positionCoach(C,pos,line){
@@ -664,7 +696,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const movedVictim=response&&response.move[1]===m[1]&&cap;
   const alternative=best.steps[0],different=alternative&&alternative.uci!==uci;
   const played='As '+side+' jogaram '+san+'.';
-  const why=moveIdeas(C,pos,step),better=moveIdeas(C,pos,alternative),contrast=different?comparisonIdeas(C,pos,actual,best):[];
+  const why=moveIdeas(C,pos,step),better=moveIdeas(C,pos,alternative),contrast=different?[...comparisonIdeas(C,pos,actual,best),...candidateRestriction(C,pos,step,alternative)].slice(0,3):[];
   const evalBefore=scoreText(before),evalAfter=scoreText(after,-1);
   const evaluation=evalBefore!==null&&evalAfter!==null&&evalBefore!==evalAfter?' A avaliação para as '+side+' passa de '+evalBefore+' para '+evalAfter+'.':'';
   let reason='';
@@ -710,7 +742,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(Number.isFinite(before.depth)&&Number.isFinite(after.depth)&&before.depth!==after.depth&&before.depth&&after.depth)facts.push('Buscas em profundidades diferentes: compare com cautela.');
   return result;
  }
- T.coachSections=function(C,pos,{last=null,line=null,detailed=false}={}){
+ T.coachSections=function(C,pos,{last=null,line=null,lines=[],detailed=false,highlight=null}={}){
   const root=document.createElement('div');root.className='coach-sections';
   const make=(tag,text,cls)=>{const x=document.createElement(tag);if(text)x.textContent=text;if(cls)x.className=cls;return x};
   const section=(name,heading)=>{const x=make('section','','coach-section coach-'+name);x.dataset.coachSection=name;x.append(make('h4',heading));root.append(x);return x};
@@ -719,17 +751,20 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   else lastSection.append(make('p','Ainda não há um lance anterior nesta posição.','muted'));
   const overview=T.positionOverview(C,pos),position=section('position','Posição atual · '+overview.phase);
   position.append(make('p',overview.summary,'coach-position-summary'));
-  const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));parent.append(item)};
+  const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));if(highlight&&fact.squares?.length){const b=make('button','Mostrar no tabuleiro','coach-highlight');b.type='button';b.setAttribute('aria-pressed','false');b.onclick=()=>{const active=b.getAttribute('aria-pressed')==='true';for(const x of root.querySelectorAll('.coach-highlight'))x.setAttribute('aria-pressed','false');highlight(active?[]:fact.squares);b.setAttribute('aria-pressed',String(!active))};item.append(b)}parent.append(item)};
   for(const f of overview.facts.filter(x=>['Tensões e ameaças','Posicionamento e atividade'].includes(x.label)))appendFact(position,f);
   const more=overview.facts.filter(x=>!['Tensões e ameaças','Posicionamento e atividade'].includes(x.label));
   if(more.length){const details=make('details','','review-coach-details coach-position-details');details.open=detailed;details.append(make('summary','Centro, peões e segurança dos reis'));for(const f of more)appendFact(details,f);position.append(details)}
   const idea=T.positionCoach(C,pos,line),best=section('best',C.legal(pos).length?'Melhor lance agora · '+(pos.t===1?'Brancas':'Pretas'):'Resultado da posição');
   best.append(make('p',idea.message,last?'coach-best-message':'review-coach-message'));
   if(idea.best)best.append(make('p','Variante: '+idea.best,'coach-variation'));
+  const candidates=candidateReport(C,pos,lines);
+  if(candidates.length>1){const detail=make('details','','review-coach-details coach-candidates');detail.append(make('summary','Comparar '+candidates.length+' lances candidatos'));for(const [i,c] of candidates.entries()){const value=c.type==='mate'?'Mate '+(c.score>0?'+':'')+c.score:(c.score>0?'+':'')+(c.score/100).toFixed(2).replace('.',',');const item=make('div','','coach-position-fact');item.append(make('strong',c.san+' · '+value+(i===0?' · primeira escolha':'')),make('p',c.ideas.length?'O lance '+joinIdeas(c.ideas)+'.':'A linha calculada é '+c.variation+'.'));if(i&&c.gap!==null)item.append(make('small','Diferença para a primeira opção: '+(c.gap/100).toFixed(2).replace('.',',')+' peões · mesma profundidade'));if(c.comparisons.length)item.append(make('p','A primeira opção '+joinIdeas(c.comparisons)+'.'));detail.append(item)}detail.append(make('small','Avaliações para o lado a jogar; os indicadores geométricos não provam a causa da avaliação.','muted'));best.append(detail)}
+
   return root;
  };
  T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
- T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
+ T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -785,7 +820,9 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
   const detailed=reviewModel.detailedCoach(level.value,stats.rating);
   level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
-  const sections=reviewModel.coachSections(C,p,{last,line,detailed});card.append(level,sections);
+  const board=$('reviewBoard');const mark=squares=>{for(const cell of board.querySelectorAll('.square'))cell.classList.toggle('coach-square',squares.includes(cell.getAttribute('aria-label').slice(0,2)))};mark([]);
+  const lines=(liveEvidence?.pos===p?liveEvidence.lines:null)||(v?meta.scores.get(C.fen(p))?.lines:reviewScores[i]?.lines)||[];
+  const sections=reviewModel.coachSections(C,p,{last,line,lines,detailed,highlight:mark});card.append(level,sections);
   const positionDetails=sections.querySelector('.coach-position-details');if(positionDetails){positionDetails.open=positionOpen||detailed;positionDetails.ontoggle=()=>{if(positionDetails.isConnected)positionOpen=positionDetails.open}};
   const actions=make('div','','review-coach-actions');
   function action(label,fn){const b=make('button',label);b.type='button';b.disabled=reviewBusy;b.onclick=fn;actions.append(b)}
@@ -1139,6 +1176,20 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  return material<=8?'Final':p.full<=12&&material>=20?'Abertura':'Meio-jogo';
 }})(typeof window!=='undefined'?window:globalThis);
 
+// Use only analysed, non-forced and non-provisional moves for phase diagnostics.
+(function(root){
+ const T=root.Training;
+ T.phaseReport=function(C,positions,rows){
+  const groups=[];
+  for(const side of [1,-1])for(const phase of ['Abertura','Meio-jogo','Final']){
+   const selected=rows.map((r,i)=>({r,i})).filter(({r,i})=>r&&r.side===side&&r.weight>0&&!r.provisional&&Number.isFinite(r.accuracy)&&Number.isFinite(r.loss)&&positions[i]&&T.positionPhase(C,positions[i])===phase);
+   const worst=selected.filter(x=>x.r.loss>=.05).sort((a,b)=>b.r.loss-a.r.loss||a.i-b.i)[0];
+   groups.push({side,phase,n:selected.length,accuracy:T.gameAccuracy(selected.map(x=>x.r)),errors:selected.filter(x=>x.r.loss>=.05).length,worstPly:worst?worst.i+1:null});
+  }
+  return groups;
+ };
+})(typeof window!=='undefined'?window:globalThis);
+
 // Study helpers: deterministic board observations and repertoire continuations.
 (function(root){
  const T=root.Training;
@@ -1195,8 +1246,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const body=el('div','','review-compare-grid');compare.append(body);$('reviewBoardHint').after(compare);
  function renderCompare(){
   body.replaceChildren();if($('page-review').hidden||reviewVariation||!reviewIndex){body.append(el('p','Escolha um lance da partida principal.','muted'));return}
-  const p=reviewGame.positions[reviewIndex-1],played=reviewGame.moves[reviewIndex-1],line=reviewScores[reviewIndex-1]?.lines?.[0],best=line&&C.legal(p).find(x=>C.key(x)===line.pv?.[0]);if(!best){body.append(el('p','Analise a posição anterior para comparar com a alternativa do motor.','muted'));return}
-  for(const [name,move,pos] of [['Lance jogado',played.san,reviewGame.positions[reviewIndex]],['Alternativa do motor',C.san(p,best),C.apply(p,best)]]){
+  const p=reviewGame.positions[reviewIndex-1],played=reviewGame.moves[reviewIndex-1],line=reviewScores[reviewIndex-1]?.lines?.[0],best=line&&C.legal(p).find(x=>C.key(x)===line.pv?.[0]);if(!best){body.append(el('p','Analise a posição anterior para comparar com a alternativa recomendada.','muted'));return}
+  for(const [name,move,pos] of [['Lance jogado',played.san,reviewGame.positions[reviewIndex]],['Alternativa recomendada',C.san(p,best),C.apply(p,best)]]){
    const card=el('div'),board=el('div','','board');card.append(el('strong',name+' · '+move),board);academyBoard(board,pos);body.append(card)
   }
   const play=el('button','Explorar alternativa');play.onclick=()=>{reviewGo(reviewIndex-1);academyLoadBranch({fen:C.fen(p),moves:line.pv});};body.append(play);
@@ -1222,7 +1273,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  T.adaptiveCoachPlan=function(history,minutes=60,now=Date.now()){
   const groups=[['Tática',['fork','pin','skewer','discoveredAttack','doubleCheck','mate','mateIn1','mateIn2','mateIn3','mateIn4','mateIn5','sacrifice','hangingPiece']],['Defesa',['defensiveMove','quietMove','interference','deflection']],['Cálculo',['long','veryLong','intermezzo','attraction']],['Aberturas',['opening']],['Estratégia',['middlegame','advantage','crushing','equality','advancedPawn']],['Finais',['endgame','rookEndgame','pawnEndgame','bishopEndgame','knightEndgame','queenEndgame','zugzwang']]];
   const seen=new Set(),records=[];
-  for(const h of (Array.isArray(history)?history:[]).slice().reverse()){
+  const chronological=(Array.isArray(history)?history:[]).filter(h=>h?.puzzle?.id&&typeof h.ok==='boolean'&&Number.isFinite(Date.parse(h.time))&&Date.parse(h.time)<=now).slice().sort((a,b)=>Date.parse(a.time)-Date.parse(b.time));
+  for(const h of chronological.slice().reverse()){
    const id=h?.puzzle?.id,t=Date.parse(h?.time);if(!id||seen.has(id)||h.rated===false||!Number.isFinite(t)||t>now||t<now-90*86400000)continue;
    seen.add(id);records.push(h);if(records.length>=1000)break;
   }
@@ -1230,7 +1282,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const ranked=skills.filter(x=>x.priority!==null).sort((a,b)=>b.priority-a.priority||b.n-a.n);
   const budget=Math.max(15,Math.min(180,Math.round((Number(minutes)||60)/5)*5)),first=ranked[0],second=ranked[1],a=Math.max(5,Math.floor(budget*.5/5)*5),b=Math.max(5,Math.floor(budget*.3/5)*5);
   const last=new Map();
-  for(const h of Array.isArray(history)?history:[])if(h?.puzzle?.id)last.set(h.puzzle.id,h.ok);
+  for(const h of chronological)last.set(h.puzzle.id,h.ok);
   const errors=[...last.values()].some(ok=>ok===false);
   const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[],action:first?'theme':'mixed'},
    {name:second?.name||(errors?'Revisão de erros':'Prática de finais'),minutes:b,tags:second?.tags||[],action:second?'theme':errors?'errors':'endgame'},

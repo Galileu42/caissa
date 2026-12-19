@@ -1,10 +1,10 @@
-import sys,tempfile,struct
+import sys,tempfile,struct,sqlite3,json
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import server,launcher
 with tempfile.TemporaryDirectory() as d:
-    with patch.object(server,'PROFILE',Path(d)/'profile.sqlite'):
+    with patch.object(server,'PROFILE',Path(d)/'profile.sqlite'),patch.object(server,'DATA',Path(d)):
         assert server.profile_read()=={'revision':0,'state':None}
         p={'rating':1200,'history':[],'preferences':{'palette':'green'}}
         assert server.profile_write({'revision':0,'state':p})['revision']==1
@@ -15,6 +15,16 @@ with tempfile.TemporaryDirectory() as d:
         assert server.profile_read()['state']['rating']==1300
         try:server.profile_write({'revision':2,'state':{'rating':5000,'history':[]}});raise AssertionError('invalid profile')
         except ValueError:pass
+        with sqlite3.connect(server.PROFILE) as c:c.execute("UPDATE profile SET payload='corrupt' WHERE id=1")
+        recovered=server.profile_read()
+        assert recovered['state']['rating']==1200 and recovered['recovered']=='revisão anterior'
+        p['rating']=1400
+        assert server.profile_write({'revision':2,'state':p})['revision']==3
+        with sqlite3.connect(server.PROFILE) as c:
+            assert json.loads(c.execute('SELECT previous FROM profile').fetchone()[0])['rating']==1200
+            c.execute("UPDATE profile SET payload='corrupt again' WHERE id=1")
+        assert server.profile_read()['state']['rating']==1200
+
     with patch.object(launcher,'ICON',Path(d)/'caissa.ico'):
         raw=launcher.icon_file().read_bytes()
         assert struct.unpack('<HHH',raw[:6])==(0,1,7)

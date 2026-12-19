@@ -915,3 +915,14 @@ button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-vis
 @media(max-width:480px){.coach-section{padding:8px}.coach-section p{font-size:12px}}
 
 .sound-preview-buttons{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}.sound-preview-buttons button{flex:1 1 110px;min-height:36px;white-space:normal}
+
+/* Highlights use an overlay so piece images and move indicators remain visible. */
+.square.coach-square{outline:3px solid #e3ad35;outline-offset:-4px;z-index:1}
+.coach-highlight{font-size:.82rem;padding:.35rem .65rem;margin-top:.25rem}
+.coach-highlight[aria-pressed="true"]{border-color:#e3ad35}
+.coach-candidates .coach-position-fact{margin:.4rem 0;padding:.45rem 0;border-bottom:1px solid currentColor}
+.review-phase-report{margin-top:.75rem;padding:.5rem}
+.review-phase-row{display:flex;align-items:center;flex-wrap:wrap;gap:.4rem .65rem;padding:.4rem 0}
+.review-phase-row strong{min-width:5.5rem}
+.review-phase-row button{margin-left:auto}
+@media(max-width:600px){.review-phase-row button{margin-left:0}.review-phase-row{align-items:flex-start}}

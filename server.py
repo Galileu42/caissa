@@ -286,25 +286,26 @@ def query(params):
         else: q+=' ORDER BY random()'
         return [dict(r) for r in c.execute(q+' LIMIT ?',a+[n])]
 
+def valid_profile_payload(raw):
+    if not raw:return None
+    try:
+        d=json.loads(raw)
+        if isinstance(d,dict) and type(d.get('rating')) in (int,float) and 0<=d['rating']<=4000 and isinstance(d.get('history'),list) and all(isinstance(x,dict) and isinstance(x.get('puzzle'),dict) and type(x.get('ok')) is bool for x in d['history']):return d
+    except (ValueError,TypeError):pass
+    return None
+
 def profile_read():
     with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
         row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
         if not row:return {'revision':0,'state':None}
-        def valid(raw):
-            if not raw:return None
-            try:
-                d=json.loads(raw)
-                if isinstance(d,dict) and type(d.get('rating')) in (int,float) and 0<=d['rating']<=4000 and isinstance(d.get('history'),list) and all(isinstance(x,dict) and isinstance(x.get('puzzle'),dict) and type(x.get('ok')) is bool for x in d['history']):return d
-            except (ValueError,TypeError):pass
-            return None
-        state=valid(row[1])
+        state=valid_profile_payload(row[1])
         if state is not None:return {'revision':row[0],'state':state}
         previous=c.execute('SELECT previous FROM profile WHERE id=1').fetchone()[0]
-        state=valid(previous);source='revisão anterior'
+        state=valid_profile_payload(previous);source='revisão anterior'
         if state is None:
             for path in sorted((DATA/'backups').glob('profile-????-??-??.json'),reverse=True):
-                try:state=valid(path.read_text(encoding='utf-8'))
+                try:state=valid_profile_payload(path.read_text(encoding='utf-8'))
                 except OSError:continue
                 if state is not None:source=path.name;break
         if state is None:raise ValueError('Perfil danificado sem cópia recuperável; preserve o banco original.')
@@ -326,12 +327,21 @@ def profile_write(body):
     with PROFILE_LOCK, closing(sqlite3.connect(PROFILE,timeout=15)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY CHECK(id=1),revision INTEGER NOT NULL,payload TEXT NOT NULL,previous TEXT)')
         c.execute('BEGIN IMMEDIATE')
-        row=c.execute('SELECT revision,payload FROM profile WHERE id=1').fetchone()
+        row=c.execute('SELECT revision,payload,previous FROM profile WHERE id=1').fetchone()
         revision=row[0] if row else 0
         if revision!=body['revision']: return {'conflict':True,'revision':revision}
-        c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,row[1] if row else None))
+        # Do not replace the last recoverable revision with a corrupt payload.
+        previous=None
+        if row:
+            previous=next((raw for raw in row[1:] if valid_profile_payload(raw) is not None),None)
+            if previous is None:
+                for path in sorted((DATA/'backups').glob('profile-????-??-??.json'),reverse=True):
+                    try:raw=path.read_text(encoding='utf-8')
+                    except OSError:continue
+                    if valid_profile_payload(raw) is not None:previous=raw;break
+        c.execute('INSERT OR REPLACE INTO profile VALUES(1,?,?,?)',(revision+1,payload,previous))
         c.commit()
-        backup=daily_profile_backup(row[1] if row else payload)
+        backup=daily_profile_backup(previous if previous is not None else payload)
         return {'revision':revision+1,'saved':True,'backup':backup}
 
 def storage_info():
@@ -1913,7 +1923,9 @@ def historic_download(meta,dest):
                 library_require_space(len(block));out.write(block)
                 historic_progress(bytes=size,total_bytes=expected)
     if size!=expected:raise ValueError('Download incompleto; bytes preservados')
-    if not verified(temp):raise ValueError('MD5 não corresponde à fonte; próxima tentativa reinicia o arquivo')
+    if not verified(temp):
+        temp.unlink(missing_ok=True)
+        raise ValueError('MD5 não corresponde à fonte; arquivo temporário inválido descartado. A próxima tentativa reinicia o download.')
     os.replace(temp,dest)
 
 class FigsharePgnStream:
@@ -3073,7 +3085,10 @@ def library_storage_config(body):
 
 def library_require_space(additional=0,minimum=512*1024**2):
     reserve=library_reserve()*GIB
-    if min(shutil.disk_usage(DATA).free,shutil.disk_usage(game_library_path().parent).free)<max(minimum,reserve)+additional:
+    library_dir=game_library_path().parent
+    free=shutil.disk_usage(DATA).free
+    if library_dir!=DATA:free=min(free,shutil.disk_usage(library_dir).free)
+    if free<max(minimum,reserve)+additional:
         raise ValueError('Reserva de espaço livre atingida; dados já gravados preservados. Ajuste em Acervo e backups.')
 
 LIBRARY_AUDIT_LOCK=threading.Lock()

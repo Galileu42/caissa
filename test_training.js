@@ -259,3 +259,17 @@ function TrainingForPositionTest(){return require('./training.js')}
  const invalid=T.positionCoach(C,p,{type:'cp',score:100,pv:['a1a8']});a(!invalid.best);
  console.log('Position overview: both sides, pawn tension, legal captures, central control, passed pawn, open rook file, mate; current recommendation verified');
 }
+
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const p=C.parse('4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1');
+ const report=T.candidateReport(C,p,[{type:'cp',score:100,depth:18,pv:['e4d5','e8d7']},{type:'cp',score:30,depth:18,pv:['e4e5']},{type:'cp',score:90,depth:19,pv:['e4d5']},{type:'cp',score:200,depth:18,pv:['a1a8']},{type:'cp',score:10,depth:16,pv:['e1d1']}]);
+ a.equal(report.length,3);a.equal(report[0].san,'exd5');a.equal(report[1].gap,70);a.equal(report[2].gap,null);
+ a(report[0].ideas.some(x=>x.includes('captura')));
+ const facts=T.positionOverview(C,p).facts;a(facts[0].squares.includes('e4')&&facts[0].squares.includes('d5'));
+ const rows=[{side:1,weight:1,accuracy:65,loss:.12,provisional:false},{side:-1,weight:1,accuracy:99,loss:.01,provisional:true},{side:1,weight:0,accuracy:100,loss:0}];
+ const phase=T.phaseReport(C,[p,p,p],rows);a.equal(phase.find(x=>x.side===1&&x.phase==='Final').worstPly,1);a.equal(phase.find(x=>x.side===-1&&x.phase==='Final').n,0);
+ const now=Date.now(),old={puzzle:{id:'same',themes:'fork'},time:new Date(now-1000).toISOString(),ok:false},recent={...old,time:new Date(now).toISOString(),ok:true};
+ a.equal(T.adaptiveCoachPlan([recent,old],60,now).plan[1].action,'endgame');
+ console.log('Candidate evidence, exact highlighted squares, phase diagnostics and chronological training plan OK');
+}

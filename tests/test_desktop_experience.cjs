@@ -17,7 +17,7 @@ let browser;
  });
  await page.route('**/api/status',async r=>{const res=await r.fetch();const d=await res.json();await r.fulfill({json:{...d,engine:true,engine_info:{state:'ready',name:'Stockfish teste',path:'test'}}})});
  await page.route('**/api/analyze',async r=>{const d=r.request().postDataJSON();const pv=d.fen.includes(' w ')?['e2e4']:['e7e5'];await r.fulfill({json:{lines:[{type:'cp',score:20,depth:18,pv}]}})});
- await page.route('**/api/analyze/batch',r=>{const d=r.request().postDataJSON();return r.fulfill({json:{results:d.fens.map(fen=>({lines:[{type:'cp',score:10,depth:18,pv:fen.includes(' w ')?['e2e4']:['e7e5'] }]}))}})});
+ await page.route('**/api/analyze/batch',r=>{const d=r.request().postDataJSON();return r.fulfill({json:{results:d.fens.map(fen=>({lines:[{type:'cp',score:10,depth:18,pv:fen.includes(' w ')?['e2e4']:['e7e5'] },{type:'cp',score:0,depth:18,pv:fen.includes(' w ')?['d2d4']:['d7d5']}]}))}})});
  await page.goto(url);await page.waitForFunction(()=>!document.body.classList.contains('profile-loading'));
  // Real licensed recordings are selectable and previewable in Appearance only.
  await page.locator('nav [data-nav="settings"]').click();
@@ -60,6 +60,15 @@ let browser;
  assert.match(await coach.locator('[data-coach-section=position]').textContent(),/pretas têm a vez/);
  assert.match(await coach.locator('[data-coach-section=position]').textContent(),/Tensões e ameaças/);
  assert.match(await coach.locator('[data-coach-section=best]').textContent(),/e5/);
+ const candidates=coach.locator('.coach-candidates');await candidates.locator('summary').click();
+ assert.match(await candidates.textContent(),/d5/);
+ assert.match(await candidates.textContent(),/mesma profundidade/);
+ const highlight=coach.locator('[data-coach-section=position] .coach-highlight').first();
+ await highlight.click();assert(await page.locator('#reviewBoard .coach-square').count()>0);
+ await highlight.click();assert.equal(await page.locator('#reviewBoard .coach-square').count(),0);
+ await page.locator('#reviewPhaseReport summary').click();
+ assert.match(await page.locator('#reviewPhaseReport').textContent(),/Abertura/);
+
  await coach.locator('.coach-position-details summary').click();assert.match(await coach.locator('.coach-position-details').textContent(),/Estrutura de peões/);
  const audio=await page.evaluate(()=>window.playedAudio);assert(audio.length>0&&audio[0].peak>0);
  // Test a simple and capturing move and the mute toggle as distinct generated signals.

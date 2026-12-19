@@ -349,6 +349,13 @@ class BroadcastTests(unittest.TestCase):
         with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(data,200,{})):
             server.historic_download(meta,other)
         self.assertEqual(other.read_bytes(),data)
+        corrupt=dest.with_name('corrupt.zip')
+        corrupt_part=corrupt.with_name(corrupt.name+'.'+digest+'.part')
+        with patch.object(server,'library_require_space'),patch.object(server,'historic_open',return_value=Response(b'x'*len(data),200,{})):
+            with self.assertRaisesRegex(ValueError,'MD5'):server.historic_download(meta,corrupt)
+        self.assertFalse(corrupt_part.exists())
+        self.assertFalse(corrupt.exists())
+        self.assertEqual(dest.read_bytes(),data)
 
     def test_lumbra_direct_file_preserved(self):
         import time
