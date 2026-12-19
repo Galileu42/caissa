@@ -30,6 +30,14 @@ jobs:
           packages: platform-tools
       - name: Test local backend
         run: python -m unittest discover -s android/tests -v
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test Android navigation in phone and tablet viewports
+        run: |
+          npm install --prefix "$RUNNER_TEMP/caissa-ui" --no-save --no-package-lock playwright@1.58.2
+          "$RUNNER_TEMP/caissa-ui/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/caissa-ui/node_modules" node android/tests/test_navigation.cjs
       - name: Prepare Android SDK and pinned Stockfish
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
@@ -45,6 +53,7 @@ jobs:
           unzip -l dist/*.apk | grep 'lib/arm64-v8a/libstockfish.so'
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/*.apk | tee /tmp/caissa-apk-badging.txt
           grep -E "^application(-icon[^:]*|):.*ic_launcher" /tmp/caissa-apk-badging.txt
+          python -c "import glob,zipfile; z=zipfile.ZipFile(glob.glob('dist/*.apk')[0]); assert b'android-catalog' in z.read('assets/caissa-core/app.js'); assert b'android-nav-item' in z.read('assets/caissa-core/style.css')"
           sha256sum dist/*.apk > dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -56,4 +65,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="android-preview-${GITHUB_SHA:0:8}"
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "CAISSA Android (experimental ARM64)" --notes 'Inclui ícone adaptativo do CAISSA e versão monocromática. APK debug assinado para testes; a chave temporária pode mudar entre compilações. Faça backup antes de desinstalar uma versão anterior. APK não versão estável. Compilação e assinatura verificadas; funcionamento em aparelho ARM64, análise Stockfish, downloads de grande escala e paridade desktop ainda não homologados. Stockfish 19 GPLv3: https://github.com/official-stockfish/Stockfish/tree/sf_19 ; código-fonte correspondente: https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz'
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --prerelease --title "CAISSA Android (experimental ARM64)" --notes 'Inclui nova navegação Android inferior, busca por funções, atalhos e ícone adaptativo do CAISSA. Testes de interface executados em três tamanhos de tela. APK debug assinado para testes; a chave temporária pode mudar entre compilações. Faça backup antes de desinstalar uma versão anterior. Não é uma versão estável. Compilação e assinatura verificadas; funcionamento em aparelho ARM64, análise Stockfish, downloads de grande escala e paridade desktop ainda não homologados. Stockfish 19 GPLv3: https://github.com/official-stockfish/Stockfish/tree/sf_19 ; código-fonte correspondente: https://github.com/official-stockfish/Stockfish/archive/refs/tags/sf_19.tar.gz'

@@ -178,7 +178,11 @@ public class MainActivity extends Activity {
         }
     }
     @Override public void onBackPressed() {
-        if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
+        if (web == null) { super.onBackPressed(); return; }
+        web.evaluateJavascript("window.caissaAndroidBack ? window.caissaAndroidBack() : false", result -> {
+            if ("true".equals(result)) return;
+            if (web != null && web.canGoBack()) web.goBack(); else super.onBackPressed();
+        });
     }
     @Override protected void onDestroy() {
         if (fileCallback != null) fileCallback.onReceiveValue(null);

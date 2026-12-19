@@ -9,8 +9,8 @@ android {
         applicationId 'br.com.caissa.android'
         minSdk 24
         targetSdk 35
-        versionCode 1501402
-        versionName '1.50.14-android-preview.2'
+        versionCode 1501403
+        versionName '1.50.14-android-preview.3'
         ndk { abiFilters 'arm64-v8a' }
     }
     packaging {
@@ -39,5 +39,14 @@ def syncCore = tasks.register('syncCore', Sync) {
         include 'server.py', 'engine.py', 'updates.py', 'launcher.py', 'index.html', 'app.js', 'chess.js', 'training.js', 'style.css', 'demo.csv', 'version.json'
     }
     into layout.buildDirectory.dir('generated/coreAssets/caissa-core')
+    inputs.files(rootProject.file('ui/navigation.js'), rootProject.file('ui/navigation.css'))
+    doLast {
+        def output = layout.buildDirectory.dir('generated/coreAssets/caissa-core').get().asFile
+        ['app.js':'navigation.js', 'style.css':'navigation.css'].each { coreName, uiName ->
+            new File(output, coreName).setText(
+                new File(rootProject.projectDir.parentFile, coreName).getText('UTF-8') +
+                '\n' + rootProject.file('ui/' + uiName).getText('UTF-8'), 'UTF-8')
+        }
+    }
 }
 tasks.named('preBuild').configure { dependsOn syncCore }
