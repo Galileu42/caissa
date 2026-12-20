@@ -333,3 +333,27 @@ function TrainingForPositionTest(){return require('./training.js')}
  a.equal(adaptive.plan[0].name,'Defesa');a.deepEqual(adaptive.plan[0].tags,['defensiveMove']);a.equal(adaptive.plan[0].reason[0].n,6);
  console.log('Multi-move plans: mirrored maneuvers, durable blockade, specific pawn break, invalid/short lines, and targeted adaptive themes passed');
 }
+
+// Karpov–Unzicker, Nice 1974, before 24.Ba7. Reference: Karpov's own
+// annotations (1978), translated by Douglas Griffin:
+// https://dgriffinchess.wordpress.com/wp-content/uploads/2021/09/karpov-unzicker-21st-olympiad-nice-1974.pdf
+// The game continuation is factual move data, not a Stockfish PV or score.
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const fen='r1rq1bk1/1n1b1p1p/3p1np1/1p1Pp3/1Pp1P3/2P1BNNP/R2Q1PP1/1B2R1K1 w - - 0 24';
+ const pv=['e3a7','f6e8','b1c2','e8c7','e1a1','d8e7','c2b1','d7e8','g3e2','b7d8'];
+ const p=C.parse(fen),line={type:'cp',score:0,depth:18,pv};
+ const fact=T.strategyReport(C,p,line).find(f=>f.kind==='fileInterference');a(fact);
+ a.equal(fact.capture,'a8a7');a.equal(fact.counter,'a2a7');
+ a(C.legal(C.move(C.move(p,pv[0]),fact.capture)).some(m=>C.key(m)===fact.counter));
+ const plan=T.planReport(C,p,line).find(f=>f.kind==='reinforceFile');a(plan);a.equal(plan.entry,'e1a1');a.deepEqual(plan.rooks.sort(),['a1','a2']);
+ const without=C.parse(fen.replace('R2Q1PP1','3Q1PP1'));a(!T.strategyReport(C,without,line).some(f=>f.kind==='fileInterference'));
+ a(!T.planReport(C,p,{...line,pv:pv.slice(0,4)}).some(f=>f.kind==='reinforceFile'));
+ const flip=s=>s.replace(/[a-zA-Z]/g,c=>c===c.toLowerCase()?c.toUpperCase():c.toLowerCase());
+ const mirror=fen.split(' ')[0].split('/').reverse().map(flip).join('/')+' b - - 0 24';
+ const mirrorUci=u=>u.replace(/[1-8]/g,n=>String(9-Number(n)));
+ const black=C.parse(mirror),blackLine={...line,pv:pv.map(mirrorUci)};
+ const f=T.strategyReport(C,black,blackLine).find(f=>f.kind==='fileInterference');a(f);a.equal(f.blocker,'a2');
+ a(T.planReport(C,black,blackLine).some(f=>f.kind==='reinforceFile'));
+ console.log('Annotated historical reference: Karpov Ba7 file interposition, legal exchange and subsequent rook doubling verified, including mirrored/negative cases');
+}
