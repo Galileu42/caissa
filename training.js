@@ -773,6 +773,16 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
     if(entry)add('reinforceFile','Preparar a concentração das torres',first.san+' mantém a peça bloqueadora em '+shield.blocker+' enquanto '+entry.san+' reúne as torres em '+joinIdeas(atEnd.map(C.sq))+'. A coluna '+shield.blocker[0]+' fica reforçada pelas peças próprias. O plano é observado nessa continuação; outros recursos adversários podem alterá-lo.',[shield.blocker,...atEnd.map(C.sq)],{plies:n,blocker:shield.blocker,rooks:atEnd.map(C.sq),entry:entry.uci});
    }
   }
+  // A real equal-piece capture/recapture which leaves only kings and pawns.
+  // Do not claim the resulting ending is favorable from material alone.
+  const majorMinor=(p)=>p.b.some((x,i)=>validSquare(i)&&['q','r','b','n'].includes(x.toLowerCase()));
+  if(majorMinor(pos)&&!majorMinor(final)&&C.legal(final).length&&final.b.some(x=>x==='P')&&final.b.some(x=>x==='p')){
+   const exchange=steps.slice(0,n-1).findIndex((x,i)=>captureText(x)&&captureText(steps[i+1])&&x.to===steps[i+1].to&&['q','r','b','n'].includes(x.piece.toLowerCase())&&x.piece.toLowerCase()===x.victim.toLowerCase()&&!majorMinor(boards[i+2]));
+   if(exchange>=0){
+    const x=steps[exchange],y=steps[exchange+1],white=final.b.filter(v=>v==='P').length,black=final.b.filter(v=>v==='p').length;
+    add('pawnEnding','Avaliar a troca e o final resultante',x.san+' e '+y.san+' eliminam as últimas peças maiores ou menores. Na variante, resta um final de peões ('+white+' brancos e '+black+' pretos). Antes de escolher a troca, compare atividade dos reis, oposição, peões passados e tempos de promoção. Não se pode determinar o resultado apenas pela contagem.',[x.from,x.to,y.from],{plies:n,exchange,white,black});
+   }
+  }
   facts.push(...candidates.slice(0,1));
   // Evaluation is for the root, not independently recomputed at the endpoint.
   const initial=material(C,pos,side),last=material(C,final,side);
@@ -855,6 +865,12 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    pawnSquares.push(...passed,...isolated,...ownP.filter(x=>doubled.includes(x.square[0])).map(x=>x.square));
    const structural=[];if(passed.length)structural.push('peões passados em '+joinIdeas(passed));if(isolated.length)structural.push('peões isolados em '+joinIdeas(isolated));if(doubled.length)structural.push('peões dobrados nas colunas '+joinIdeas(doubled));
    if(structural.length)structure.push(name+' têm '+joinIdeas(structural)+'.');
+   const files=new Set(ownP.map(x=>x.i&7)),islands=[...files].filter(f=>f===0||!files.has(f-1)).length;
+   if(islands>=2){structure.push(name+' têm '+islands+' ilhas de peões (grupos em colunas adjacentes). Isso indica separação estrutural; avalie quais grupos precisam de defesa.');pawnSquares.push(...ownP.map(x=>x.square))}
+   const targets=ownP.filter(x=>isolated.includes(x.square)&&maps[-color].has(x.i));
+   if(targets.length){structure.push('Peões isolados das '+sideName(color)+' sob pressão geométrica: '+joinIdeas(targets.map(x=>x.square))+'. São alvos a investigar, não capturas garantidas.');pawnSquares.push(...targets.map(x=>x.square))}
+   const bishops=sides[color].filter(x=>x.piece==='b');
+   if(new Set(bishops.map(x=>((x.i>>4)+(x.i&7))%2)).size===2&&phase!=='Abertura'){pieces.push(name+' mantêm o par de bispos de cores opostas. Avalie se a estrutura permite aproveitar ambas as diagonais.');pieceSquares.push(...bishops.map(x=>x.square))}
    const profile=positionalProfile(C,pos,color),home=color===1?7:0;
    const undeveloped=sides[color].filter(x=>['n','b'].includes(x.piece)&&(x.i>>4)===home);
    if(phase==='Abertura'&&undeveloped.length)pieces.push(name+' ainda têm '+undeveloped.length+' '+(undeveloped.length===1?'peça menor':'peças menores')+' na primeira fileira ('+joinIdeas(undeveloped.map(x=>x.square))+').');

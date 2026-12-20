@@ -1660,7 +1660,87 @@ CaissaLab();
  const autoSaveWrap=el('label','','check');const autoSave=el('input');autoSave.type='checkbox';autoSave.id='dbAutoSaveAnalysis';autoSave.checked=false;try{autoSave.checked=localStorage.getItem('caissa.db.autoSaveAnalysis')==='true'}catch{}autoSave.onchange=()=>{try{localStorage.setItem('caissa.db.autoSaveAnalysis',String(autoSave.checked))}catch{}};autoSaveWrap.append(autoSave,document.createTextNode(' Salvar análise e progresso automaticamente (opcional; usa espaço em disco)'));settingsPanel.append(autoSaveWrap);
  const restartReview=el('button','Recalcular do início');restartReview.id='reviewRestart';restartReview.type='button';settingsPanel.append(restartReview);
  restartReview.onclick=()=>{if(reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide||busy){$('reviewStatus').textContent='Encerre a análise atual primeiro.';return}reviewRestart=true;reviewResume=null;reviewCache.clear();$('reviewRun').click()};
- const previousLibraryRender=renderGameReview;renderGameReview=function(){previousLibraryRender();presentReview();autoSaveWrap.hidden=!shownGame;restartReview.disabled=reviewBusy;restartReview.hidden=$('reviewResults').hidden};
+ // Personal notebook is independent of original PGNs, analyses and study trees.
+ const notebook=el('section','','review-notebook');notebook.id='reviewNotebook';notebook.hidden=true;
+ const notebookHead=el('div','','review-notebook-head');notebookHead.append(el('h3','Minhas anotações'),el('small','Salvas neste dispositivo · não alteram o PGN original','muted'));notebook.append(notebookHead);
+ const entries=new Map(),docKeys=new WeakMap();let notebookDoc='',notebookContext='',notebookEpoch=0;
+ const storageKey=e=>'caissa.notebook.draft.'+e.doc+'|'+e.slot;
+ function storeDraft(e){try{if(e.dirty)localStorage.setItem(storageKey(e),JSON.stringify({body:e.body,revision:e.revision}));else localStorage.removeItem(storageKey(e))}catch{}}
+ function makeEditor(id,heading,placeholder,max,opened){
+  const root=el('details','','review-note-editor');root.open=opened;root.append(el('summary',heading));
+  const label=el('label',heading),area=el('textarea'),status=el('p','','muted'),saveBtn=el('button','Salvar anotação','primary'),counter=el('small','','muted'),bar=el('div','','tools');
+  area.id=id;label.htmlFor=id;area.placeholder=placeholder;area.maxLength=max;area.rows=6;area.disabled=true;status.id=id+'Status';status.setAttribute('role','status');saveBtn.type='button';saveBtn.disabled=true;bar.append(saveBtn,counter);root.append(label,area,bar,status);notebook.append(root);
+  const ed={root,label,area,status,saveBtn,counter,max,entry:null};
+  area.oninput=()=>{const e=ed.entry;if(!e||!e.ready)return;e.body=area.value;e.dirty=true;e.error='';storeDraft(e);drawEditor(ed);if(e.timer)clearTimeout(e.timer);e.timer=setTimeout(()=>saveEntry(e),650)};
+  saveBtn.onclick=()=>{const e=ed.entry;if(!e)return;if(e.conflict!==null){if(!confirm('A anotação foi alterada em outra janela. Substituir a versão salva pelo seu texto atual?'))return;e.revision=e.conflict;e.conflict=null}if(!e.ready){void loadEntry(e,true);return}void saveEntry(e)};
+  return ed;
+ }
+ const generalEditor=makeEditor('reviewGameComment','Comentário geral da partida','Escreva sua avaliação da partida inteira: planos, acertos, erros, lições e conclusões…',100000,false);
+ const positionEditor=makeEditor('reviewPositionNote','Observações nesta posição','O que você vê? Que ameaças, planos ou alternativas gostaria de lembrar?',50000,true);
+ const notebookTools=el('div','','tools'),listBtn=el('button','Ver todas as anotações'),exportBtn=el('button','Exportar anotações (TXT)'),notebookList=el('div','','review-notes-list'),notebookStatus=el('p','','muted');notebookStatus.setAttribute('role','status');listBtn.type=exportBtn.type='button';notebookList.hidden=true;notebookTools.append(listBtn,exportBtn);notebook.append(notebookTools,notebookStatus,notebookList);
+ $('reviewCurrent').after(notebook);
+ function drawEditor(ed){
+  const e=ed.entry;if(!e){ed.area.disabled=ed.saveBtn.disabled=true;ed.status.textContent='Carregando estudo…';return}
+  if(ed.area.value!==e.body)ed.area.value=e.body;
+  ed.area.disabled=!e.ready;ed.saveBtn.disabled=e.saving||(!e.dirty&&!e.error&&e.conflict===null);ed.saveBtn.textContent=e.conflict!==null?'Resolver conflito':e.ready?'Salvar anotação':'Tentar carregar';
+  ed.counter.textContent=e.body.length.toLocaleString('pt-BR')+' / '+ed.max.toLocaleString('pt-BR')+' caracteres';
+  ed.status.textContent=e.conflict!==null?'Conflito: outra janela salvou uma versão. Seu texto foi preservado como rascunho.':e.error?e.error:e.saving?'Salvando…':!e.ready?'Carregando…':e.dirty?'Rascunho · salvando automaticamente…':e.revision?'Anotação salva.':'Nenhuma anotação nesta seção.';
+ }
+ function redrawEntry(e){for(const ed of [generalEditor,positionEditor])if(ed.entry===e)drawEditor(ed)}
+ async function loadEntry(e,force=false){
+  if(e.loading||e.ready&&!force)return;e.loading=true;e.error='';redrawEntry(e);
+  try{
+   const d=await api('/api/review/notes?'+new URLSearchParams({doc:e.doc,slot:e.slot}));
+   e.body=d.body;e.revision=d.revision;e.ready=true;
+   try{const draft=JSON.parse(localStorage.getItem(storageKey(e))||'null');if(draft&&typeof draft.body==='string'&&draft.body!==d.body&&Number.isInteger(draft.revision)){e.body=draft.body;e.revision=draft.revision;e.dirty=true;if(draft.revision!==d.revision)e.conflict=d.revision;else e.timer=setTimeout(()=>saveEntry(e),100)}else{e.dirty=false;storeDraft(e)}}catch{}
+  }catch(err){e.error='Não foi possível carregar: '+err.message+' · tente novamente.'}finally{e.loading=false;redrawEntry(e)}
+ }
+ async function saveEntry(e){
+  if(e.timer){clearTimeout(e.timer);e.timer=null}
+  if(!e.ready||!e.dirty||e.saving||e.conflict!==null)return;
+  const body=e.body,revision=e.revision;e.saving=true;e.error='';redrawEntry(e);
+  try{const d=await api('/api/review/notes',{doc:e.doc,slot:e.slot,title:e.title,label:e.label,body,revision});
+   if(d.conflict){e.conflict=d.revision;return}
+   if(!d.saved)throw Error('Resposta inesperada');e.revision=d.revision;e.dirty=e.body!==body;storeDraft(e);
+  }catch(err){e.error='Não foi possível salvar: '+err.message+' · seu rascunho foi mantido.';storeDraft(e)}
+  finally{e.saving=false;redrawEntry(e);if(e.dirty&&!e.error&&e.conflict===null)e.timer=setTimeout(()=>saveEntry(e),150)}
+ }
+ function attach(ed,doc,slot,title,label){
+  const key=doc+'|'+slot;
+  if(ed.entry?.key===key)return;
+  if(ed.entry?.dirty)void saveEntry(ed.entry);
+  let e=entries.get(key);
+  if(!e){e={key,doc,slot,title,label,body:'',revision:0,ready:false,loading:false,saving:false,dirty:false,error:'',conflict:null,timer:null};entries.set(key,e)}
+  ed.entry=e;drawEditor(ed);void loadEntry(e);
+ }
+ function getNotebookDoc(game,library){
+  if(library&&/^[a-f0-9]{64}$/.test(library.game.digest||''))return Promise.resolve('library:'+library.game.digest);
+  let promise=docKeys.get(game);if(!promise){const tags=game.tags||{},identity=JSON.stringify([C.fen(game.positions[0]),game.moves.map(m=>m.uci),...['White','Black','Event','Site','Date','Round'].map(k=>tags[k]||'')]);promise=crypto.subtle.digest('SHA-256',new TextEncoder().encode(identity)).then(buffer=>(game.moves.length?'game:':'position:')+Array.from(new Uint8Array(buffer),v=>v.toString(16).padStart(2,'0')).join(''));docKeys.set(game,promise)}return promise;
+ }
+ async function syncNotebook(){
+  const game=reviewGame,p=reviewLivePos();if(!p||$('page-review').hidden||$('reviewResults').hidden){notebook.hidden=true;notebookContext='';return}
+  notebook.hidden=false;
+  const library=active&&$('reviewPGN').value===active.original?active:null;
+  const title=(library?library.game.white+' × '+library.game.black:[game.tags?.White,game.tags?.Black].filter(Boolean).join(' × ')|| (game.moves.length?'Partida importada':'Posição avulsa')).slice(0,500);
+  const ply=reviewIndex+(reviewVariation?reviewVariation.index:0),fen=C.fen(p),slot='p:'+ply+':'+fen;
+  const label=(reviewVariation?'Variante · ':'')+(ply?('Após '+(p.t===1?(p.full-1)+'...':p.full+'.')):'Posição inicial')+' · '+(p.t===1?'Brancas':'Pretas')+' a jogar';
+  positionEditor.label.textContent=label;positionEditor.root.querySelector('summary').textContent='Observações · '+label;generalEditor.root.hidden=!game.moves.length;
+  if(notebookContext===slot&&syncNotebook.game===game&&syncNotebook.library===library&&positionEditor.entry?.slot===slot&&!listBtn.disabled)return;
+  const epoch=++notebookEpoch;notebookContext=slot;syncNotebook.game=game;syncNotebook.library=library;
+  for(const ed of [generalEditor,positionEditor])if(ed.entry&&((ed===positionEditor&&ed.entry.slot!==slot)||syncNotebook.previousGame!==game||syncNotebook.previousLibrary!==library)){if(ed.entry.dirty)void saveEntry(ed.entry);ed.entry=null;ed.area.value='';drawEditor(ed)}
+  syncNotebook.previousGame=game;syncNotebook.previousLibrary=library;listBtn.disabled=exportBtn.disabled=true;
+  try{const doc=await getNotebookDoc(game,library);if(epoch!==notebookEpoch||$('page-review').hidden)return;
+   if(doc!==notebookDoc){notebookDoc=doc;notebookList.hidden=true;notebookList.replaceChildren();notebookStatus.textContent=''}
+   if(game.moves.length)attach(generalEditor,doc,'general',title,'Comentário geral da partida');
+   attach(positionEditor,doc,slot,title,label);listBtn.disabled=exportBtn.disabled=false;
+  }catch(err){notebookStatus.textContent='Caderno indisponível: '+err.message;notebookContext=''}
+ }
+ window.addEventListener('beforeunload',e=>{if([...entries.values()].some(x=>x.dirty||x.saving)){e.preventDefault();e.returnValue=''}});
+ async function flushNotebook(doc){const items=[...entries.values()].filter(e=>e.doc===doc);for(const e of items){if(e.saving)throw Error('Aguarde o salvamento e tente novamente.');if(e.dirty)await saveEntry(e);if(e.dirty)throw Error('Há rascunhos não salvos. Resolva os conflitos ou tente salvar novamente.')}}
+ const sortNotes=(a,b)=>a.slot==='general'?-1:b.slot==='general'?1:Number(a.slot.split(':')[1])-Number(b.slot.split(':')[1]);
+ listBtn.onclick=async()=>{const doc=notebookDoc;if(!doc)return;listBtn.disabled=true;try{await flushNotebook(doc);const d=await api('/api/review/notes?'+new URLSearchParams({doc}));if(notebookDoc!==doc)return;notebookList.replaceChildren();notebookList.hidden=false;for(const note of d.rows.sort(sortNotes)){const row=el('div','','review-note-list-row');row.append(el('strong',note.label),el('p',note.preview));const match=/^p:(\d+):(.+)$/.exec(note.slot),index=match?Number(match[1]):-1;if(note.slot==='general'||match&&reviewGame.positions[index]&&C.fen(reviewGame.positions[index])===match[2]){const b=el('button',note.slot==='general'?'Abrir comentário':'Ir à posição');b.type='button';b.onclick=()=>{if(note.slot==='general'){generalEditor.root.open=true;generalEditor.area.focus()}else{positionEditor.root.open=true;reviewGo(index);positionEditor.area.scrollIntoView({block:'nearest'})}};row.append(b)}else row.append(el('small','Observação de variante · incluída na exportação.','muted'));notebookList.append(row)}if(!d.rows.length)notebookList.append(el('p','Nenhuma anotação salva.','muted'));notebookStatus.textContent=d.rows.length+' anotações salvas.'}catch(err){notebookStatus.textContent=err.message}finally{listBtn.disabled=false}};
+ exportBtn.onclick=async()=>{const doc=notebookDoc;if(!doc)return;exportBtn.disabled=true;try{await flushNotebook(doc);const d=await api('/api/review/notes?'+new URLSearchParams({doc,export:1}));if(!d.rows.length)throw Error('Nenhuma anotação salva.');const txt=['CAISSA · Caderno de anotações',d.rows[0].title,...d.rows.sort(sortNotes).flatMap(x=>['\n'+x.label,x.slot==='general'?'':x.slot.slice(x.slot.indexOf(':',2)+1),x.body])].join('\n');const url=URL.createObjectURL(new Blob([txt],{type:'text/plain;charset=utf-8'})),a=el('a');a.href=url;a.download='caissa-anotacoes.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);notebookStatus.textContent='Exportação solicitada.'}catch(err){notebookStatus.textContent=err.message}finally{exportBtn.disabled=false}};
+ const previousLibraryRender=renderGameReview;renderGameReview=function(){previousLibraryRender();presentReview();autoSaveWrap.hidden=!shownGame;restartReview.disabled=reviewBusy;restartReview.hidden=$('reviewResults').hidden;void syncNotebook()};
  reviewRestoreHook=async depth=>{if(!active||reviewMode!=='game'||$('reviewPGN').value!==active.original||!autoSave.checked)return null;try{const d=await api('/api/catalogue/checkpoint?id='+active.id);return d.depth===depth?d.scores:null}catch{return null}};
  reviewCheckpointHook=async depth=>{if(!active||reviewMode!=='game'||$('reviewPGN').value!==active.original||!autoSave.checked||!reviewScores.length)return;try{await api('/api/catalogue/checkpoint',{id:active.id,depth,scores:reviewScores})}catch(e){$('catStudyStatus').textContent='Checkpoint indisponível: '+e.message}};
  reviewFinishedHook=()=>{if(!active||$('reviewPGN').value!==active.original||reviewMode!=='game'||!autoSave.checked||reviewScores.length<2)return;const id=active.id,scores=reviewScores.slice();void api('/api/catalogue/analysis',{id,scores,automatic:true}).then(d=>{if(active?.id===id)$('catStudyStatus').textContent=d.kept?'Análise anterior mais profunda preservada.':'Análise concluída e salva automaticamente.'},e=>{if(active?.id===id)$('catStudyStatus').textContent='Não foi possível salvar automaticamente: '+e.message})};
