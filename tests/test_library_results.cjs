@@ -12,7 +12,7 @@ let proc,browser;
  execFileSync('python',['-c',`import server
 with server.game_library_conn() as c:
  for i,r in enumerate(['1-0','0-1','1/2-1/2','*','','invalid']):
-  c.execute("INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)",(str(i),'Histórico · PGN','Alice '+str(i),'Bob '+str(i),'Fixture','2024.01.01',r,'[Round "1"]\\n\\n1. e4 e5 *'))
+  c.execute("INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)",(format(i,'064x'),'Histórico · PGN','Alice '+str(i),'Bob '+str(i),'Fixture','2024.01.01',r,'[Round "1"]\\n\\n1. e4 e5 *'))
  server.library_search_indexes(c)
  assert any('games_result_date' in str(row[3]) for row in c.execute("EXPLAIN QUERY PLAN SELECT id FROM games WHERE result='1-0' ORDER BY date DESC,id DESC LIMIT 30")), 'result index not used'
 `],{cwd:dir});
@@ -47,6 +47,26 @@ with server.game_library_conn() as c:
  await preview.getByRole('button',{name:'Próximo',exact:true}).click();assert.match(await preview.locator('p').textContent(),/1\/2/);
  await preview.getByRole('button',{name:'Final',exact:true}).click();assert.match(await preview.locator('p').textContent(),/2\/2/);
  await preview.getByRole('button',{name:'Analisar esta posição',exact:true}).click();await page.locator('#page-review').waitFor();assert.equal(await page.locator('#reviewPly').textContent(),'2 / 2');
+ // Notebook: long general text, independent per-position drafts and persistence.
+ const positionNote=page.locator('#reviewPositionNote'),general=page.locator('#reviewGameComment');
+ await positionNote.waitFor();await page.waitForFunction(()=>!document.querySelector('#reviewPositionNote').disabled);
+ await general.locator('..').locator('summary').click();
+ const longComment='Comentário estratégico com acentuação e observações. '.repeat(150);
+ await general.fill(longComment);await page.locator('#reviewGameCommentStatus').filter({hasText:'Anotação salva.'}).waitFor();
+ await positionNote.fill('Observação depois de e5: tensão central.');
+ await page.locator('#reviewPositionNoteStatus').filter({hasText:'Anotação salva.'}).waitFor();
+ await page.locator('#reviewPrev').click();await page.waitForFunction(()=>!document.querySelector('#reviewPositionNote').disabled&&document.querySelector('#reviewPositionNote').value==='');
+ await positionNote.fill('Observação depois de e4: desenvolvimento.');
+ await page.locator('#reviewPositionNoteStatus').filter({hasText:'Anotação salva.'}).waitFor();
+ await page.locator('#reviewNext').click();await page.waitForFunction(()=>document.querySelector('#reviewPositionNote').value.includes('depois de e5'));
+ assert.equal(await general.inputValue(),longComment);
+ await page.getByRole('button',{name:'Ver todas as anotações',exact:true}).click();await page.locator('.review-note-list-row').nth(2).waitFor();
+ const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Exportar anotações (TXT)',exact:true}).click();const exportFile=await downloaded;const content=fs.readFileSync(await exportFile.path(),'utf8');assert(content.includes(longComment)&&content.includes('depois de e4')&&content.includes('depois de e5'));
+ await page.locator('#dbReviewBack').click();await page.reload();await page.locator('body.profile-loading').waitFor({state:'hidden'});await page.locator('nav [data-nav=database]').click();
+ await page.locator('#dbStudyFilter').selectOption('annotated');await page.waitForFunction(()=>document.querySelectorAll('#officialGames .db-game-card').length===1);
+ await page.locator('#officialGames .db-game-card').click();await page.locator('#reviewNotebook').waitFor();
+ await page.waitForFunction(()=>document.querySelector('#reviewGameComment').value.length>5000);
+ assert.equal(await general.inputValue(),longComment);
  const report=await page.evaluate(()=>{
   const p=C.parse('4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1'),line={type:'cp',score:10,depth:18,pv:['b2d3']},alt={...line,pv:['e1f1']};
   const ui=Training.coachSections(C,p,{line,lines:[line,alt],detailed:true});

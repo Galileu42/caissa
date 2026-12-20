@@ -387,3 +387,15 @@ function TrainingForPositionTest(){return require('./training.js')}
  a.deepEqual(T.criticalMoments(rows,-1).map(x=>x.ply),[4]);
  console.log('Critical moments: ranked per color, excluding forced and provisional evaluations');
 }
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ for(const [fen,pv] of [['4k3/4r2p/8/8/8/8/P3R3/4K3 w - - 0 1',['e2e7','e8e7']],['4k3/p3r3/8/8/8/8/4R2P/4K3 b - - 0 1',['e7e2','e1e2']]]){
+  const p=C.parse(fen),line={type:'cp',score:0,depth:18,pv},fact=T.planReport(C,p,line).find(f=>f.kind==='pawnEnding');
+  a(fact,fen);a.equal(fact.white,1);a.equal(fact.black,1);a(!T.planReport(C,p,{...line,pv:pv.slice(0,1)}).some(f=>f.kind==='pawnEnding'));
+ }
+ const p=C.parse('4k3/8/8/3r4/3P4/8/P5PP/2B1KB2 w - - 0 20'),facts=T.positionOverview(C,p).facts;
+ a.match(facts.find(x=>x.label==='Estrutura de peões').text,/3 ilhas de peões/);
+ a.match(facts.find(x=>x.label==='Estrutura de peões').text,/sob pressão geométrica: d4/);
+ a.match(facts.find(x=>x.label==='Posicionamento e atividade').text,/par de bispos/);
+ console.log('Strategic structure: islands, isolated pawn under pressure, bishop pair and conversion into pawn endings verified');
+}

@@ -760,6 +760,7 @@ def game_library_conn():
     c.execute('PRAGMA synchronous=NORMAL')
     c.execute('CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, digest TEXT UNIQUE NOT NULL, folder TEXT NOT NULL, white TEXT NOT NULL, black TEXT NOT NULL, event TEXT NOT NULL, date TEXT NOT NULL, result TEXT NOT NULL, pgn TEXT NOT NULL)')
     c.execute('CREATE INDEX IF NOT EXISTS games_folder ON games(folder,id)')
+    c.execute('CREATE TABLE IF NOT EXISTS review_notes(doc TEXT NOT NULL,slot TEXT NOT NULL,title TEXT NOT NULL,label TEXT NOT NULL,body TEXT NOT NULL,revision INTEGER NOT NULL,updated INTEGER NOT NULL,PRIMARY KEY(doc,slot)) WITHOUT ROWID')
     c.execute('CREATE TABLE IF NOT EXISTS game_shared_moves(key TEXT PRIMARY KEY, body TEXT NOT NULL) WITHOUT ROWID')
     c.execute('CREATE TABLE IF NOT EXISTS game_shared_pgn(game_id INTEGER PRIMARY KEY, key TEXT NOT NULL, header TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS game_shared_cursor(id INTEGER PRIMARY KEY CHECK(id=1), through_id INTEGER NOT NULL)')
@@ -1163,8 +1164,9 @@ def library_query(q,export=None):
     study=q.get('study',[''])[0]
     if study not in ('','analyzed','unreviewed','annotated'):raise ValueError('Filtro de estudo inválido')
     if study=='analyzed':where.append('a.game_id IS NOT NULL')
-    if study=='unreviewed':where.append('a.game_id IS NULL AND s.game_id IS NULL')
-    if study=='annotated':where.append('s.game_id IS NOT NULL')
+    has_notes="EXISTS(SELECT 1 FROM review_notes rn WHERE rn.doc='library:'||g.digest AND rn.body<>'')"
+    if study=='unreviewed':where.append('a.game_id IS NULL AND s.game_id IS NULL AND NOT '+has_notes)
+    if study=='annotated':where.append('(s.game_id IS NOT NULL OR '+has_notes+')')
     collection=q.get('collection',[''])[0][:80]
     if collection:where.append('EXISTS(SELECT 1 FROM catalogue_collections cc WHERE cc.game_id=g.id AND cc.name=?)');args.append(collection)
     scoped=catalogue_only(q)
@@ -1192,7 +1194,7 @@ def library_query(q,export=None):
         indexed=requested and has_source_index(c)
         candidates='repeated_signatures' if indexed else 'catalogue_meta'
         distinct=requested and bool(c.execute('SELECT 1 FROM '+candidates+' LIMIT 1').fetchone())
-        fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,s.game_id IS NOT NULL annotated'
+        fields='g.id,g.folder,g.white,g.black,g.event,g.date,g.result,m.eco,m.wr,m.br,f.white_id,f.black_id,t.pace,a.game_id IS NOT NULL analyzed,(s.game_id IS NOT NULL OR '+has_notes+') annotated'
         # Keep the initial grouped page on its indexed path, even when scoped.
         # Match both the representative and its count to the same set of sources.
         related=' AND x.folder IN '+CAT_SQL if scoped else ''
@@ -1202,7 +1204,7 @@ def library_query(q,export=None):
             canonical=(sql+(" AND " if sql else " WHERE ")+"CASE WHEN m.plies>0 AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+
                 " THEN g.id=(SELECT x.id FROM catalogue_meta z JOIN games x ON x.id=z.game_id "
                 "LEFT JOIN official_studies xs ON xs.game_id=x.id LEFT JOIN catalogue_analyses xa ON xa.game_id=x.id "
-                "WHERE z.signature=m.signature AND x.date=g.date"+related+" ORDER BY (xs.game_id IS NOT NULL) DESC,"
+                "WHERE z.signature=m.signature AND x.date=g.date"+related+" ORDER BY (xs.game_id IS NOT NULL OR EXISTS(SELECT 1 FROM review_notes rn WHERE rn.doc='library:'||x.digest AND rn.body<>'')) DESC,"
                 "(xa.game_id IS NOT NULL) DESC,x.id LIMIT 1) ELSE 1 END")
             if export is not None:
                 return library_export_write(c,'SELECT g.id'+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args,q,export)
@@ -1215,7 +1217,7 @@ def library_query(q,export=None):
             rows=[dict(x) for x in c.execute('SELECT '+fields+base+canonical+' ORDER BY '+order+' LIMIT ? OFFSET ?',args+[limit,offset])]
         elif distinct:
             grouping="CASE WHEN m.signature NOT LIKE 'invalid:%' AND length(m.signature)=64 AND "+LIBRARY_COMPLETE_DATE+" THEN m.signature||':'||g.date ELSE 'id:'||g.id END"
-            matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL) DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
+            matched='SELECT '+fields+',ROW_NUMBER() OVER(PARTITION BY '+grouping+' ORDER BY (s.game_id IS NOT NULL OR '+has_notes+') DESC,(a.game_id IS NOT NULL) DESC,g.id) rn'+base+sql
             sort={'recent':'date DESC,id DESC','oldest':'date ASC,id ASC','rating':'MIN(wr,br) DESC,date DESC,id DESC','imported':'id DESC'}[q.get('sort',['imported'])[0]]
             if export is not None:
                 selected='SELECT id FROM ('+matched+') WHERE rn=1 ORDER BY '+sort+' LIMIT ? OFFSET ?'
@@ -1772,6 +1774,55 @@ def official_study_write(body):
             if not c.execute("SELECT 1 FROM games WHERE id=? AND folder IN ('Oficial · Lichess','Histórico · PGN','Histórico · Figshare','Histórico · Não comercial')",(body['id'],)).fetchone():raise ValueError('Partida oficial não encontrada')
             c.execute('INSERT INTO official_studies VALUES(?,?) ON CONFLICT(game_id) DO UPDATE SET pgn=excluded.pgn',(body['id'],body['pgn']))
     return {'saved':True}
+
+# Independent personal notebook: identity is stable across library copies.
+def review_note_key(doc,slot=None):
+    if not isinstance(doc,str) or not re.fullmatch(r'(library|game|position):[0-9a-f]{64}',doc):
+        raise ValueError('Identidade do estudo inválida')
+    if slot is not None and (not isinstance(slot,str) or len(slot)>160 or (slot!='general' and not re.fullmatch(r'p:(?:0|[1-9][0-9]{0,3}):[1-8prnbqkPRNBQK/]+ [wb] [-KQkq]+ [-a-h1-8]+ [0-9]+ [0-9]+',slot))):
+        raise ValueError('Identidade da posição inválida')
+    return doc,slot
+
+def review_note_values(body):
+    if not isinstance(body,dict):raise ValueError('Anotação inválida')
+    doc,slot=review_note_key(body.get('doc'),body.get('slot'))
+    if slot is None:raise ValueError('Posição não informada')
+    title,label,text=body.get('title'),body.get('label'),body.get('body')
+    if not isinstance(title,str) or len(title)>500 or not isinstance(label,str) or len(label)>300 or not isinstance(text,str) or len(text)>(100000 if slot=='general' else 50000):
+        raise ValueError('Anotação excede o limite')
+    if '\x00' in title+label+text:raise ValueError('Caractere inválido')
+    return doc,slot,title,label,text
+
+def review_notes_read(q):
+    doc,slot=review_note_key(q.get('doc',[''])[0],q.get('slot',[None])[0])
+    with closing(game_library_conn()) as c:
+        if slot is not None:
+            row=c.execute('SELECT body,revision,updated FROM review_notes WHERE doc=? AND slot=?',(doc,slot)).fetchone()
+            return dict(row) if row else {'body':'','revision':0,'updated':0}
+        if q.get('export',[''])[0]=='1':
+            size=c.execute("SELECT COALESCE(SUM(length(CAST(body AS BLOB))+length(CAST(label AS BLOB))+length(CAST(title AS BLOB))+256),0) FROM review_notes WHERE doc=? AND body<>''",(doc,)).fetchone()[0]
+            if size>10*1024**2:raise ValueError('Exportação acima de 10 MiB; use o backup da biblioteca.')
+            rows=[dict(r) for r in c.execute("SELECT slot,title,label,body,revision,updated FROM review_notes WHERE doc=? AND body<>'' ORDER BY slot",(doc,))]
+        else:
+            rows=[dict(r) for r in c.execute("SELECT slot,label,substr(body,1,180) preview,updated FROM review_notes WHERE doc=? AND body<>'' ORDER BY slot LIMIT 1001",(doc,))]
+        return {'rows':rows[:1000],'more':len(rows)>1000}
+
+def review_note_write(body):
+    doc,slot,title,label,text=review_note_values(body)
+    rev=body.get('revision')
+    if type(rev) is not int or not 0<=rev<2**53-1:raise ValueError('Revisão inválida')
+    with closing(game_library_conn()) as c:
+        with c:
+            c.execute('BEGIN IMMEDIATE')
+            row=c.execute('SELECT body,revision,updated FROM review_notes WHERE doc=? AND slot=?',(doc,slot)).fetchone()
+            current=row['revision'] if row else 0
+            if current!=rev:
+                return {'saved':False,'conflict':True,'revision':current}
+            if row is None and c.execute('SELECT count(*) FROM review_notes WHERE doc=?',(doc,)).fetchone()[0]>=1000:
+                raise ValueError('Limite de 1000 anotações por estudo')
+            now=int(time.time())
+            c.execute('INSERT INTO review_notes VALUES(?,?,?,?,?,?,?) ON CONFLICT(doc,slot) DO UPDATE SET title=excluded.title,label=excluded.label,body=excluded.body,revision=excluded.revision,updated=excluded.updated',(doc,slot,title,label,text,current+1,now))
+            return {'saved':True,'revision':current+1,'updated':now}
 
 def study_tablebase_auto(fen):
     try:return study_tablebase(fen,False)
@@ -2914,7 +2965,7 @@ def catalogue_duplicate_group(q):
     with closing(game_library_conn()) as c:
         catalogue_schema(c);catalogue_analysis_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
-        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,g.result,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? AND (?='' OR g.date=?) ORDER BY g.id LIMIT 201",(signature,date,date))]
+        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,g.result,(s.game_id IS NOT NULL OR EXISTS(SELECT 1 FROM review_notes rn WHERE rn.doc='library:'||g.digest AND rn.body<>'')) annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? AND (?='' OR g.date=?) ORDER BY g.id LIMIT 201",(signature,date,date))]
     return {'rows':rows[:200],'more':len(rows)>200,'scope':'Possíveis equivalências; nenhuma partida será removida ou mesclada automaticamente.'}
 
 def catalogue_analysis_identity():
@@ -3049,7 +3100,9 @@ def _catalogue_backup(full=False):
             watches=[dict(r) for r in c.execute('SELECT fen,label,created FROM catalogue_watch')]
             catalogue_analysis_schema(c)
             analyses=[dict(r) for r in c.execute('SELECT g.digest,g.folder,full_pgn(g.id,g.pgn) pgn,a.identity,a.payload,a.saved FROM catalogue_analyses a JOIN games g ON g.id=a.game_id')]
-        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
+            review_notes=[dict(r) for r in c.execute('SELECT * FROM review_notes')]
+            notebook_games=[dict(r) for r in c.execute("SELECT DISTINCT g.digest,g.folder,full_pgn(g.id,g.pgn) pgn FROM review_notes n JOIN games g ON g.digest=substr(n.doc,9) WHERE n.doc LIKE 'library:%' AND n.body<>''")]
+        temp=dest.with_suffix('.tmp');temp.write_text(json.dumps({'version':1,'studies':studies,'collections':collections,'watches':watches,'analyses':analyses,'review_notes':review_notes,'notebook_games':notebook_games},ensure_ascii=False),encoding='utf-8');os.replace(temp,dest)
     if not full:
         for old in sorted(folder.glob('studies-*.json'),reverse=True)[14:]:old.unlink(missing_ok=True)
     return {'saved':True,'path':str(dest),'bytes':dest.stat().st_size}
@@ -3167,7 +3220,7 @@ def verify_library_copy(source,output):
     tables={r[0] for r in source.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     counts={}
     links={'official_studies','catalogue_analyses','catalogue_checkpoints','catalogue_collections','game_shared_pgn'}
-    for table in sorted(tables.intersection(links|{'games','catalogue_settings','catalogue_watch','import_resume','broadcast_archives','historic_archives'})):
+    for table in sorted(tables.intersection(links|{'games','catalogue_settings','catalogue_watch','import_resume','broadcast_archives','historic_archives','review_notes'})):
         sql='SELECT count(*) FROM '+table
         counts[table]=source.execute(sql).fetchone()[0]
         if output.execute(sql).fetchone()[0]!=counts[table]:raise ValueError('Contagem divergente em '+table)
@@ -3305,12 +3358,12 @@ def catalogue_restore(body):
         if not path.is_file() or path.is_symlink() or path.stat().st_size>128*1024**2:raise ValueError('Backup indisponível ou maior que 128 MiB')
         d=json.loads(path.read_text(encoding='utf-8'))
     if not isinstance(d,dict) or d.get('version')!=1:raise ValueError('Formato de backup inválido')
-    for k in ('studies','collections','watches','analyses'):
+    for k in ('studies','collections','watches','analyses','review_notes','notebook_games'):
         if not isinstance(d.get(k,[]),list) or len(d.get(k,[]))>100000:raise ValueError('Backup inválido')
-    parser=broadcast_parser();restored={'games':0,'studies':0,'collections':0,'watches':0,'analyses':0,'skipped':0}
+    parser=broadcast_parser();restored={'games':0,'studies':0,'collections':0,'watches':0,'analyses':0,'review_notes':0,'skipped':0}
     prepared={}
     # Parse and validate originals outside the write transaction.
-    for kind in ('studies','collections','analyses'):
+    for kind in ('studies','collections','analyses','notebook_games'):
         for x in d.get(kind,[]):
             if not isinstance(x,dict):raise ValueError('Registro inválido')
             digest=x.get('digest');folder=x.get('folder');pgn=x.get('original') if kind=='studies' else x.get('pgn')
@@ -3353,6 +3406,14 @@ def catalogue_restore(body):
                     validate_catalogue_scores(scores)
                 except (ValueError,TypeError,KeyError,AttributeError):restored['skipped']+=1;continue
                 before=c.total_changes;c.execute('INSERT OR IGNORE INTO catalogue_analyses VALUES(?,?,?,?)',(gid,identity,payload,saved));n=c.total_changes-before;restored['analyses']+=n;restored['skipped']+=1-n
+            for x in d.get('review_notes',[]):
+                try:
+                    doc,slot,title,label,text=review_note_values(x)
+                    rev,updated=x.get('revision'),x.get('updated')
+                    if type(rev) is not int or not 1<=rev<2**53-1 or type(updated) is not int or updated<0:raise ValueError('Revisão inválida')
+                except (ValueError,TypeError):restored['skipped']+=1;continue
+                n=c.execute('INSERT OR IGNORE INTO review_notes VALUES(?,?,?,?,?,?,?)',(doc,slot,title,label,text,rev,updated)).rowcount
+                restored['review_notes']+=n;restored['skipped']+=1-n
     CAT_WAKE.set()
     return restored
 
@@ -3404,6 +3465,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path=='/api/syzygy/status':return self.reply(tb_status())
             if u.path=='/api/analyze/progress':return self.reply(engine.progress_read(parse_qs(u.query).get('id',[''])[0]))
             if u.path=='/api/profile': return self.reply(profile_read())
+            if u.path=='/api/review/notes':return self.reply(review_notes_read(parse_qs(u.query)))
             if u.path=='/api/broadcast/study':return self.reply(official_study_read(parse_qs(u.query).get('id',['0'])[0]))
             if u.path=='/api/broadcast/events':return self.reply(live_events())
             if u.path=='/api/broadcast/live':return self.reply(live_round(parse_qs(u.query).get('id',[''])[0]))
@@ -3489,6 +3551,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in ('/api/broadcast/history','/api/broadcast/positions'):
                 if size>9*1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 d=json.loads(self.rfile.read(size));return self.reply(history_import(d) if self.path.endswith('/history') else library_positions(d))
+            if self.path=='/api/review/notes':
+                if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
+                return self.reply(review_note_write(json.loads(self.rfile.read(size))))
             if self.path=='/api/broadcast/study':
                 if size>1024*1024 or self.headers.get('Content-Type','').split(';')[0]!='application/json':return self.send_error(400)
                 return self.reply(official_study_write(json.loads(self.rfile.read(size))))

@@ -967,6 +967,22 @@ class BroadcastTests(unittest.TestCase):
             self.assertEqual(len(result['rows']),1)
             self.assertEqual(result['rows'][0]['solution'],['e2e4'])
 
+    def test_notebook_restore_never_overwrites_current_notes(self):
+        doc='game:'+'b'*64
+        general={'doc':doc,'slot':'general','title':'Partida importada','label':'Comentário','body':'original','revision':0}
+        slot='p:0:8/4k3/8/8/8/8/4K3/8 w - - 0 1'
+        server.review_note_write(general)
+        server.review_note_write({**general,'slot':slot,'body':'posição'})
+        backup=server.catalogue_backup()
+        server.review_note_write({**general,'revision':1,'body':'novo'})
+        from contextlib import closing
+        with closing(server.game_library_conn()) as c,c:c.execute('DELETE FROM review_notes WHERE slot=?',(slot,))
+        with patch.object(server,'broadcast_parser',return_value=chess.pgn):
+            result=server.catalogue_restore({'name':Path(backup['path']).name,'confirm':True})
+        self.assertEqual(result['review_notes'],1)
+        self.assertEqual(server.review_notes_read({'doc':[doc],'slot':['general']})['body'],'novo')
+        self.assertEqual(server.review_notes_read({'doc':[doc],'slot':[slot]})['body'],'posição')
+
     def test_catalogue_restore_preserves_current_study(self):
         import sqlite3
         server.broadcast_import_stream(io.StringIO(PGN),None,None,chess.pgn)
