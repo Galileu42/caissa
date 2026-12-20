@@ -479,6 +479,10 @@ function renderReviewPhaseReport(){
  const report=Training.phaseReport(C,reviewGame.positions,reviewRows);
  if(!report.some(x=>x.n)){panel.append(el('p','Aguardando lances avaliados com profundidade suficiente.','muted'));return}
  for(const side of [1,-1]){panel.append(el('h4',side===1?'Brancas':'Pretas'));for(const r of report.filter(x=>x.side===side)){const row=el('div','','review-phase-row');row.append(el('strong',r.phase),el('span',r.n?r.accuracy.toFixed(1)+'% · '+r.n+' lances · '+r.errors+' imprecisões/erros':'Sem amostra','muted'));if(r.worstPly!==null){const b=el('button','Rever lance');b.type='button';b.onclick=()=>reviewGo(r.worstPly);row.append(b)}panel.append(row)}}
+ panel.append(el('h4','Momentos críticos para revisar'));
+ const moments=el('div','','review-critical-list');
+ for(const side of [1,-1]){const items=Training.criticalMoments(reviewRows,side);if(!items.length)continue;moments.append(el('strong',side===1?'Brancas':'Pretas'));for(const item of items){const btn=el('button',item.number+(side===1?'. ':'... ')+item.san+' · '+(reviewKinds[item.kind]?.[1]||'Lance avaliado')+' · perda de '+Math.round(item.loss*100)+' p.p.');btn.type='button';btn.onclick=()=>reviewGo(item.ply);moments.append(btn)}}
+ if(!moments.childElementCount)moments.append(el('p','Nenhuma perda relevante nos lances avaliados.','muted'));panel.append(moments);
  panel.append(el('small','Diagnóstico desta partida, não do rating. Exclui lances forçados e avaliações provisórias; fases estimadas por material.','muted'));
 }
 function renderGameReview(){
@@ -723,6 +727,9 @@ const academyConcepts=[
  ['4k3/8/8/8/8/8/3P4/R3K3 w - - 0 1','Qual coluna está aberta para a torre branca?',['d','a','Nenhuma'],1,'A coluna a não possui peões de nenhum lado. Uma torre nessa coluna pode usar sua extensão, respeitando outras peças e ameaças.'],
  ['4k3/8/8/8/3N4/8/8/4K3 w - - 0 1','Quantas casas um cavalo em d4 ataca geometricamente?',['4','6','8'],2,'Ataca b3, b5, c2, c6, e2, e6, f3 e f5. Cavalos centralizados geralmente têm mais opções que nos cantos.'],
  ['4k3/8/8/8/8/8/8/N3K3 w - - 0 1','Quantas casas um cavalo em a1 ataca?',['2','4','8'],0,'Ataca b3 e c2. A borda do tabuleiro reduz a mobilidade do cavalo.'],
+ ['4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1','Qual lance de cavalo ocupa a casa de avanço do peão passado preto de d4?',['Na4','Nc4','Nd3'],2,'Nd3 ocupa a casa imediatamente à frente do peão de d4. O avanço direto fica bloqueado; isso não prova que seja o melhor lance.'],
+ ['4k3/8/8/3p4/2P5/8/8/4K3 w - - 0 1','Qual é a tensão de peões que pode mudar a estrutura?',['c4 contra d5','O rei branco contra o peão d5','Não existe tensão'],0,'c4 e d5 se atacam mutuamente. Antes de trocar, calcule quem se beneficia da abertura das linhas.'],
+ ['4k3/pp3ppp/8/8/8/8/P5PP/4K2R w - - 0 1','Qual coluna permite à torre pressionar diretamente o peão preto de f7?',['Coluna f','Coluna a','Coluna h'],0,'A coluna f não contém peão branco; Rf1 cria uma linha direta até f7. A captura não está garantida.'],
  ['4k3/8/8/8/3P4/8/3p4/4K3 w - - 0 1','Qual peão está mais perto de promover?',['Branco em d4','Preto em d2','Ambos à mesma distância'],1,'O peão preto em d2 está a uma fileira da promoção; o branco em d4 ainda precisa avançar quatro fileiras. Isso não significa que a promoção esteja garantida.']
 ];
 $('academyStrategy').onclick=()=>{academyOpeningActive=null;academyConceptIndex=(academyConceptIndex+1)%academyConcepts.length;const [fen,prompt,options,correct,explanation]=academyConcepts[academyConceptIndex];academyStartDrill(fen,[],prompt,'concept',{explanation});academyBoard($('academyCalcBoard'),C.parse(fen),'all');$('academyAnswer').disabled=true;$('academyCheck').disabled=true;for(const [i,label] of options.entries()){const b=el('button',label);b.onclick=()=>{if(academyDrill.answered)return;academyFinishDrill(i===correct,label);$('academyDrillResult').textContent=(i===correct?'Correto! ':'Resposta incorreta. ')+explanation;for(const btn of $('academyConceptChoices').children)btn.disabled=true};$('academyConceptChoices').append(b)}};
@@ -1044,6 +1051,23 @@ CaissaLab();
    row.append(check);
   }
   row.append(button,pgnLink(g.id,'Baixar PGN','Baixar PGN de '+name));
+  const preview=el('details','','db-fold db-game-preview'),previewTitle=el('summary','Prévia do tabuleiro'),previewBody=el('div','','db-preview-body');
+  preview.append(previewTitle,previewBody);row.append(preview);
+  let loading=false,game=null;
+  preview.ontoggle=async()=>{
+   if(!preview.open||loading||game)return;
+   loading=true;previewBody.textContent='Carregando a partida…';previewBody.setAttribute('aria-busy','true');
+   try{
+    const data=await api('/api/library/game?'+new URLSearchParams({id:g.id}));game=reviewModel.parseReviewPGN(data.pgn,C,START_FEN);
+    if(!game.positions.length)throw Error('Posição indisponível');
+    let index=Math.min(game.moves.length,Math.max(0,ply||12));
+    const board=el('div','','board db-preview-board'),caption=el('p','','muted'),controls=el('div','','tools db-preview-controls'),start=el('button','Início'),prev=el('button','Anterior'),next=el('button','Próximo'),end=el('button','Final'),analyze=el('button','Analisar esta posição','primary');
+    board.setAttribute('aria-label','Prévia do tabuleiro');caption.setAttribute('aria-live','polite');
+    const render=()=>{academyBoard(board,game.positions[index]);caption.textContent=index?'Após '+game.moves[index-1].number+(game.positions[index-1].t===1?'. ':'... ')+game.moves[index-1].san+' · '+index+'/'+game.moves.length+' meios-lances':'Posição inicial · '+game.moves.length+' meios-lances';start.disabled=prev.disabled=index===0;next.disabled=end.disabled=index===game.moves.length};
+    for(const [b,fn] of [[start,()=>{index=0}],[prev,()=>{index=Math.max(0,index-1)}],[next,()=>{index=Math.min(game.moves.length,index+1)}],[end,()=>{index=game.moves.length}]]){b.type='button';b.onclick=()=>{fn();render()}}
+    analyze.type='button';analyze.onclick=()=>openGame(g.id,index,analyze);controls.append(start,prev,next,end);previewBody.replaceChildren(board,caption,controls,analyze);render();
+   }catch(e){game=null;previewBody.textContent='Não foi possível abrir a prévia: '+e.message+'. Feche e abra para tentar novamente.'}finally{loading=false;previewBody.removeAttribute('aria-busy')}
+  };
   if(g.duplicate_count>1){
    const variants=el('details','','db-fold'),summary=el('summary',g.duplicate_count+' registros · Ver fontes'),content=el('div');
    variants.append(summary,content);variants.ontoggle=async()=>{if(!variants.open||content.dataset.loaded)return;content.textContent='Consultando versões…';try{const d=await api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:g.duplicate_signature,date:g.date}));content.replaceChildren();for(const x of d.rows){const b=el('button',x.folder+' · '+x.event+' · '+gameResultDescriptor(x.result).slice(0,2).join(' · ')+(x.annotated?' · anotações':'')+(x.analyzed?' · análise salva':''));b.type='button';b.onclick=()=>openGame(x.id,0,b);content.append(b,pgnLink(x.id,'Baixar PGN desta fonte'))}if(d.more)content.append(el('p','Mais registros disponíveis com o filtro de agrupamento desligado.','muted'));content.dataset.loaded='1'}catch(e){content.textContent=e.message}};row.append(variants);

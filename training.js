@@ -665,6 +665,46 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(r)add('restriction','Em comparação com '+a.san+', '+b.san+' restringe '+pieceArticle(r.piece)+' '+names[r.piece]+(['r','q'].includes(r.piece)?' adversária em ':' adversário em ')+C.sq(r.i)+': de '+r.old.length+' para '+r.now.length+' lances legais. Por exemplo, '+r.lost.slice(0,2).map(m=>C.san(a.next,m)).join(' e ')+' deixam de estar disponíveis. Isso caracteriza restrição imediata, não necessariamente uma vantagem duradoura.',[b.from,b.to,C.sq(r.i),...r.lost.slice(0,2).map(m=>C.sq(m[1]))],{piece:C.sq(r.i),lost:r.lost.map(C.key)});
   return out.slice(0,2);
  }
+ // Examine all *legal* enemy replies after two real candidates; never flip
+ // the turn or infer that a resource would necessarily be chosen.
+ function compareCounterplay(C,pos,alternative,preferred){
+  if(!alternative||!preferred||alternative.uci===preferred.uci||C.checked(pos)||C.checked(alternative.next)||C.checked(preferred.next))return [];
+  const a=alternative.next,b=preferred.next,legalA=C.legal(a),legalB=C.legal(b);
+  if(!legalA.length||!legalB.length)return [];
+  const allowed=new Set(legalB.map(C.key)),facts=[];
+  for(const move of legalA){
+   const uci=C.key(move);if(allowed.has(uci)||move[2]||move[3]==='ep'||a.b[move[1]]!=='.')continue;
+   const [from,to]=move,piece=a.b[from].toLowerCase(),q=C.apply(a,move),side=a.t;
+   if(C.checked(q))continue; // separate quiet strategic resources from tactics
+   let kind='',target=null,description='';
+   if(piece==='p'){
+    if(passedPawn(C,a,from)){kind='passedAdvance';description='o avanço do peão passado de '+C.sq(from)}
+    else{
+     const old=new Set(attackSquares(C,a,from)),targets=attackSquares(C,q,to).filter(i=>!old.has(i)&&q.b[i]===(side===1?'p':'P'));
+     if(targets.length){kind='pawnBreak';target=C.sq(targets[0]);description='uma ruptura que cria tensão com o peão de '+target}
+    }
+   }else if(['r','q'].includes(piece)&&(to>>4)===(side===1?1:6)&&(from>>4)!==(to>>4)){
+    kind='seventhRank';description='uma entrada na sétima fileira por '+C.sq(to);
+   }
+   if(!kind||facts.some(x=>x.kind===kind))continue;
+   const san=C.san(a,move);
+   facts.push({kind,label:({passedAdvance:'Conter um peão passado',pawnBreak:'Prevenir uma ruptura',seventhRank:'Impedir uma entrada'})[kind],
+    text:'Se as '+sideName(pos.t)+' jogarem '+alternative.san+', as '+sideName(side)+' terão '+san+', '+description+'. Após '+preferred.san+', esse lance específico deixa de ser legal. Isso restringe um recurso adversário imediato; outras respostas continuam possíveis.',
+    alternative:alternative.uci,preferred:preferred.uci,reply:uci,target,squares:[...new Set([preferred.from,preferred.to,C.sq(from),C.sq(to),target].filter(Boolean))]});
+  }
+  return facts;
+ }
+ function counterplayReport(C,pos,line,lines=[]){
+  if(line?.type!=='cp'||!Number.isFinite(line.score)||!Number.isInteger(line.depth)||line.depth<1)return [];
+  const first=walk(C,pos,line.pv,1).steps[0];if(!first)return [];
+  const out=[],seen=new Set([first.uci]);
+  for(const alt of (Array.isArray(lines)?lines:[]).slice(0,3)){
+   if(alt?.type!=='cp'||alt.depth!==line.depth||!Number.isFinite(alt.score))continue;
+   const other=walk(C,pos,alt.pv,1).steps[0];if(!other||seen.has(other.uci))continue;seen.add(other.uci);
+   for(const fact of compareCounterplay(C,pos,other,first))if(!out.some(x=>x.reply===fact.reply))out.push(fact);
+  }
+  return out.slice(0,3);
+ }
  function strategyReport(C,pos,line,lines=[]){
   const preferred=walk(C,pos,line?.pv),first=preferred.steps[0];if(!first)return [];
   const facts=strategicMoveFacts(C,pos,first);
@@ -876,7 +916,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const movedVictim=response&&response.move[1]===m[1]&&cap;
   const alternative=best.steps[0],different=alternative&&alternative.uci!==uci;
   const played='As '+side+' jogaram '+san+'.';
-  const plan=strategicMoveFacts(C,pos,step),prevention=different?prophylaxisFacts(C,pos,actual,best):[];
+  const plan=strategicMoveFacts(C,pos,step),prevention=different?prophylaxisFacts(C,pos,actual,best):[],resources=different?compareCounterplay(C,pos,step,alternative):[];
   const why=moveIdeas(C,pos,step),better=moveIdeas(C,pos,alternative),contrast=different?[...comparisonIdeas(C,pos,actual,best),...candidateRestriction(C,pos,step,alternative)].slice(0,3):[];
   const evalBefore=scoreText(before),evalAfter=scoreText(after,-1);
   const evaluation=evalBefore!==null&&evalAfter!==null&&evalBefore!==evalAfter?' A avaliação para as '+side+' passa de '+evalBefore+' para '+evalAfter+'.':'';
@@ -900,11 +940,13 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    comparison=' '+(bad?'Uma escolha mais forte seria ':'Outra opção é ')+alternative.san+'.';
    if(better.length)comparison+=' Esse lance '+joinIdeas(better)+'.';
    if(prevention.length)comparison+=' '+prevention[0].text;
+   else if(resources.length)comparison+=' '+resources[0].text;
    else if(contrast.length)comparison+=' Comparando as sequências calculadas, a alternativa '+joinIdeas(contrast)+'.';
-   if(!better.length&&!contrast.length)comparison+=' A linha '+best.san+' merece ser examinada; não há evidência suficiente para explicar a diferença com segurança.';
+   if(!better.length&&!contrast.length&&!prevention.length&&!resources.length)comparison+=' A linha '+best.san+' merece ser examinada; não há evidência suficiente para explicar a diferença com segurança.';
   }
   result.message=played+' '+reason+comparison+(bad?evaluation:'');
   facts.push(...plan.map(x=>x.text),...prevention.map(x=>x.text));
+  facts.push(...resources.map(x=>x.text));
   if(different)for(const f of planReport(C,pos,before))facts.push('Na alternativa: '+f.text);
   facts.push(...continuationFacts(C,pos,actual,best));
   if(best.steps[0]?.uci!==uci)facts.push(...strategicContrast(C,pos,actual,best));
@@ -954,6 +996,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));if(highlight&&fact.squares?.length){const b=make('button','Destacar no tabuleiro','coach-highlight');b.type='button';b.setAttribute('aria-label','Destacar '+fact.label+' no tabuleiro');b.setAttribute('aria-pressed','false');b.onclick=()=>{const active=b.getAttribute('aria-pressed')==='true';for(const x of root.querySelectorAll('.coach-highlight')){x.setAttribute('aria-pressed','false');x.textContent='Destacar no tabuleiro'}highlight(active?[]:fact.squares);b.setAttribute('aria-pressed',String(!active));if(!active)b.textContent='Limpar destaque'};item.append(b)}parent.append(item)};
   const strategy=strategyReport(C,pos,line,lines);
   if(strategy.length){const details=make('details','','review-coach-details coach-strategy');details.open=detailed;details.append(make('summary','Plano estratégico e profilaxia'));for(const fact of strategy){const label=({denial:'Prevenir o contrajogo',contested:'Contestar a manobra',restriction:'Restringir uma peça',blockade:'Bloquear um peão passado',outpost:'Ocupar um posto avançado',file:'Pressionar uma fraqueza',activity:'Melhorar a atividade',fileInterference:'Interromper a coluna adversária'})[fact.kind];appendFact(details,{label,text:fact.text,squares:fact.squares})}details.append(make('small','Efeitos observados em lances legais. A intenção do jogador e a vantagem de longo prazo não podem ser inferidas com certeza.','muted'));best.append(details)}
+  const resources=counterplayReport(C,pos,line,lines);
+  if(resources.length){const details=make('details','','review-coach-details coach-counterplay');details.open=detailed;details.append(make('summary','O que o adversário perde de contrajogo'));for(const fact of resources)appendFact(details,fact);details.append(make('small','Comparação de respostas legais às opções analisadas na mesma profundidade. Não é uma previsão da intenção adversária.','muted'));best.append(details)}
   const plan=planReport(C,pos,line);
   if(plan.length){const details=make('details','','review-coach-details coach-plan');details.open=detailed;details.append(make('summary','Como o plano se desenvolve'),make('p',walk(C,pos,line.pv,10).san,'coach-variation'));for(const fact of plan)appendFact(details,fact);details.append(make('small','Os efeitos são observados na variante exibida, não em todas as respostas possíveis.','muted'));best.append(details)}
   const overview=T.positionOverview(C,pos),position=section('position','Diagnóstico da posição');
@@ -974,7 +1018,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   for(const d of root.querySelectorAll('details')){const state=previous.get(key(d));if(!state)continue;d.open=state.open;if(state.focused)d.querySelector('summary')?.focus({preventScroll:true})}
  };
  T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
- T.strategyReport=strategyReport;T.planReport=planReport;T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
+ T.strategyReport=strategyReport;T.counterplayReport=counterplayReport;T.planReport=planReport;T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
@@ -1388,6 +1432,10 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
 // Use only analysed, non-forced and non-provisional moves for phase diagnostics.
 (function(root){
  const T=root.Training;
+ T.criticalMoments=function(rows,side){
+  return (Array.isArray(rows)?rows:[]).map((r,i)=>({r,i})).filter(({r})=>r&&r.side===side&&r.weight>0&&!r.provisional&&!r.forced&&Number.isFinite(r.loss)&&r.loss>=.05)
+   .sort((a,b)=>b.r.loss-a.r.loss||a.i-b.i).slice(0,3).map(({r,i})=>({ply:i+1,number:r.number,san:r.san,kind:r.kind,loss:r.loss}));
+ };
  T.phaseReport=function(C,positions,rows){
   const groups=[];
   for(const side of [1,-1])for(const phase of ['Abertura','Meio-jogo','Final']){
