@@ -989,3 +989,8 @@ body[data-appearance=light] .coach-position{--coach-tone:#80561a}
  .db-game-result{padding:5px}
 }
 @media(max-width:360px){#officialGames .db-game-card,#dbPositionRows .db-game-card,#dbLiveRows .db-game-card{grid-template-columns:minmax(0,1fr)}.db-game-card-aside{max-width:none;justify-items:start}}
+
+/* Lazy library board preview; controls remain usable at narrow widths. */
+.db-preview-body{display:grid;gap:8px;justify-items:start;padding:8px 0;min-width:0}.db-preview-board.board{width:min(100%,280px);max-width:280px;aspect-ratio:1}.db-preview-controls{display:flex;flex-wrap:wrap;gap:5px}.db-preview-controls button{min-height:40px}.db-game-preview>summary{cursor:pointer}
+
+.review-critical-list{display:grid;gap:6px}.review-critical-list button{text-align:left;white-space:normal;overflow-wrap:anywhere;min-height:40px}.review-critical-list>strong{margin-top:5px}

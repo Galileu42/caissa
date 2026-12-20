@@ -1,5 +1,5 @@
 # CAISSA Android — prévia experimental ARM64
-Base 1.50.22 desktop: plano estratégico, profilaxia, candidatos, destaques e precisão por fase. Aplicativo autônomo: Python/SQLite privado, interface WebView local,
+Usa a versão do núcleo desktop indicada em version.json, incluindo plano estratégico, profilaxia, candidatos, destaques e precisão por fase. Aplicativo autônomo: Python/SQLite privado, interface WebView local,
 Stockfish 19 ARM64 oficial. Sem servidor remoto para as funções locais. Dados preservados em
 filesDir/core/data na reinstalação com a mesma assinatura. Downloads grandes são manuais.
 Funcionalidades desktop de atualização ZIP, inicialização Windows e instalação de motor

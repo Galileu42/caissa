@@ -294,6 +294,38 @@ def audit_karpov_reference():
     assert any(f['kind']=='reinforceFile' and set(f['rooks'])=={'a1','a2'} for f in plans)
     print('Karpov–Unzicker 1974: annotated strategic motif, legal response and rook doubling corroborated; fixture score not engine evidence.')
 
+def audit_counterplay_resources():
+    fixtures=[
+        ('4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1','b2d3','e1f1','d4d3','passedAdvance'),
+        ('4k3/8/8/4p3/8/3P4/5N2/4K3 w - - 0 1','f2e4','e1f1','e5e4','pawnBreak'),
+        ('r3k3/8/8/8/8/8/1N6/7K w - - 0 1','b2a4','h1g1','a8a2','seventhRank'),
+    ]
+    cases=[]
+    for fen,best,other,reply,kind in fixtures:
+        for mirrored in (False,True):
+            p=chess.Board(fen)
+            def mirror(u):
+                m=chess.Move.from_uci(u)
+                return chess.Move(chess.square_mirror(m.from_square),chess.square_mirror(m.to_square)).uci()
+            b,o,r=(tuple(map(mirror,(best,other,reply))) if mirrored else (best,other,reply))
+            if mirrored:p=p.mirror()
+            assert p.is_valid()
+            a=p.copy();a.push_uci(o);q=p.copy();q.push_uci(b)
+            m=chess.Move.from_uci(r)
+            assert m in a.legal_moves and m not in q.legal_moves
+            assert not a.is_capture(m) and not a.gives_check(m)
+            cases.append([p.fen(),b,o,r,kind])
+    script=r'''
+const C=require('./chess.js'),T=require('./training.js'),assert=require('node:assert/strict');
+for(const [fen,b,o,r,kind] of JSON.parse(require('node:fs').readFileSync(0,'utf8'))){
+ const p=C.parse(fen),line={type:'cp',score:10,depth:18,pv:[b]},alt={...line,pv:[o]};
+ const fact=T.counterplayReport(C,p,line,[alt]).find(x=>x.reply===r);
+ assert(fact,fen);assert.equal(fact.kind,kind);
+}
+console.log('Independent legal verification: six counterplay resources in both colors passed');
+'''
+    subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(cases),text=True,check=True)
+
 if __name__=='__main__':
     if sys.platform=='win32':engine.install_windows()
     try:
@@ -303,4 +335,5 @@ if __name__=='__main__':
         audit_classic_strategy()
         audit_plan_evidence()
         audit_karpov_reference()
+        audit_counterplay_resources()
     finally:engine.close_session()

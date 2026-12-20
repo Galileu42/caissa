@@ -357,3 +357,33 @@ function TrainingForPositionTest(){return require('./training.js')}
  a(T.planReport(C,black,blackLine).some(f=>f.kind==='reinforceFile'));
  console.log('Annotated historical reference: Karpov Ba7 file interposition, legal exchange and subsequent rook doubling verified, including mirrored/negative cases');
 }
+
+// Counterplay beyond the PV: concrete quiet resources, both colors and negative cases.
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const fixtures=[
+  ['4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1','b2d3','e1f1','d4d3','passedAdvance'],
+  ['4k3/8/8/4p3/8/3P4/5N2/4K3 w - - 0 1','f2e4','e1f1','e5e4','pawnBreak'],
+  ['r3k3/8/8/8/8/8/1N6/7K w - - 0 1','b2a4','h1g1','a8a2','seventhRank']
+ ];
+ const mirror=u=>u.replace(/[1-8]/g,n=>String(9-Number(n)));
+ for(const [fen,best,other,reply,kind] of fixtures)for(const flip of [false,true]){
+  const f=flip?fen.split(' ')[0].split('/').reverse().map(r=>r.replace(/[a-zA-Z]/g,c=>c===c.toLowerCase()?c.toUpperCase():c.toLowerCase())).join('/')+' b - - 0 1':fen;
+  const [b,o,r]=[best,other,reply].map(u=>flip?mirror(u):u),p=C.parse(f),line={type:'cp',depth:18,score:20,pv:[b]},alt={...line,pv:[o]};
+  const fact=T.counterplayReport(C,p,line,[line,alt]).find(x=>x.reply===r);
+  a(fact,f);a.equal(fact.kind,kind);a(C.legal(C.move(p,o)).some(m=>C.key(m)===r));a(!C.legal(C.move(p,b)).some(m=>C.key(m)===r));
+  a.deepEqual(T.counterplayReport(C,p,line,[line,{...alt,depth:17}]),[]);
+  a.deepEqual(T.counterplayReport(C,p,line,[line]),[]);
+  a.deepEqual(T.counterplayReport(C,p,line,[{...alt,pv:['a9a8']}]),[]);
+  a.deepEqual(T.counterplayReport(C,p,{...line,type:'mate'},[alt]),[]);
+ }
+ console.log('Prophylaxis beyond PV: passed pawn, pawn break, seventh rank, mirrored and invalid/no-comparison cases passed');
+}
+{
+ const T=require('./training.js'),a=require('node:assert/strict');
+ const row=(loss,side=1,extra={})=>({loss,side,weight:1,number:1,san:'e4',kind:'mistake',...extra});
+ const rows=[row(.12),row(.9,1,{provisional:true}),row(.3),row(.4,-1),row(.07),row(.1),row(.98,1,{forced:true}),row(.02)];
+ a.deepEqual(T.criticalMoments(rows,1).map(x=>x.ply),[3,1,6]);
+ a.deepEqual(T.criticalMoments(rows,-1).map(x=>x.ply),[4]);
+ console.log('Critical moments: ranked per color, excluding forced and provisional evaluations');
+}

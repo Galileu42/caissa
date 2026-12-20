@@ -13,6 +13,8 @@ let proc,browser;
 with server.game_library_conn() as c:
  for i,r in enumerate(['1-0','0-1','1/2-1/2','*','','invalid']):
   c.execute("INSERT INTO games(digest,folder,white,black,event,date,result,pgn) VALUES(?,?,?,?,?,?,?,?)",(str(i),'Histórico · PGN','Alice '+str(i),'Bob '+str(i),'Fixture','2024.01.01',r,'[Round "1"]\\n\\n1. e4 e5 *'))
+ server.library_search_indexes(c)
+ assert any('games_result_date' in str(row[3]) for row in c.execute("EXPLAIN QUERY PLAN SELECT id FROM games WHERE result='1-0' ORDER BY date DESC,id DESC LIMIT 30")), 'result index not used'
 `],{cwd:dir});
  proc=spawn('python',['server.py','--no-browser','--no-auto-import','--port','18769'],{cwd:dir,stdio:'ignore'});
  let ready=false;for(let i=0;i<100;i++){try{if((await fetch(url+'/api/status')).ok){ready=true;break}}catch{}await new Promise(r=>setTimeout(r,100))}assert(ready);
@@ -38,6 +40,18 @@ with server.game_library_conn() as c:
   await page.setViewportSize({width,height:800});
   assert(await cards.evaluateAll(xs=>xs.every(x=>x.scrollWidth<=x.clientWidth+1)),'card overflow at '+width);
  }
+ const preview=page.locator('#officialGames .db-game-preview').first();
+ await preview.locator('summary').click();await preview.locator('.db-preview-board .square').nth(63).waitFor();
+ assert.match(await preview.locator('p').textContent(),/2\/2/);
+ await preview.getByRole('button',{name:'Início',exact:true}).click();assert.match(await preview.locator('p').textContent(),/Posição inicial/);
+ await preview.getByRole('button',{name:'Próximo',exact:true}).click();assert.match(await preview.locator('p').textContent(),/1\/2/);
+ await preview.getByRole('button',{name:'Final',exact:true}).click();assert.match(await preview.locator('p').textContent(),/2\/2/);
+ await preview.getByRole('button',{name:'Analisar esta posição',exact:true}).click();await page.locator('#page-review').waitFor();assert.equal(await page.locator('#reviewPly').textContent(),'2 / 2');
+ const report=await page.evaluate(()=>{
+  const p=C.parse('4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1'),line={type:'cp',score:10,depth:18,pv:['b2d3']},alt={...line,pv:['e1f1']};
+  const ui=Training.coachSections(C,p,{line,lines:[line,alt],detailed:true});
+  const details=ui.querySelector('.coach-counterplay');return {text:details?.textContent,open:details?.open};
+ });assert(report.open);assert.match(report.text,/Conter um peão passado/);assert.match(report.text,/Nd3/);
  assert.deepEqual(errors,[]);
  console.log('Library result filters, cards, selection and desktop/mobile widths OK');
 }finally{if(browser)await browser.close();if(proc)proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1;});

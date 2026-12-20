@@ -2722,6 +2722,7 @@ def library_search_indexes(c):
     c.execute('CREATE INDEX IF NOT EXISTS games_folder_date ON games(folder,date DESC,id DESC)')
     c.execute('CREATE INDEX IF NOT EXISTS games_white_date ON games(white,date)')
     c.execute('CREATE INDEX IF NOT EXISTS games_black_date ON games(black,date)')
+    c.execute('CREATE INDEX IF NOT EXISTS games_result_date ON games(result,date DESC,id DESC)')
     library_source_index(c)
 
 def catalogue_pending(c,target,check_gaps):
