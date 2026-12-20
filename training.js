@@ -571,10 +571,30 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const own=C.side(p.b[i]);if(!own||p.b[i].toLowerCase()!=='p')return false;
   return !p.b.some((x,j)=>validSquare(j)&&x===(own===1?'p':'P')&&Math.abs((i&7)-(j&7))<=1&&((i>>4)-(j>>4))*own>0);
  }
+ // A quiet interposition on a pawn-free file, shielding an allied major
+ // piece from a directly opposing rook. Legal recapture is verified, not guessed.
+ function fileInterference(C,pos,step){
+  if(!step||captureText(step)||step.move[2]||C.checked(pos)||C.checked(step.next)||!['n','b'].includes(step.piece.toLowerCase()))return null;
+  const q=step.next,side=pos.t,[from,to]=step.move,file=to&7;
+  if(pos.b.some((x,i)=>validSquare(i)&&(i&7)===file&&x.toLowerCase()==='p'))return null;
+  for(const direction of [-16,16]){
+   const nearest=(direction)=>{for(let i=to+direction;validSquare(i);i+=direction)if(q.b[i]!=='.')return i;return -1};
+   const enemy=nearest(direction),own=nearest(-direction);
+   if(enemy<0||own<0||q.b[enemy] !== (side===1?'r':'R')||!['r','q'].includes(q.b[own].toLowerCase())||C.side(q.b[own])!==side)continue;
+   if(!attackSquares(C,pos,enemy).includes(own))continue; // open ray before the move
+   const capture=C.legal(q).find(m=>m[0]===enemy&&m[1]===to);
+   let defense='',counter=null;
+   if(capture){const after=C.apply(q,capture),reply=C.legal(after).find(m=>m[0]===own&&m[1]===to);if(!reply)continue;counter=C.key(reply);defense=' Se '+C.san(q,capture)+', é possível responder '+C.san(after,reply)+', trocando o bloqueador por uma torre; a sequência ainda precisa ser calculada.'}
+   else defense=' A torre adversária não pode capturar legalmente a peça bloqueadora neste momento.';
+   return {kind:'fileInterference',text:'Com '+step.san+', '+pieceArticle(step.piece.toLowerCase())+' '+names[step.piece.toLowerCase()]+' em '+step.to+' interrompe a linha direta entre a torre adversária de '+C.sq(enemy)+' e '+pieceArticle(q.b[own].toLowerCase())+' '+names[q.b[own].toLowerCase()]+' de '+C.sq(own)+'. Isso oferece proteção para reorganizar as peças na coluna '+step.to[0]+'.'+defense,squares:[step.from,step.to,C.sq(enemy),C.sq(own)],blocker:step.to,enemy:C.sq(enemy),own:C.sq(own),capture:capture?C.key(capture):null,counter};
+  }
+  return null;
+ }
  function strategicMoveFacts(C,pos,step){
   if(!step||C.checked(pos)||C.checked(step.next))return [];
   const q=step.next,side=pos.t,[from,to]=step.move,piece=step.piece.toLowerCase(),out=[];
   const add=(kind,text,squares)=>out.push({kind,text,squares:[...new Set(squares)]});
+  const interference=fileInterference(C,pos,step);if(interference)out.push(interference);
   // A passed pawn remains on the board and a non-pawn occupies its immediate advance square.
   if(piece!=='p'&&!step.move[2]){
    const i=to-16*side;
@@ -700,6 +720,17 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    const blocker=tokens.get(to);
    if(n>=4&&validSquare(enemy)&&first.next.b[enemy]===pawn&&passedPawn(C,first.next,enemy)&&blocker?.origin===from&&blocker.moves.length===1&&boards.slice(1,n+1).every(p=>p.b[to]===first.piece&&p.b[enemy]===pawn&&passedPawn(C,p,enemy))){
     add('persistentBlockade','Manter o bloqueio','O bloqueio em '+first.to+' não é apenas imediato: o peão passado de '+C.sq(enemy)+' continua sem avanço direto até '+steps[n-1].san+', na variante de '+n+' meios-lances. Se o adversário mudar a resposta, reavalie o bloqueio.',[first.from,first.to,C.sq(enemy)],{blocker:first.to,pawn:C.sq(enemy),plies:n});
+   }
+  }
+  const shield=fileInterference(C,pos,first);
+  if(shield&&n>=6){
+   const file=C.idx(shield.blocker)&7,blocker=C.idx(shield.blocker),ownR=side===1?'R':'r',rooks=b=>b.b.map((x,i)=>x===ownR&&(i&7)===file?i:-1).filter(i=>i>=0);
+   const atEnd=rooks(final),startR=rooks(pos);
+   if(atEnd.length>=2&&startR.length===1&&boards.slice(1,n+1).every(b=>b.b[blocker]===first.piece)&&!final.b.some((x,i)=>validSquare(i)&&(i&7)===file&&x.toLowerCase()==='p')){
+    const original=atEnd.some(i=>tokens.get(i)?.origin===startR[0]);
+    const entries=atEnd.map(i=>tokens.get(i)).filter(t=>t?.piece==='r'&&t.origin!==startR[0]).flatMap(t=>t.moves).filter(m=>m.index>=2&&(m.to&7)===file&&(m.from&7)!==file&&boards.slice(m.index+1,n+1).every(b=>rooks(b).length>=2));
+    const entry=original&&entries.length?steps[entries[0].index]:null;
+    if(entry)add('reinforceFile','Preparar a concentração das torres',first.san+' mantém a peça bloqueadora em '+shield.blocker+' enquanto '+entry.san+' reúne as torres em '+joinIdeas(atEnd.map(C.sq))+'. A coluna '+shield.blocker[0]+' fica reforçada pelas peças próprias. O plano é observado nessa continuação; outros recursos adversários podem alterá-lo.',[shield.blocker,...atEnd.map(C.sq)],{plies:n,blocker:shield.blocker,rooks:atEnd.map(C.sq),entry:entry.uci});
    }
   }
   facts.push(...candidates.slice(0,1));
@@ -922,7 +953,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(idea.best){const variation=make('div','','coach-variation');variation.append(make('small','Continuação sugerida'),make('span',idea.best));best.append(variation)}
   const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));if(highlight&&fact.squares?.length){const b=make('button','Destacar no tabuleiro','coach-highlight');b.type='button';b.setAttribute('aria-label','Destacar '+fact.label+' no tabuleiro');b.setAttribute('aria-pressed','false');b.onclick=()=>{const active=b.getAttribute('aria-pressed')==='true';for(const x of root.querySelectorAll('.coach-highlight')){x.setAttribute('aria-pressed','false');x.textContent='Destacar no tabuleiro'}highlight(active?[]:fact.squares);b.setAttribute('aria-pressed',String(!active));if(!active)b.textContent='Limpar destaque'};item.append(b)}parent.append(item)};
   const strategy=strategyReport(C,pos,line,lines);
-  if(strategy.length){const details=make('details','','review-coach-details coach-strategy');details.open=detailed;details.append(make('summary','Plano estratégico e profilaxia'));for(const fact of strategy){const label=({denial:'Prevenir o contrajogo',contested:'Contestar a manobra',restriction:'Restringir uma peça',blockade:'Bloquear um peão passado',outpost:'Ocupar um posto avançado',file:'Pressionar uma fraqueza',activity:'Melhorar a atividade'})[fact.kind];appendFact(details,{label,text:fact.text,squares:fact.squares})}details.append(make('small','Efeitos observados em lances legais. A intenção do jogador e a vantagem de longo prazo não podem ser inferidas com certeza.','muted'));best.append(details)}
+  if(strategy.length){const details=make('details','','review-coach-details coach-strategy');details.open=detailed;details.append(make('summary','Plano estratégico e profilaxia'));for(const fact of strategy){const label=({denial:'Prevenir o contrajogo',contested:'Contestar a manobra',restriction:'Restringir uma peça',blockade:'Bloquear um peão passado',outpost:'Ocupar um posto avançado',file:'Pressionar uma fraqueza',activity:'Melhorar a atividade',fileInterference:'Interromper a coluna adversária'})[fact.kind];appendFact(details,{label,text:fact.text,squares:fact.squares})}details.append(make('small','Efeitos observados em lances legais. A intenção do jogador e a vantagem de longo prazo não podem ser inferidas com certeza.','muted'));best.append(details)}
   const plan=planReport(C,pos,line);
   if(plan.length){const details=make('details','','review-coach-details coach-plan');details.open=detailed;details.append(make('summary','Como o plano se desenvolve'),make('p',walk(C,pos,line.pv,10).san,'coach-variation'));for(const fact of plan)appendFact(details,fact);details.append(make('small','Os efeitos são observados na variante exibida, não em todas as respostas possíveis.','muted'));best.append(details)}
   const overview=T.positionOverview(C,pos),position=section('position','Diagnóstico da posição');

@@ -271,6 +271,29 @@ console.log(JSON.stringify(cases.map(([fen,pv])=>T.planReport(C,C.parse(fen),{ty
                 assert fact['initial']-fact['last']>=2
     print(json.dumps({'plan_cases':len(fixtures),'verified_facts':count,'scope':'Independent geometric and legal evidence, not human grandmaster annotation'}))
 
+def audit_karpov_reference():
+    # Human reference: Karpov's annotation describes the bishop shielding the
+    # assembly of pieces on the queenside. Compare that motif, not engine rank.
+    # https://dgriffinchess.wordpress.com/wp-content/uploads/2021/09/karpov-unzicker-21st-olympiad-nice-1974.pdf
+    fen='r1rq1bk1/1n1b1p1p/3p1np1/1p1Pp3/1Pp1P3/2P1BNNP/R2Q1PP1/1B2R1K1 w - - 0 24'
+    pv=['e3a7','f6e8','b1c2','e8c7','e1a1','d8e7','c2b1','d7e8','g3e2','b7d8']
+    p=chess.Board(fen);assert p.is_valid()
+    q=p.copy();boards=[q.copy()]
+    for u in pv:
+        m=chess.Move.from_uci(u);assert m in q.legal_moves
+        q.push(m);boards.append(q.copy())
+    assert chess.A2 in p.attacks(chess.A8)
+    assert chess.A2 not in boards[1].attacks(chess.A8)
+    assert chess.A7 in boards[1].attacks(chess.A8)
+    q=boards[1].copy();q.push_uci('a8a7');assert chess.Move.from_uci('a2a7') in q.legal_moves
+    assert boards[-1].piece_at(chess.A1)==chess.Piece(chess.ROOK,chess.WHITE)
+    assert boards[-1].piece_at(chess.A2)==chess.Piece(chess.ROOK,chess.WHITE)
+    script="""const C=require('./chess.js'),T=require('./training.js'),[fen,pv]=JSON.parse(require('node:fs').readFileSync(0,'utf8'));const p=C.parse(fen),l={type:'cp',score:0,depth:18,pv};console.log(JSON.stringify([T.strategyReport(C,p,l),T.planReport(C,p,l)]));"""
+    facts,plans=json.loads(subprocess.check_output(['node','-e',script],cwd=ROOT,input=json.dumps([fen,pv]),text=True))
+    assert any(f['kind']=='fileInterference' and f['counter']=='a2a7' for f in facts)
+    assert any(f['kind']=='reinforceFile' and set(f['rooks'])=={'a1','a2'} for f in plans)
+    print('Karpov–Unzicker 1974: annotated strategic motif, legal response and rook doubling corroborated; fixture score not engine evidence.')
+
 if __name__=='__main__':
     if sys.platform=='win32':engine.install_windows()
     try:
@@ -279,4 +302,5 @@ if __name__=='__main__':
         audit_generated_positions()
         audit_classic_strategy()
         audit_plan_evidence()
+        audit_karpov_reference()
     finally:engine.close_session()

@@ -2,6 +2,11 @@
 
 Aplicativo local de treino, análise e pesquisa de partidas de xadrez. Para atualizar, abra **Configurações → Atualizações → Buscar atualização**. Consulte a [última distribuição disponível](https://github.com/Galileu42/caissa/releases/latest). As bases de partidas e o Stockfish são componentes separados.
 
+## Versão 1.50.25
+
+- **Profilaxia em colunas abertas:** identifica uma interposição que interrompe a linha direta de uma torre inimiga, verifica captura e recaptura legais e acompanha a concentração posterior de torres na mesma coluna.
+- Caso histórico verificado: Karpov–Unzicker, Nice 1974, 24.Ba7 e 26.Rea1, comparado à [anotação de Karpov, traduzida por Douglas Griffin](https://dgriffinchess.wordpress.com/wp-content/uploads/2021/09/karpov-unzicker-21st-olympiad-nice-1974.pdf). A referência verifica o motivo estratégico específico, não a força geral do explicador nem uma recomendação independente do Stockfish. Testes invertidos e negativos.
+
 ## Versão 1.50.24
 
 - **Planos em sequência:** identifica manobras da mesma peça, bloqueios que persistem após respostas adversárias, rupturas com alvos concretos e possíveis compensações posicionais. Usa até 10 meios-lances legais da variante, sem presumir intenção, causalidade da avaliação ou previsão de longo prazo.
