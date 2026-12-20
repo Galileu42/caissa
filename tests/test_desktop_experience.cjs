@@ -142,6 +142,14 @@ let browser;
  assert.match(await plan.textContent(),/Bloquear um peão passado/);
  await plan.locator('.coach-highlight').first().click();
  assert(await page.locator('#reviewBoard [aria-label="d3"].coach-square').count());
+ // Multi-move plan can be expanded without mixing up the current recommendation.
+ await page.evaluate(()=>{const p=C.parse('4k3/7p/8/8/8/8/8/N3K3 w - - 0 1');reviewGame={positions:[p],moves:[],tags:{}};reviewIndex=0;reviewVariation=null;reviewFlipped=false;reviewRows=[];reviewScores=[{lines:[{type:'cp',score:20,depth:18,pv:['a1b3','h7h6','b3c5','h6h5']}]}];renderGameReview()});
+ const longPlan=page.locator('#reviewCoach .coach-plan');await longPlan.locator('summary').click();
+ assert.match(await longPlan.textContent(),/Nb3 → Nc5/);await page.evaluate(()=>renderGameReview());assert(await longPlan.evaluate(x=>x.open),'plan remains open on same position refresh');assert.match(await longPlan.textContent(),/2 para 8 casas/);
+ assert.equal(await page.locator('#reviewCoach .coach-best .coach-move').textContent(),'1. Nb3');
+ await page.setViewportSize({width:390,height:844});assert(await longPlan.evaluate(x=>x.scrollWidth<=x.clientWidth+1));
+ await longPlan.locator('.coach-highlight').click();assert(await page.locator('#reviewBoard [aria-label="a1"].coach-square').count());
+
 
  assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis and on-board promotion for both colors passed.');
  }finally{if(browser)await browser.close();proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

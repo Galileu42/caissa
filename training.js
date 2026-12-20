@@ -624,7 +624,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const intent=describeReply(C,a.next,reply);
   if(intent&&reply){
    const m=legalB.find(x=>C.key(x)===reply.uci);
-   if(!m)add('denial','Depois de '+a.san+', as '+sideName(-pos.t)+' podem jogar '+reply.san+' ('+intent+'). '+b.san+' impede essa resposta específica: o movimento de '+reply.from+' para '+reply.to+' deixa de ser legal. O adversário ainda pode ter outros recursos.',[a.from,a.to,b.from,b.to,reply.from,reply.to],{reply:reply.uci});
+   if(!m)add('denial','Depois de '+a.san+', as '+sideName(-pos.t)+' podem jogar '+reply.san+' — '+intent+'. '+b.san+' impede essa resposta específica, pois '+reply.san+' deixa de ser legal. Ainda assim, o adversário pode ter outros recursos.',[a.from,a.to,b.from,b.to,reply.from,reply.to],{reply:reply.uci});
    else if(a.next.b[reply.move[0]]===b.next.b[m[0]]&&a.next.b[reply.move[1]]===b.next.b[m[1]]&&m[3]===reply.move[3]){
     const x=reply.next,y=C.apply(b.next,m),captures=(p)=>C.legal(p).filter(z=>z[1]===m[1]&&C.side(p.b[z[1]])===-p.t);
     const old=captures(x),now=captures(y);
@@ -655,6 +655,64 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   }
   const unique=prevent.filter((f,i)=>prevent.findIndex(x=>x.kind===f.kind&&(x.reply||x.piece)===(f.reply||f.piece))===i);
   return [...unique.sort((a,b)=>(a.kind==='restriction')-(b.kind==='restriction')).slice(0,2),...facts].slice(0,4);
+ }
+ // A plan is evidence across a verified principal variation, never a prediction
+ // of what the opponent must play. Use positions after complete moves (same turn).
+ function planReport(C,pos,line){
+  if(!line||line.type!=='cp'||!Number.isFinite(line.score)||C.checked(pos))return [];
+  const path=walk(C,pos,line.pv,10),steps=path.steps,side=pos.t;
+  if(steps.length<2)return [];
+  const boards=[pos,...steps.map(s=>s.next)],n=steps.length-steps.length%2;
+  const final=boards[n],facts=[],name=(piece)=>pieceArticle(piece)+' '+names[piece];
+  const add=(kind,label,text,squares,extra={})=>facts.push({kind,label,text,squares:[...new Set(squares)],...extra});
+  const reach=(p,i)=>attackSquares(C,p,i).filter(j=>C.side(p.b[j])!==side).length;
+  // Track identities even when two pieces of the same type exchange squares.
+  const tokens=new Map();for(let i=0;i<128;i++)if(validSquare(i)&&C.side(pos.b[i])===side)tokens.set(i,{origin:i,piece:pos.b[i].toLowerCase(),moves:[]});
+  const candidates=[];
+  for(let i=0;i<n;i++){
+   const s=steps[i],[from,to]=s.move,board=boards[i];
+   tokens.delete(to); // an enemy move may capture a tracked piece
+   if(s.side!==side){if(s.move[3]==='ep')tokens.delete(to+16*s.side);continue}
+   const token=tokens.get(from);tokens.delete(from);
+   if(s.move[3]==='castle'){
+    const rf=(from&0x70)+(to>from?7:0),rt=to>from?to-1:to+1;
+    const rook=tokens.get(rf);tokens.delete(rf);if(rook){rook.castled=true;tokens.set(rt,rook)}
+   }
+   if(token){token.moves.push({index:i,from,to,san:s.san,quiet:!captureText(s)&&!C.checked(board)&&!C.checked(s.next)&&!s.move[2]&&s.move[3]!=='castle'});tokens.set(to,token)}
+   if(s.piece.toLowerCase()!=='p'||captureText(s)||s.move[2]||C.checked(board)||C.checked(s.next))continue;
+   const old=new Set(attackSquares(C,board,from)),targets=attackSquares(C,s.next,to).filter(j=>s.next.b[j]===(side===1?'p':'P')&&!old.has(j));
+   if(targets.length){const j=targets[0],pawn=C.sq(j);candidates.push({kind:'break',index:i,label:'Ruptura de peões',text:s.san+' cria uma nova tensão com o peão de '+pawn+'. A troca pode modificar a estrutura e abrir linhas; examine a resposta '+steps[i+1].san+' antes de decidir.',squares:[s.from,s.to,pawn],move:s.uci,target:pawn})}
+  }
+  // At least two quiet moves by the same minor piece or rook and a genuinely
+  // improved endpoint after the opponent has replied. No forced tactical line.
+  for(const [i,t] of tokens){
+   if(t.castled||!['n','b','r'].includes(t.piece)||t.moves.length<2||t.moves.some(m=>!m.quiet)||i===t.origin||C.checked(final))continue;
+   const a=reach(pos,t.origin),b=reach(final,i);
+   if(b-a<3||a>4)continue;
+   const sequence=t.moves.map(m=>m.san).join(' → '),start=C.sq(t.origin),end=C.sq(i);
+   add('maneuver','Manobra para melhorar uma peça','Na variante, '+name(t.piece)+' sai de '+start+' e chega a '+end+' através de '+sequence+'. Depois da resposta adversária, seu alcance geométrico cresce de '+a+' para '+b+' casas. Essa é uma forma concreta de melhorar a peça, não uma promessa de que a manobra será possível em outras linhas.',[start,...t.moves.map(m=>C.sq(m.to))],{sequence:t.moves.map(m=>steps[m.index].uci),origin:start,endpoint:end,before:a,after:b,plies:n});
+  }
+  // Compare an observed structural effect after the first move, reply, and
+  // endpoint. Require the same pawn and blocking piece to stay on the squares.
+  const first=steps[0];
+  if(!C.checked(first.next)&&first.piece.toLowerCase()!=='p'&&!first.move[2]&&!captureText(first)){
+   const [from,to]=first.move,enemy=to-16*side,pawn=side===1?'p':'P';
+   const blocker=tokens.get(to);
+   if(n>=4&&validSquare(enemy)&&first.next.b[enemy]===pawn&&passedPawn(C,first.next,enemy)&&blocker?.origin===from&&blocker.moves.length===1&&boards.slice(1,n+1).every(p=>p.b[to]===first.piece&&p.b[enemy]===pawn&&passedPawn(C,p,enemy))){
+    add('persistentBlockade','Manter o bloqueio','O bloqueio em '+first.to+' não é apenas imediato: o peão passado de '+C.sq(enemy)+' continua sem avanço direto até '+steps[n-1].san+', na variante de '+n+' meios-lances. Se o adversário mudar a resposta, reavalie o bloqueio.',[first.from,first.to,C.sq(enemy)],{blocker:first.to,pawn:C.sq(enemy),plies:n});
+   }
+  }
+  facts.push(...candidates.slice(0,1));
+  // Evaluation is for the root, not independently recomputed at the endpoint.
+  const initial=material(C,pos,side),last=material(C,final,side);
+  if(n>=4&&initial-last>=2&&line.depth>=14&&line.score>=-30&&C.legal(final).length){
+   const a=positionalProfile(C,pos,side),b=positionalProfile(C,final,side),enemyBefore=positionalProfile(C,pos,-side),enemyAfter=positionalProfile(C,final,-side),indicators=[];
+   if(b.outposts.length>a.outposts.length)indicators.push('mais postos avançados potenciais');
+   if(enemyAfter.kingPressure>=enemyBefore.kingPressure+2)indicators.push('mais casas atacadas ao redor do rei adversário');
+   if(b.kingPressure+2<=a.kingPressure)indicators.push('menos casas atacadas ao redor do próprio rei');
+   if(indicators.length)add('compensation','Possíveis compensações','A variante termina com '+(initial-last)+' pontos de material a menos para as '+sideName(side)+', mas a avaliação inicial não indica perda decisiva. Na posição final há '+joinIdeas(indicators)+'. Esses são fatores para investigar; o valor da posição final não foi calculado separadamente.',[],{plies:n,initial,last,indicators});
+  }
+  return facts.slice(0,4);
  }
  // Compare legal replies after two moves from the same starting position.
  function candidateRestriction(C,pos,a,b){
@@ -728,7 +786,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    if(structural.length)structure.push(name+' têm '+joinIdeas(structural)+'.');
    const profile=positionalProfile(C,pos,color),home=color===1?7:0;
    const undeveloped=sides[color].filter(x=>['n','b'].includes(x.piece)&&(x.i>>4)===home);
-   if(phase==='Abertura'&&undeveloped.length)pieces.push(name+' ainda têm '+joinIdeas(undeveloped.map(x=>names[x.piece]+' em '+x.square))+' na primeira fileira.');
+   if(phase==='Abertura'&&undeveloped.length)pieces.push(name+' ainda têm '+undeveloped.length+' '+(undeveloped.length===1?'peça menor':'peças menores')+' na primeira fileira ('+joinIdeas(undeveloped.map(x=>x.square))+').');
    pieceSquares.push(...profile.outposts);if(phase==='Abertura')pieceSquares.push(...undeveloped.map(x=>x.square));
    if(profile.outposts.length)pieces.push(name+' têm peças em postos avançados potenciais: '+joinIdeas(profile.outposts)+'.');
    const rooks=sides[color].filter(x=>x.piece==='r'&&!ownP.some(y=>(y.i&7)===(x.i&7))).map(x=>x.square+' ('+(oppP.some(y=>(y.i&7)===(x.i&7))?'semiaberta':'aberta')+')');
@@ -816,6 +874,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   }
   result.message=played+' '+reason+comparison+(bad?evaluation:'');
   facts.push(...plan.map(x=>x.text),...prevention.map(x=>x.text));
+  if(different)for(const f of planReport(C,pos,before))facts.push('Na alternativa: '+f.text);
   facts.push(...continuationFacts(C,pos,actual,best));
   if(best.steps[0]?.uci!==uci)facts.push(...strategicContrast(C,pos,actual,best));
   if(C.checked(next))facts.push('Dá xeque: o adversário precisa responder.');
@@ -864,6 +923,8 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   const appendFact=(parent,fact)=>{const item=make('div','','coach-position-fact');item.append(make('strong',fact.label),make('p',fact.text));if(highlight&&fact.squares?.length){const b=make('button','Destacar no tabuleiro','coach-highlight');b.type='button';b.setAttribute('aria-label','Destacar '+fact.label+' no tabuleiro');b.setAttribute('aria-pressed','false');b.onclick=()=>{const active=b.getAttribute('aria-pressed')==='true';for(const x of root.querySelectorAll('.coach-highlight')){x.setAttribute('aria-pressed','false');x.textContent='Destacar no tabuleiro'}highlight(active?[]:fact.squares);b.setAttribute('aria-pressed',String(!active));if(!active)b.textContent='Limpar destaque'};item.append(b)}parent.append(item)};
   const strategy=strategyReport(C,pos,line,lines);
   if(strategy.length){const details=make('details','','review-coach-details coach-strategy');details.open=detailed;details.append(make('summary','Plano estratégico e profilaxia'));for(const fact of strategy){const label=({denial:'Prevenir o contrajogo',contested:'Contestar a manobra',restriction:'Restringir uma peça',blockade:'Bloquear um peão passado',outpost:'Ocupar um posto avançado',file:'Pressionar uma fraqueza',activity:'Melhorar a atividade'})[fact.kind];appendFact(details,{label,text:fact.text,squares:fact.squares})}details.append(make('small','Efeitos observados em lances legais. A intenção do jogador e a vantagem de longo prazo não podem ser inferidas com certeza.','muted'));best.append(details)}
+  const plan=planReport(C,pos,line);
+  if(plan.length){const details=make('details','','review-coach-details coach-plan');details.open=detailed;details.append(make('summary','Como o plano se desenvolve'),make('p',walk(C,pos,line.pv,10).san,'coach-variation'));for(const fact of plan)appendFact(details,fact);details.append(make('small','Os efeitos são observados na variante exibida, não em todas as respostas possíveis.','muted'));best.append(details)}
   const overview=T.positionOverview(C,pos),position=section('position','Diagnóstico da posição');
   identity(position,legal.length?pos.t:null,'',overview.phase);
   position.append(make('p',overview.summary,'coach-position-summary'));
@@ -875,15 +936,21 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
 
   return root;
  };
+ // Preserve disclosures and keyboard focus across live refreshes of the same position.
+ T.coachDisclosureState=function(root,previous=null){
+  const key=d=>(d.closest('[data-coach-section]')?.dataset.coachSection||'panel')+'|'+d.className;
+  if(!previous)return new Map([...root.querySelectorAll('details')].map(d=>[key(d),{open:d.open,focused:d.querySelector('summary')===document.activeElement}]));
+  for(const d of root.querySelectorAll('details')){const state=previous.get(key(d));if(!state)continue;d.open=state.open;if(state.focused)d.querySelector('summary')?.focus({preventScroll:true})}
+ };
  T.detailedCoach=(mode,rating)=>mode==='deep'||(mode==='auto'&&Number(rating)>=1600);
- T.strategyReport=strategyReport;T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
+ T.strategyReport=strategyReport;T.planReport=planReport;T.candidateReport=candidateReport;T.positionCoach=positionCoach;T.positionOverview=positionOverview;T.moveCoach=moveCoach;T.positionalIdeas=positionalIdeas;T.positionalProfile=positionalProfile;T.strategicContrast=strategicContrast;T.tacticalPressure=tacticalPressure;
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
  const boardPanel=document.querySelector('.review-side')||document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
  const card=document.createElement('section');card.id='reviewCoach';card.className='review-coach';card.setAttribute('aria-label','Treinador de revisão');boardPanel.prepend(card);
  const make=(tag,str,cls)=>{const n=document.createElement(tag);n.textContent=str;if(cls)n.className=cls;return n};
- let detailOpen=false,positionOpen=false,signature='',liveEvidence=null;const liveEvidenceCache=new WeakMap();
+ let signature='',liveEvidence=null;const liveEvidenceCache=new WeakMap();
  function explore(start,line){
   if(reviewBusy||!line?.pv?.length)return;
   let p=start,positions=[p],moves=[];
@@ -916,7 +983,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   if(move&&!r){d={...d,headline:C.san(prev,move)+' · sem classificação'};}
   
   const key=C.fen(p)+'|'+(prev?C.fen(prev):'')+'|'+(v?'variation':'game');
-  if(key!==signature){detailOpen=false;positionOpen=false;signature=key}
+  const disclosures=key===signature&&!evidence?.resetDisclosures?reviewModel.coachDisclosureState(card):null;signature=key;
   card.replaceChildren();card.dataset.kind=d.kind||'position';
   const header=make('div','','review-coach-head'),avatar=make('span','♞','review-coach-avatar');
   avatar.setAttribute('aria-hidden','true');
@@ -931,18 +998,17 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   for(const [value,label] of [['auto','Automática (rating tático)'],['simple','Explicação simples'],['deep','Explicação detalhada']]){const o=make('option',label);o.value=value;level.append(o)}
   level.value=['simple','deep','auto'].includes(stats.preferences?.coachDetail)?stats.preferences.coachDetail:'auto';
   const detailed=reviewModel.detailedCoach(level.value,stats.rating);
-  level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();detailOpen=level.value==='deep';renderCoach()};
+  level.onchange=()=>{stats.preferences=stats.preferences||{};stats.preferences.coachDetail=level.value;save();renderCoach({resetDisclosures:true})};
   const board=$('reviewBoard');const mark=squares=>{for(const cell of board.querySelectorAll('.square'))cell.classList.toggle('coach-square',squares.includes(cell.getAttribute('aria-label').slice(0,2)))};mark([]);
   const lines=(liveEvidence?.pos===p?liveEvidence.lines:null)||(v?meta.scores.get(C.fen(p))?.lines:reviewScores[i]?.lines)||[];
   const sections=reviewModel.coachSections(C,p,{last,line,lines,detailed,highlight:mark});const levelLabel=make('label','Nível de detalhe','coach-detail-label');levelLabel.append(level);card.append(levelLabel,sections);
-  const positionDetails=sections.querySelector('.coach-position-details');if(positionDetails){positionDetails.open=positionOpen||detailed;positionDetails.ontoggle=()=>{if(positionDetails.isConnected)positionOpen=positionDetails.open}};
   const previousSection=sections.querySelector('.coach-last'),nextSection=sections.querySelector('.coach-best');
   function action(label,fn,target=nextSection){const b=make('button',label,'coach-action');b.type='button';b.disabled=reviewBusy;b.onclick=fn;target.insertBefore(b,target.querySelector(':scope > details'))}
   if(prev&&d.bestUci&&d.bestUci!==C.key(move))action('Comparar com a alternativa ao lance jogado',()=>explore(prev,prior),previousSection);
   if(line&&reviewModel.positionCoach(C,p,line).best)action('Explorar a continuação sugerida',()=>explore(p,line));
   if(!line&&!r&&C.legal(p).length)action('Analisar agora',()=>$('reviewRun').click());
   if(v)action('Voltar à partida',()=>{reviewVariation=null;reviewArrowOverride=null;renderGameReview()},card);
-  if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailOpen;details.ontoggle=()=>{if(details.isConnected)detailOpen=details.open};
+  if(d.facts?.length||d.best||d.reply){const details=make('details','','review-coach-details');details.open=detailed;
    details.append(make('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));
    for(const fact of (d.facts||[]).slice(0,detailed?18:6))details.append(make('p',fact));
    if(d.best)details.append(make('p','Melhor linha: '+d.best));
@@ -950,6 +1016,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    details.append(make('small','Explicações baseadas nas posições e variantes calculadas. O modo automático usa rating tático local, não Elo FIDE; indicadores estratégicos não são provas.'));
    (last?previousSection:nextSection).append(details);
   }
+  if(disclosures)reviewModel.coachDisclosureState(card,disclosures);
  }
  window.caissaRefreshReviewCoach=renderCoach;
  const previous=renderGameReview;renderGameReview=function(...args){const result=previous.apply(this,args);renderCoach();return result};
@@ -1389,14 +1456,14 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
    const id=h?.puzzle?.id,t=Date.parse(h?.time);if(!id||seen.has(id)||h.rated===false||!Number.isFinite(t)||t>now||t<now-90*86400000)continue;
    seen.add(id);records.push(h);if(records.length>=1000)break;
   }
-  const skills=groups.map(([name,tags])=>{const matched=records.filter(h=>String(h.puzzle.themes||'').split(/\s+/).some(t=>tags.includes(t))),ok=matched.filter(h=>h.ok).length,n=matched.length;return {name,n,ok,accuracy:n>=5?Math.round(100*ok/n):null,priority:n>=5?(n-ok+2)/(n+4):null,tags}});
+  const skills=groups.map(([name,tags])=>{const matched=records.filter(h=>String(h.puzzle.themes||'').split(/\s+/).some(t=>tags.includes(t))),ok=matched.filter(h=>h.ok).length,n=matched.length;const weaknesses=tags.map(tag=>{const sample=matched.filter(h=>String(h.puzzle.themes||'').split(/\s+/).includes(tag)),n=sample.length,ok=sample.filter(h=>h.ok).length;return {tag,n,ok,priority:(n-ok+2)/(n+4)}}).filter(x=>x.n>=5&&x.ok/x.n<.8).sort((a,b)=>b.priority-a.priority||b.n-a.n).slice(0,3);return {name,n,ok,accuracy:n>=5?Math.round(100*ok/n):null,priority:n>=5?(n-ok+2)/(n+4):null,tags,weaknesses}});
   const ranked=skills.filter(x=>x.priority!==null).sort((a,b)=>b.priority-a.priority||b.n-a.n);
   const budget=Math.max(15,Math.min(180,Math.round((Number(minutes)||60)/5)*5)),first=ranked[0],second=ranked[1],a=Math.max(5,Math.floor(budget*.5/5)*5),b=Math.max(5,Math.floor(budget*.3/5)*5);
   const last=new Map();
   for(const h of chronological)last.set(h.puzzle.id,h.ok);
   const errors=[...last.values()].some(ok=>ok===false);
-  const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.tags||[],action:first?'theme':'mixed'},
-   {name:second?.name||(errors?'Revisão de erros':'Prática de finais'),minutes:b,tags:second?.tags||[],action:second?'theme':errors?'errors':'endgame'},
+  const plan=[{name:first?.name||'Treino misto',minutes:a,tags:first?.weaknesses?.length?first.weaknesses.map(x=>x.tag):first?.tags||[],reason:first?.weaknesses||[],action:first?'theme':'mixed'},
+   {name:second?.name||(errors?'Revisão de erros':'Prática de finais'),minutes:b,tags:second?.weaknesses?.length?second.weaknesses.map(x=>x.tag):second?.tags||[],reason:second?.weaknesses||[],action:second?'theme':errors?'errors':'endgame'},
    {name:'Revisão de partidas',minutes:budget-a-b,tags:[],action:'review'}].filter(x=>x.minutes>0);
   return {skills,plan,distinct:records.length,budget};
  };
@@ -1437,7 +1504,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
   section.append(el('summary','Diagnóstico por habilidade e plano de '+plan.budget+' min'),el('p',plan.distinct+' exercícios distintos nos últimos 90 dias. A partir de 5 tentativas por habilidade, o plano prioriza os temas com mais dificuldades. O rating tático é interno ao Caissa.','muted'));
   for(const x of plan.skills){const line=el('p',x.name+' · '+(x.accuracy===null?'amostra insuficiente':x.accuracy+'%')+' · '+x.n+' exercícios');section.append(line)}
   for(const task of plan.plan){
-   const row=el('div','','tools');row.append(el('strong',task.minutes+' min · '+task.name));
+   const row=el('div','','tools');row.append(el('strong',task.minutes+' min · '+task.name));if(task.reason?.length)row.append(el('small',task.reason.map(x=>themeName(x.tag)+': '+x.ok+'/'+x.n+' acertos').join(' · '),'muted'));
    const b=el('button',({mixed:'Iniciar treino misto',errors:'Rever erros',endgame:'Treinar finais',review:'Abrir análise',theme:'Treinar'})[task.action]);
    b.type='button';b.dataset.planAction=task.action;
    b.onclick=()=>{
