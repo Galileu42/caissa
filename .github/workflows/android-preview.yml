@@ -38,6 +38,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/caissa-ui" --no-save --no-package-lock playwright@1.62.1 @sparticuz/chromium@158.0.1
           chromium_path=$(node --input-type=module -e 'const {default:c}=await import("file://"+process.argv[1]);console.log(await c.executablePath())' "$RUNNER_TEMP/caissa-ui/node_modules/@sparticuz/chromium/build/index.js")
           NODE_PATH="$RUNNER_TEMP/caissa-ui/node_modules" CAISSA_CHROMIUM="$chromium_path" node android/tests/test_navigation.cjs
+          NODE_PATH="$RUNNER_TEMP/caissa-ui/node_modules" CAISSA_CHROMIUM="$chromium_path" node tests/test_library_results.cjs
       - name: Prepare Android SDK and pinned Stockfish
         run: |
           sdkmanager 'platforms;android-35' 'build-tools;35.0.0'

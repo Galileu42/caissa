@@ -1,3 +1,4 @@
+from contextlib import closing
 import importlib.util
 import sqlite3
 import tempfile
@@ -9,7 +10,7 @@ class RealLibraryAudit(unittest.TestCase):
     def test_read_only_and_sample(self):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory)/'games.sqlite'
-            with sqlite3.connect(p) as c:
+            with closing(sqlite3.connect(p)) as c, c:
                 c.execute('CREATE TABLE games(id INTEGER PRIMARY KEY,date TEXT,white TEXT,black TEXT,folder TEXT,pgn TEXT)')
                 c.execute('CREATE TABLE game_shared_pgn(game_id INTEGER,key TEXT,header TEXT)')
                 c.execute('CREATE TABLE game_shared_moves(key TEXT,body TEXT)')

@@ -956,3 +956,36 @@ body[data-appearance=light] .coach-position{--coach-tone:#80561a}
 .coach-detail-label select{color:var(--text)}
 @media(max-width:480px){.coach-section{padding:10px;gap:8px}.coach-section p{font-size:13px}.coach-move{font-size:21px}}
 @media(pointer:coarse){.coach-highlight,.coach-action{min-height:44px}.coach-section summary{min-height:44px}}
+
+/* Library: explicit sides, final result and actions; no color-only meaning. */
+.db-main-filters{grid-template-columns:repeat(3,minmax(0,1fr))}
+.db-game-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px}
+.db-game-row-selectable{grid-template-columns:auto minmax(0,1fr) auto}
+.db-game-row>details{grid-column:1/-1;min-width:0}
+.db-game-row>input{margin:0}
+#officialGames .db-game-card,#dbPositionRows .db-game-card,#dbLiveRows .db-game-card{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;min-width:0;text-align:left;padding:10px}
+.db-game-card .chesscom-desc{display:grid;gap:5px;min-width:0}
+.db-game-card .db-game-player{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px;min-width:0}
+.db-game-player strong{overflow-wrap:anywhere;min-width:0}
+.db-game-player small{font-size:11px;color:var(--muted)}
+.db-side-dot{width:10px;height:10px;display:inline-block;flex:none;border:1px solid #888;border-radius:50%;align-self:center}
+.db-side-dot[data-side=Brancas]{background:#f5f5f0}
+.db-side-dot[data-side=Pretas]{background:#222}
+.db-game-card-aside{display:grid;justify-items:center;gap:5px;min-width:0}
+.db-game-result{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);padding:6px 9px;text-align:center;max-width:100%;min-width:0}
+.db-game-result strong{font-size:19px;font-variant-numeric:tabular-nums;line-height:1.15;color:var(--text)}
+.db-game-result small{font-size:11px;white-space:normal;line-height:1.2;color:var(--muted);max-width:110px}
+.db-game-result:is([data-result=white],[data-result=black]) strong{color:var(--accent)}
+.db-game-study{color:var(--accent)!important}
+.db-review-result{margin:4px 0}
+.db-game-live:has(>:only-child){grid-template-columns:minmax(0,1fr)}
+@media(max-width:620px){
+ .db-main-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .db-main-filters>div:first-child{grid-column:1/-1}
+ .db-game-row{grid-template-columns:minmax(0,1fr)}
+ .db-game-row-selectable{grid-template-columns:auto minmax(0,1fr)}
+ .db-game-row>.db-pgn-link,.db-game-live>button:not(.db-game-card){grid-column:1/-1;justify-self:end;min-height:44px}
+ .db-game-card-aside{max-width:105px}
+ .db-game-result{padding:5px}
+}
+@media(max-width:360px){#officialGames .db-game-card,#dbPositionRows .db-game-card,#dbLiveRows .db-game-card{grid-template-columns:minmax(0,1fr)}.db-game-card-aside{max-width:none;justify-items:start}}
