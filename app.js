@@ -159,6 +159,10 @@ $('retryProfile').onclick=async()=>{if(profileConflict){profileMessage('Exporte 
 $('exportLegacy').onclick=()=>{try{const raw=localStorage.getItem('caissa-legacy-backup');if(raw)exportJSON(JSON.parse(raw),'caissa-progresso-anterior.json')}catch(e){profileMessage('Não foi possível exportar: '+e.message)}};
 function downloadPercent(bytes,total){return Number.isFinite(total)&&total>0?Math.min(100,Math.max(0,100*(Number(bytes)||0)/total)).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%':null}
 function downloadAmount(bytes,total){const size=n=>(n/1048576).toLocaleString('pt-BR',{maximumFractionDigits:1})+' MiB';const percent=downloadPercent(bytes,total);return percent?percent+' · '+size(Number(bytes)||0)+' / '+size(total):size(Number(bytes)||0)+' · tamanho total não informado'}
+function gameResultDescriptor(result,live=false){
+ const known={'1-0':['1–0','Brancas venceram','white'],'0-1':['0–1','Pretas venceram','black'],'1/2-1/2':['½–½','Empate','draw']};
+ return Object.hasOwn(known,result)?known[result]:['—',live&&result==='*'?'Em andamento':'Sem resultado informado','unknown'];
+}
 function el(tag,txt,cls){let x=document.createElement(tag);x.textContent=txt||'';if(cls)x.className=cls;return x}
 function themeName(t){return labels[t]||t.replace(/([a-z])([A-Z])/g,'$1 $2')}
 function renderActivity(h){const day=d=>[d.getFullYear(),d.getMonth()+1,d.getDate()].join('-'),map=new Map();for(const x of h){const d=new Date(x.time);if(!Number.isFinite(+d))continue;const key=day(d);map.set(key,(map.get(key)||0)+1)}let now=new Date(),streak=0;if(!map.has(day(now)))now.setDate(now.getDate()-1);while(map.has(day(now))){streak++;now.setDate(now.getDate()-1)}$('dailyStreak').textContent=streak+' '+(streak===1?'dia':'dias');const days=Array.from({length:7},(_,i)=>{const d=new Date();d.setDate(d.getDate()-6+i);return {label:d.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.',''),n:map.get(day(d))||0}});const total=days.reduce((a,x)=>a+x.n,0),goal=70;$('weeklyCount').textContent=total+' / '+goal;$('weeklyBar').style.width=Math.min(100,total/goal*100)+'%';const max=Math.max(1,...days.map(x=>x.n));$('activityBars').replaceChildren(...days.map(x=>{const c=el('div','','activity-day'),bar=el('span','','activity-bar');bar.style.height=Math.max(4,x.n/max*68)+'px';c.title=x.n+' tentativas';c.append(el('small',String(x.n)),bar,el('small',x.label));return c}));$('reviewCount').textContent=Training.due(stats).length+' pendentes'}
@@ -670,7 +674,7 @@ function academyRender(){
  const errs=$('academyErrors');errs.replaceChildren();for(const e of a.errors.slice().sort((x,y)=>(x.due||0)-(y.due||0)||y.loss-x.loss).slice(0,60)){const b=el('button',(e.label||'Posição crítica')+' · '+Math.round(e.loss*100)+' pp · '+(e.due>Date.now()?'revisão '+new Date(e.due).toLocaleDateString('pt-BR'):'pendente'));b.onclick=()=>{academyTab('academyPractice');academyStartDrill(e.fen,e.solution,'Encontre o melhor lance nesta posição da sua partida.','error',{error:e})};errs.append(b)}if(!a.errors.length)errs.append(el('p','Nenhum erro salvo.'));
  const list=$('academyOpeningList');list.replaceChildren();for(const e of a.repertoire){const row=el('div','','tools'),b=el('button',e.name+' · '+(e.side===1?'Brancas':'Pretas')+' · '+e.moves.length+' meios-lances · '+(e.due>Date.now()?'revisão '+new Date(e.due).toLocaleDateString('pt-BR'):'revisão pendente'));b.onclick=()=>academyOpeningTrain(e);const del=el('button','Excluir');del.onclick=()=>{if(confirm('Excluir esta linha do repertório?')){a.repertoire=a.repertoire.filter(x=>x.id!==e.id);save();academyRender()}};row.append(b,del);list.append(row)}
  academyExplorer();
- const games=$('academyGameList');games.replaceChildren();for(const g of a.games.slice(-30).reverse()){const b=el('button',(g.white||'Brancas')+' × '+(g.black||'Pretas')+' · '+g.result);b.onclick=()=>{if(reviewBusy||reviewLiveActive)return;try{const parsed=reviewModel.parseReviewPGN(g.moves.join(' '),C,START_FEN);reviewGame={...parsed,tags:{White:g.white,Black:g.black,Result:g.result}};reviewIndex=0;reviewVariation=null;reviewRows=[];reviewScores=[];reviewModeSet('game');$('reviewPGN').value=g.moves.join(' ');$('reviewResults').hidden=false;showPage('review')}catch(e){$('academyOpeningStats').textContent=e.message}};games.append(b)}
+ const games=$('academyGameList');games.replaceChildren();for(const g of a.games.slice(-30).reverse()){const b=el('button',(g.white||'Brancas')+' × '+(g.black||'Pretas')+' · '+gameResultDescriptor(g.result).slice(0,2).join(' · '));b.onclick=()=>{if(reviewBusy||reviewLiveActive)return;try{const parsed=reviewModel.parseReviewPGN(g.moves.join(' '),C,START_FEN);reviewGame={...parsed,tags:{White:g.white,Black:g.black,Result:g.result}};reviewIndex=0;reviewVariation=null;reviewRows=[];reviewScores=[];reviewModeSet('game');$('reviewPGN').value=g.moves.join(' ');$('reviewResults').hidden=false;showPage('review')}catch(e){$('academyOpeningStats').textContent=e.message}};games.append(b)}
 
 }
 function academyExplorer(){
@@ -1003,6 +1007,23 @@ CaissaLab();
   if(!g.event||['?','-'].includes(g.event.trim()))return source+' · evento desconhecido';
   return g.folder==='Histórico · Figshare'?source+' · evento declarado no PGN':source;
  }
+ function resultBadge(result,live=false){
+  const [score,label,kind]=gameResultDescriptor(result,live),badge=el('span','','db-game-result');
+  badge.dataset.result=kind;badge.append(el('strong',score),el('small',label));return badge;
+ }
+ function gameCard(g,live=false){
+  const name=g.white+' × '+g.black,button=el('button','','chesscom-game db-game-card'),info=el('span','','chesscom-desc');
+  for(const [side,player,elo] of [['Brancas',g.white,g.wr],['Pretas',g.black,g.br]]){
+   const line=el('span','','db-game-player'),dot=el('span','','db-side-dot');dot.dataset.side=side;dot.setAttribute('aria-hidden','true');
+   line.append(dot,el('small',side),el('strong',player||'Não informado'));if(Number(elo)>0)line.append(el('small',String(elo),'db-player-elo'));info.append(line);
+  }
+  info.append(el('small',gameListMetadata(g)+(g.eco?' · ECO '+g.eco:'')));
+  if(g.analyzed||g.annotated)info.append(el('small',[g.analyzed?'Análise salva':'',g.annotated?'Anotações':''].filter(Boolean).join(' · '),'db-game-study'));
+  const summary=el('span','','db-game-card-aside');summary.append(resultBadge(g.result,live),el('span',live?'Acompanhar':'Analisar','db-analyze-label'));
+  button.append(info,summary);button.type='button';button.title=gameSource(g);
+  button.setAttribute('aria-label',(live?'Acompanhar ':'Analisar ')+name+' · '+gameResultDescriptor(g.result,live).slice(0,2).join(' · ')+' · '+gameListMetadata(g));
+  return button;
+ }
  function gameListMetadata(g){const date=String(g.date||'');const m=/^(\d{4})\.(\d{2})\.(\d{2})$/.exec(date);return [g.event&&g.event!=='?'?g.event:'Torneio não informado','Rodada '+(g.round&&g.round!=='?'?g.round:'—'),m?m[3]+'/'+m[2]+'/'+m[1]:date&&date!=='?'?date:'Data não informada'].join(' · ')}
  function pgnLink(id,label,accessibleName=label){
   const link=el('a',label,'db-pgn-link');
@@ -1013,12 +1034,9 @@ CaissaLab();
  }
  function gameResult(g,{selectable=false,ply=0}={}){
   const name=g.white+' × '+g.black;
-  const row=el('div','','db-export-row'),button=el('button','','chesscom-game');
-  const info=el('span','','chesscom-desc');
-  info.append(el('strong',name),el('small',gameListMetadata(g)));
-  button.append(info,el('span','Analisar','db-analyze-label'));
-  button.title=gameSource(g);
-  button.type='button';button.setAttribute('aria-label','Analisar '+name+' · '+gameListMetadata(g));button.onclick=()=>openGame(g.id,ply,button);
+  const row=el('div','','db-export-row db-game-row'),button=gameCard(g);
+  if(selectable)row.classList.add('db-game-row-selectable');
+  button.onclick=()=>openGame(g.id,ply,button);
   if(selectable){
    const check=el('input');check.type='checkbox';check.checked=selectedExport.has(g.id);
    check.setAttribute('aria-label','Selecionar '+name+' para exportação');
@@ -1028,7 +1046,7 @@ CaissaLab();
   row.append(button,pgnLink(g.id,'Baixar PGN','Baixar PGN de '+name));
   if(g.duplicate_count>1){
    const variants=el('details','','db-fold'),summary=el('summary',g.duplicate_count+' registros · Ver fontes'),content=el('div');
-   variants.append(summary,content);variants.ontoggle=async()=>{if(!variants.open||content.dataset.loaded)return;content.textContent='Consultando versões…';try{const d=await api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:g.duplicate_signature,date:g.date}));content.replaceChildren();for(const x of d.rows){const b=el('button',x.folder+' · '+x.event+(x.annotated?' · anotações':'')+(x.analyzed?' · análise salva':''));b.type='button';b.onclick=()=>openGame(x.id,0,b);content.append(b,pgnLink(x.id,'Baixar PGN desta fonte'))}if(d.more)content.append(el('p','Mais registros disponíveis com o filtro de agrupamento desligado.','muted'));content.dataset.loaded='1'}catch(e){content.textContent=e.message}};row.append(variants);
+   variants.append(summary,content);variants.ontoggle=async()=>{if(!variants.open||content.dataset.loaded)return;content.textContent='Consultando versões…';try{const d=await api('/api/catalogue/duplicate-group?'+new URLSearchParams({signature:g.duplicate_signature,date:g.date}));content.replaceChildren();for(const x of d.rows){const b=el('button',x.folder+' · '+x.event+' · '+gameResultDescriptor(x.result).slice(0,2).join(' · ')+(x.annotated?' · anotações':'')+(x.analyzed?' · análise salva':''));b.type='button';b.onclick=()=>openGame(x.id,0,b);content.append(b,pgnLink(x.id,'Baixar PGN desta fonte'))}if(d.more)content.append(el('p','Mais registros disponíveis com o filtro de agrupamento desligado.','muted'));content.dataset.loaded='1'}catch(e){content.textContent=e.message}};row.append(variants);
   }
   return row;
  }
@@ -1047,7 +1065,7 @@ CaissaLab();
    if(token!==serial||page.hidden)return;
    exportQuery=params;exportTotal=d.total;bulkExport.disabled=!d.total;exportRange.max=String(Math.max(1,d.total));exportRange.value='1';
    const list=$('officialGames');list.replaceChildren();selectedExport.clear();refreshExport();
-   for(const g of d.rows)list.append(gameResult(g,{selectable:true}));
+   for(const g of d.rows)list.append(gameResult(g,{selectable:true}));refreshExport();
    $('officialCount').textContent=d.total.toLocaleString('pt-BR')+(d.distinct?' resultados agrupados':' partidas')+' · página '+(Math.floor(offset/30)+1)+' de '+Math.max(1,Math.ceil(d.total/30));
    $('officialPrev').disabled=offset===0;$('officialNext').disabled=offset+30>=d.total;
    if(!d.rows.length){
@@ -1303,7 +1321,7 @@ CaissaLab();
  $('dbLiveDiscover').onclick=async()=>{const root=$('dbLiveEvents');$('dbLiveDiscover').disabled=true;root.textContent='Consultando campeonatos…';try{const d=await api('/api/broadcast/events');root.replaceChildren();for(const x of d.rows){const b=el('button',x.event+' · '+x.round,'chesscom-game');b.onclick=()=>{$('dbLiveId').value=x.id;$('dbLiveStart').click()};root.append(b)}if(!d.rows.length)root.textContent='Nenhum campeonato em andamento retornado.'}catch(e){root.textContent=e.message}finally{$('dbLiveDiscover').disabled=false}};
  async function refreshLive(){
   if(!liveId||liveBusy||(page.hidden&&(!follow||$('page-review').hidden)))return;liveBusy=true;const id=liveId,epoch=liveEpoch;
-  try{const d=await api('/api/broadcast/live?id='+encodeURIComponent(id));if(epoch!==liveEpoch)return;if(follow&&page.hidden&&!$('page-review').hidden&&!active&&!reviewBusy&&!reviewLiveActive&&!reviewVariation&&$('reviewPGN').value===follow.pgn){const g=d.rows.find(x=>x.white===follow.white&&x.black===follow.black&&x.event===follow.event);if(g&&g.pgn!==follow.pgn){const next=reviewModel.parseReviewPGN(g.pgn,C,START_FEN);if(next.moves.length>=reviewGame.moves.length&&reviewGame.moves.every((m,i)=>next.moves[i]?.uci===m.uci)){const atEnd=reviewIndex===reviewGame.moves.length;reviewGame=next;reviewIndex=atEnd?next.moves.length:reviewIndex;reviewScores=[];reviewRows=[];$('reviewPGN').value=g.pgn;follow.pgn=g.pgn;renderGameReview();$('reviewStatus').textContent='Transmissão atualizada · '+g.result}}}if(page.hidden)return;const root=$('dbLiveRows');root.replaceChildren();for(const [i,g] of d.rows.entries()){const b=el('button',g.white+' × '+g.black+' · '+gameListMetadata(g),'chesscom-game');b.onclick=()=>{if(reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide||busy)return;try{const parsed=reviewModel.parseReviewPGN(g.pgn,C,START_FEN);active=null;follow={...g};studyTree=null;studyTreeSelected=null;studyTreeRender();reviewGame=parsed;reviewIndex=parsed.moves.length;reviewVariation=null;reviewArrowOverride=null;reviewScores=[];reviewRows=[];reviewFlipped=false;reviewModeSet('game');$('reviewPGN').value=g.pgn;$('reviewResults').hidden=false;$('reviewStatus').textContent='Transmissão acompanhada · atualiza se não estiver analisando variante.';showPage('review')}catch(e){$('dbLiveStatus').textContent=e.message}};const row=el('div','','db-export-row');row.append(b);if(g.result!=='*'){const saveGame=el('button','Salvar offline');saveGame.onclick=async()=>{saveGame.disabled=true;try{const x=await api('/api/broadcast/save-game',{round:id,index:i,pgn:g.pgn});saveGame.textContent=x.added?'Salva':'Já disponível ou inválida'}catch(e){$('dbLiveStatus').textContent=e.message;saveGame.disabled=false}};row.append(saveGame)}root.append(row)}$('dbLiveStatus').textContent=d.rows.length+' partidas · atualizado às '+new Date().toLocaleTimeString('pt-BR')}catch(e){if(epoch===liveEpoch)$('dbLiveStatus').textContent=e.message}finally{liveBusy=false}
+  try{const d=await api('/api/broadcast/live?id='+encodeURIComponent(id));if(epoch!==liveEpoch)return;if(follow&&page.hidden&&!$('page-review').hidden&&!active&&!reviewBusy&&!reviewLiveActive&&!reviewVariation&&$('reviewPGN').value===follow.pgn){const g=d.rows.find(x=>x.white===follow.white&&x.black===follow.black&&x.event===follow.event);if(g&&g.pgn!==follow.pgn){const next=reviewModel.parseReviewPGN(g.pgn,C,START_FEN);if(next.moves.length>=reviewGame.moves.length&&reviewGame.moves.every((m,i)=>next.moves[i]?.uci===m.uci)){const atEnd=reviewIndex===reviewGame.moves.length;reviewGame=next;reviewIndex=atEnd?next.moves.length:reviewIndex;reviewScores=[];reviewRows=[];$('reviewPGN').value=g.pgn;follow.pgn=g.pgn;renderGameReview();$('reviewStatus').textContent='Transmissão atualizada · '+g.result}}}if(page.hidden)return;const root=$('dbLiveRows');root.replaceChildren();for(const [i,g] of d.rows.entries()){const b=gameCard(g,true);b.onclick=()=>{if(reviewBusy||reviewLiveActive||analysisRunning||practiceEvaluating||enginePracticeSide||busy)return;try{const parsed=reviewModel.parseReviewPGN(g.pgn,C,START_FEN);active=null;follow={...g};studyTree=null;studyTreeSelected=null;studyTreeRender();reviewGame=parsed;reviewIndex=parsed.moves.length;reviewVariation=null;reviewArrowOverride=null;reviewScores=[];reviewRows=[];reviewFlipped=false;reviewModeSet('game');$('reviewPGN').value=g.pgn;$('reviewResults').hidden=false;$('reviewStatus').textContent='Transmissão acompanhada · atualiza se não estiver analisando variante.';showPage('review')}catch(e){$('dbLiveStatus').textContent=e.message}};const row=el('div','','db-export-row db-game-row db-game-live');row.append(b);if(gameResultDescriptor(g.result)[2]!=='unknown'){const saveGame=el('button','Salvar offline');saveGame.onclick=async()=>{saveGame.disabled=true;try{const x=await api('/api/broadcast/save-game',{round:id,index:i,pgn:g.pgn});saveGame.textContent=x.added?'Salva':'Já disponível ou inválida'}catch(e){$('dbLiveStatus').textContent=e.message;saveGame.disabled=false}};row.append(saveGame)}root.append(row)}$('dbLiveStatus').textContent=d.rows.length+' partidas · atualizado às '+new Date().toLocaleTimeString('pt-BR')}catch(e){if(epoch===liveEpoch)$('dbLiveStatus').textContent=e.message}finally{liveBusy=false}
  }
  $('dbLiveStart').onclick=()=>{const input=$('dbLiveId').value.trim();const m=input.match(/^(?:https:\/\/lichess\.org\/broadcast\/[^/]+\/[^/]+\/)?([a-zA-Z0-9]{8})\/?$/);if(!m){$('dbLiveStatus').textContent='Informe um endereço de rodada válido ou ID.';return}liveId=m[1];++liveEpoch;refreshLive()};$('dbLiveStop').onclick=()=>{liveId='';follow=null;++liveEpoch;$('dbLiveStatus').textContent='Atualização pausada.'};setInterval(refreshLive,30000);
  // Generate a personal one-move exercise only when the engine finds a clearly superior move.
@@ -1435,7 +1453,7 @@ CaissaLab();
  $('catLoadAnalysis').onclick=()=>studyAction(async()=>{if(!active||reviewBusy||$('reviewPGN').value!==active.original)throw Error('Abra uma partida do Database.');const id=active.id,d=await api('/api/catalogue/analysis?id='+id);if(active?.id!==id||reviewBusy)return;if(!d.scores||d.scores.length!==reviewGame.positions.length)throw Error('Nenhuma análise completa salva.');reviewScores=d.scores;rebuildReviewRows();renderGameReview();$('catStudyStatus').textContent=d.compatible?'Análise recuperada.':'Análise histórica: motor/tabelas mudaram; recalcule para atualizar.'});
  const explorer=el('div','','storage-location');explorer.innerHTML='<h3>Explorador local e repertório</h3><div class="tools"><button id="catExplore">Estatísticas desta FEN</button><button id="catNews">Partidas recentes do repertório</button><button id="catAdaptive">Estudar posição de um erro pessoal</button></div><p class="muted">Usa o índice de posições. Para preparar um adversário, informe o nome e a cor nos filtros.</p><div id="catExploreRows"></div>';page.append(explorer);
  $('catExplore').onclick=()=>catAction(async()=>{const fen=$('dbPosition').value.trim()||START_FEN,p=C.parse(fen),d=await api('/api/catalogue/explorer',{fen,name:$('catPlayer').value,exact:selectedPlayer,fide:selectedFide,color:$('catColor').value});$('catExploreRows').replaceChildren(...d.moves.map(x=>{const m=C.legal(p).find(m=>C.key(m)===x.uci),b=el('button',(m?C.san(p,m):x.uci)+' · '+x.n+' · '+x.white+' B / '+x.draws+' E / '+x.black+' P');b.onclick=()=>{if(m){$('dbPosition').value=C.fen(C.apply(p,m));readPosition();$('catExplore').click()}};return b}));$('catStatus').textContent=d.source});
- $('catNews').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/news');$('catExploreRows').replaceChildren(...d.rows.map(x=>{const b=el('button',x.label+' · '+x.white+' × '+x.black+' · '+x.date);b.onclick=()=>openGame(x.id);return b}));$('catStatus').textContent=d.scope+' · '+d.rows.length+' partidas'});
+ $('catNews').onclick=()=>catAction(async()=>{const d=await api('/api/catalogue/news');$('catExploreRows').replaceChildren(...d.rows.map(x=>{const b=el('button',x.label+' · '+x.white+' × '+x.black+' · '+gameResultDescriptor(x.result).slice(0,2).join(' · ')+' · '+x.date);b.onclick=()=>openGame(x.id);return b}));$('catStatus').textContent=d.scope+' · '+d.rows.length+' partidas'});
  $('catAdaptive').onclick=()=>{const e=academyData().errors.find(x=>x.fen&&(x.due||0)<=Date.now())||academyData().errors.find(x=>x.fen);if(!e){$('catStatus').textContent='Registre erros na Academia para receber sugestões.';return}$('dbPosition').value=e.fen;readPosition();$('catMode').value='exact';$('catIndexed').checked=true;positions(true);$('catStatus').textContent='Buscando partidas profissionais com a posição de um erro pessoal.'};
 
  const audit=el('button','Cobertura Mundiais / Candidatos'),batchExercises=el('button','Extrair exercícios de análises salvas'),newsBadge=el('p','','muted');
@@ -1475,10 +1493,10 @@ CaissaLab();
  searchLine.append(searchInput,$('officialFind'));searchLine.after(playerResults,selectionBar);
  $('officialFind').textContent='Encontrar jogadores';
  function displayPlayer(name){const parts=name.split(',');return parts.length===2&&parts.every(x=>x.trim())?parts[1].trim()+' '+parts[0].trim():name}
- function clearPlayer(){exportQuery=null;exportTotal=0;bulkExport.disabled=true;selectedExport.clear();refreshExport();++serial;selectedPlayer='';selectedFide='';selectedAliases=[];awaitingPlayer=false;clearTimeout(playerTimer);playerResults.hidden=true;selectionBar.hidden=true;$('catPlayer').value='';$('officialGames').replaceChildren();$('dbPlayerFilters').hidden=true;$('dbOpponent').value='';$('dbPlayerOutcome').value='';$('dbPositionPlayer').checked=false;$('officialPrev').disabled=$('officialNext').disabled=true;$('officialCount').textContent=''}
+ function clearPlayer(){exportQuery=null;exportTotal=0;bulkExport.disabled=true;selectedExport.clear();refreshExport();++serial;selectedPlayer='';selectedFide='';selectedAliases=[];awaitingPlayer=false;clearTimeout(playerTimer);playerResults.hidden=true;selectionBar.hidden=true;$('catPlayer').value='';$('officialGames').replaceChildren();refreshExport();$('dbPlayerFilters').hidden=true;$('dbOpponent').value='';$('dbPlayerOutcome').value='';$('dbPositionPlayer').checked=false;$('officialPrev').disabled=$('officialNext').disabled=true;$('officialCount').textContent=''}
  async function findPlayers(){
   clearTimeout(playerTimer);const term=searchInput.value.trim(),token=++serial;awaitingPlayer=true;
-  $('officialGames').replaceChildren();$('officialPrev').disabled=$('officialNext').disabled=true;playerResults.hidden=false;selectionBar.hidden=true;
+  $('officialGames').replaceChildren();refreshExport();$('officialPrev').disabled=$('officialNext').disabled=true;playerResults.hidden=false;selectionBar.hidden=true;
   if(!term){playerResults.hidden=true;awaitingPlayer=false;return}
   playerResults.textContent='Procurando jogadores no acervo local…';$('officialCount').textContent='Selecione um jogador para consultar suas partidas.';
   try{const params=new URLSearchParams({catalogue:1,q:term,folder}),d=await api('/api/library/players?'+params);if(token!==serial||page.hidden)return;playerResults.replaceChildren();
@@ -1501,9 +1519,9 @@ CaissaLab();
  const sortField=el('div','','db-filter-field');sortField.innerHTML='<label for="dbGameSort">Ordenar partidas</label><select id="dbGameSort"><option value="recent">Mais recentes</option><option value="oldest">Mais antigas</option><option value="rating">Maior Elo de ambos</option><option value="imported">Últimas importadas</option></select>';
  const playerControls=el('div','','db-player-filters');playerControls.id='dbPlayerFilters';playerControls.hidden=true;playerControls.innerHTML='<label for="dbOpponent">Adversário</label><input id="dbOpponent" type="search" placeholder="Ex.: Nakamura"><label for="dbPlayerOutcome">Resultado do jogador</label><select id="dbPlayerOutcome"><option value="">Todos</option><option value="win">Vitórias</option><option value="draw">Empates</option><option value="loss">Derrotas</option></select><button id="dbOpponentApply">Aplicar</button>';
  const studyLabel=el('label','Estado do estudo');studyLabel.htmlFor='dbStudyFilter';const study=el('select');study.id='dbStudyFilter';for(const [value,label] of [['','Todas'],['analyzed','Com análise salva'],['annotated','Com anotações'],['unreviewed','Sem análise nem anotações']]){const o=el('option',label);o.value=value;study.append(o)}study.onchange=()=>{offset=0;search()};
- const selectedExport=new Set(),exportButton=el('button','Exportar selecionadas (0)'),selectAll=el('button','Selecionar página');exportButton.id='dbExportPGN';exportButton.type=selectAll.type='button';exportButton.disabled=true;
- function refreshExport(){exportButton.textContent='Exportar selecionadas ('+selectedExport.size+')';exportButton.disabled=!selectedExport.size}
- selectAll.onclick=()=>{for(const check of $('officialGames').querySelectorAll('.db-export-row input')){check.checked=true;check.onchange()}};
+ const selectedExport=new Set(),exportButton=el('button','Exportar selecionadas (0)'),selectAll=el('button','Selecionar página');exportButton.id='dbExportPGN';exportButton.type=selectAll.type='button';exportButton.disabled=selectAll.disabled=true;
+ function refreshExport(){exportButton.textContent='Exportar selecionadas ('+selectedExport.size+')';exportButton.disabled=!selectedExport.size;const checks=[...$('officialGames').querySelectorAll('.db-game-row>input')];selectAll.disabled=!checks.length;selectAll.textContent=checks.length&&checks.every(c=>c.checked)?'Desmarcar página':'Selecionar página'}
+ selectAll.onclick=()=>{const checks=[...$('officialGames').querySelectorAll('.db-game-row>input')],select=!checks.every(c=>c.checked);for(const check of checks){check.checked=select;check.onchange()}};
  exportButton.onclick=async()=>{if(!selectedExport.size)return;const ids=[...selectedExport];exportButton.disabled=true;try{const games=await Promise.all(ids.map(id=>api('/api/library/game?id='+id)));const url=URL.createObjectURL(new Blob([games.map(g=>g.pgn).join('\n\n')],{type:'application/x-chess-pgn'}));const a=el('a');a.href=url;a.download='caissa-partidas.pgn';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);$('officialCount').textContent=ids.length+' partidas originais exportadas com as atribuições do PGN.'}catch(e){$('officialCount').textContent=e.message}finally{refreshExport()}};
  const bulkExport=el('button','Exportar resultados filtrados (PGN)'),exportRange=el('input'),exportSize=el('input'),exportStatus=el('p','','muted');bulkExport.disabled=true;exportRange.type=exportSize.type='number';exportRange.min=exportSize.min='1';exportRange.value='1';exportSize.value='10000';exportSize.max='50000';exportRange.id='dbExportStart';exportSize.id='dbExportCount';
  const bulkFold=el('details','','db-fold');bulkFold.append(el('summary','Exportar em massa'),el('p','Exporta os resultados da última pesquisa concluída, com os mesmos filtros e agrupamento. Até 50 mil por arquivo. Preserve as atribuições e licenças dos PGNs.','muted'));
@@ -1512,7 +1530,9 @@ CaissaLab();
  bulkExport.onclick=()=>{if(!exportQuery||!exportTotal)return;const start=Number(exportRange.value),size=Number(exportSize.value);if(!Number.isInteger(start)||start<1||start>exportTotal||!Number.isInteger(size)||size<1||size>50000){exportStatus.textContent='Informe um intervalo válido.';return}const count=Math.min(size,exportTotal-start+1);if(!confirm('Exportar até '+count.toLocaleString('pt-BR')+' partidas da última pesquisa?'))return;const params=new URLSearchParams(exportQuery);params.set('export_offset',String(start-1));params.set('export_count',String(count));const link=el('a');link.href='/api/library/export?'+params;link.download='caissa-partidas-filtradas.pgn';link.click();exportStatus.textContent='Solicitação enviada. Confira o download do navegador ou aplicativo; o arquivo pode levar algum tempo para ser preparado.'};
  const exportTools=el('div','','tools');exportTools.append(selectAll,exportButton,bulkFold);
  const studyField=el('div','','db-filter-field');studyField.append(studyLabel,study);
- const sortAndStudy=el('div','','db-filter-pair');sortAndStudy.append(sortField,studyField);
+ const resultField=el('div','','db-filter-field'),resultLabel=el('label','Resultado da partida'),resultSelect=$('catResult');
+ resultLabel.htmlFor='catResult';resultSelect.replaceChildren(...[['','Todos os resultados'],['1-0','1–0 · Brancas venceram'],['0-1','0–1 · Pretas venceram'],['1/2-1/2','½–½ · Empate'],['unknown','Sem resultado informado']].map(([v,n])=>new Option(n,v)));resultSelect.onchange=()=>{offset=0;search()};resultField.append(resultLabel,resultSelect);
+ const sortAndStudy=el('div','','db-filter-pair db-main-filters');sortAndStudy.append(resultField,sortField,studyField);
  gameControls.append(sortAndStudy,playerControls,exportTools);
  const pagination=el('div','','db-pagination');
  const oldPagination=$('officialPrev').parentElement;
@@ -1532,7 +1552,7 @@ CaissaLab();
   if(source?.trigger?.isConnected)source.trigger.focus({preventScroll:true});
   if(source)$('content').scrollTop=source.scroll;
  };
- reviewLinks.append(backLibrary);gameHeading.append(loadedTitle,loadedMeta,reviewLinks);
+ reviewLinks.append(backLibrary);const loadedResult=el('div','','db-review-result');gameHeading.append(loadedTitle,loadedResult,loadedMeta,reviewLinks);
  reviewHead.after(gameHeading);
 
  const importPanel=el('details','','review-settings review-import-options');importPanel.append(el('summary','Abrir outra partida ou posição'));
@@ -1590,6 +1610,7 @@ CaissaLab();
    reviewPage.classList.toggle('review-library-game',!!libraryGame);
    if(libraryGame){
     loadedTitle.textContent=libraryGame.game.white+' × '+libraryGame.game.black;
+    loadedResult.replaceChildren(resultBadge(libraryGame.game.result));
     loadedMeta.textContent=gameListMetadata(libraryGame.game)+' · '+gameSource(libraryGame.game);
     reviewLinks.replaceChildren(backLibrary,pgnLink(libraryGame.id,'Baixar PGN'));
     gameHeading.after(analysisControls);

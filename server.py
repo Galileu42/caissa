@@ -1121,7 +1121,8 @@ def library_query(q,export=None):
             where.append(column+('<=?' if key=='to' else '>=?'));args.append(int(value))
     for key,column in [('eco','m.eco'),('result','g.result')]:
         value=q.get(key,[''])[0][:20]
-        if value:where.append(column+'=?');args.append(value)
+        if key=='result' and value=='unknown':where.append("g.result NOT IN ('1-0','0-1','1/2-1/2')")
+        elif value:where.append(column+'=?');args.append(value)
     player=q.get('player',[''])[0][:200];color=q.get('color',['all'])[0]
     exact=q.get('player_exact',[''])[0][:200];fide=q.get('fide',[''])[0]
     aliases=list(dict.fromkeys([exact]+q.get('player_alias',[]))) if exact else []
@@ -2912,7 +2913,7 @@ def catalogue_duplicate_group(q):
     with closing(game_library_conn()) as c:
         catalogue_schema(c);catalogue_analysis_schema(c)
         c.execute('CREATE TABLE IF NOT EXISTS official_studies(game_id INTEGER PRIMARY KEY,pgn TEXT NOT NULL)')
-        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? AND (?='' OR g.date=?) ORDER BY g.id LIMIT 201",(signature,date,date))]
+        rows=[dict(r) for r in c.execute("SELECT g.id,g.white,g.black,g.date,g.event,g.folder,g.result,s.game_id IS NOT NULL annotated,a.game_id IS NOT NULL analyzed FROM catalogue_meta m JOIN games g ON g.id=m.game_id LEFT JOIN official_studies s ON s.game_id=g.id LEFT JOIN catalogue_analyses a ON a.game_id=g.id WHERE m.signature=? AND (?='' OR g.date=?) ORDER BY g.id LIMIT 201",(signature,date,date))]
     return {'rows':rows[:200],'more':len(rows)>200,'scope':'Possíveis equivalências; nenhuma partida será removida ou mesclada automaticamente.'}
 
 def catalogue_analysis_identity():

@@ -39,6 +39,7 @@ jobs:
       - run: node tests/test_browser.cjs
       - run: node tests/test_desktop_experience.cjs
       - run: node tests/test_database_browser.cjs
+      - run: node tests/test_library_results.cjs
   desktop-deps:
     runs-on: windows-latest
     steps:
