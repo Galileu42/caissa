@@ -851,10 +851,10 @@ CaissaLab();
  const stop=node('button','Parar análise',()=>{clearTimeout(autoAnalysisTimer);$('autoAnalyze').checked=false;cancelFree('Análise pausada.');});stop.id='liveStop';stop.disabled=true;$('analyzeNow').after(stop);
  const liveInfo=el('p','','muted');liveInfo.id='liveAnalysisInfo';$('analysisLines').before(liveInfo);
  const freeCoach=el('section','','review-coach');freeCoach.id='freePositionCoach';freeCoach.setAttribute('aria-label','Explicador da análise livre');liveInfo.before(freeCoach);
- const freeCoachCache=new WeakMap();
+ const freeCoachCache=new WeakMap();let freeCoachKey='';
  function renderFreeCoach(pos,line=null,provisional=false,lines=[]){
   freeCoach.hidden=!!enginePracticeSide||!analysisMode;
-  if(freeCoach.hidden||!pos)return;
+  if(freeCoach.hidden||!pos){freeCoachKey='';return;}
   if(line&&!provisional)freeCoachCache.set(pos,line);
   const prev=analysisHistory.at(-2),prior=prev&&freeCoachCache.get(prev),m=prev&&C.legal(prev).find(m=>C.fen(C.apply(prev,m))===C.fen(pos));
   let last=m?reviewModel.moveCoach(C,prev,C.key(m),prior,line,null):null;
@@ -863,10 +863,12 @@ CaissaLab();
   }
   const d=last||reviewModel.positionCoach(C,pos,line);
   const mark=squares=>{for(const cell of $('board').querySelectorAll('.square'))cell.classList.toggle('coach-square',squares.includes(C.sq(Number(cell.dataset.sq))))};mark([]);
+  const key=C.fen(pos)+'|'+(prev?C.fen(prev):'')+'|'+(stats.preferences?.coachDetail||'auto'),disclosures=key===freeCoachKey?reviewModel.coachDisclosureState(freeCoach):null;freeCoachKey=key;
   freeCoach.replaceChildren(el('small','EXPLICADOR CAISSA','muted'),el('strong','Análise comentada'),reviewModel.coachSections(C,pos,{last,line,lines,highlight:mark,detailed:reviewModel.detailedCoach(stats.preferences?.coachDetail||'auto',stats.rating)}));
   if(!line&&C.legal(pos).length)freeCoach.append(el('small','Clique em Analisar ou ative a análise automática para entender a melhor opção.','muted'));
   if(line&&provisional)freeCoach.append(el('small','Avaliação provisória · Stockfish ao vivo','muted'));
   if(d.facts?.length||d.best){const details=el('details','','review-coach-details');details.append(el('summary',last?'Detalhes do lance jogado':'Detalhes da melhor linha'));for(const fact of (d.facts||[]).slice(0,7))details.append(el('p',fact));if(d.best)details.append(el('p','Melhor linha: '+d.best));freeCoach.querySelector(last?'.coach-last':'.coach-best').append(details)}
+  if(disclosures)reviewModel.coachDisclosureState(freeCoach,disclosures);
  }
  
  let freeJob=null,reviewJob=null,reviewTimer=null,reviewSignature='',reviewSnapshot=null,reviewSnapshotPos=null,reviewSnapshotFinal=false;

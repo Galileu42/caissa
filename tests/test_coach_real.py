@@ -183,7 +183,7 @@ def audit_classic_strategy():
         p=game.board()
         for ply,m in enumerate(game.mainline_moves(),1):
             p.push(m)
-            if ply not in (12,18) or p.is_game_over():continue
+            if ply not in (6,12,18,24) or p.is_game_over():continue
             result=engine.analyze_batch([p.fen()],14,3,threads=1,hash_mb=128)[0]
             branches={}
             for line in result['lines']:
@@ -209,6 +209,68 @@ console.log('Historic master-game sample: legal engine lines and coach evidence 
 """
     subprocess.run(['node','-e',script],cwd=ROOT,input=json.dumps(cases),text=True,check=True)
 
+
+def audit_plan_evidence():
+    # The JS report is checked against the independent python-chess board,
+    # including a deterministic sample of non-Stockfish continuations. Their
+    # scores are fixture values, not empirical chess-strength estimates.
+    fixtures=[
+        ('4k3/7p/8/8/8/8/8/N3K3 w - - 0 1',['a1b3','h7h6','b3c5','h6h5'],'maneuver'),
+        ('n3k3/8/8/8/8/8/7P/4K3 b - - 0 1',['a8b6','h2h3','b6c4','h3h4'],'maneuver'),
+        ('4k3/8/8/8/3p1N2/8/8/4K3 w - - 0 1',['f4d3','e8d7','e1d2','d7c6'],'persistentBlockade'),
+        ('4k3/8/3p4/8/4P3/8/8/4K3 w - - 0 1',['e4e5','e8f7'],'break'),
+    ]
+    rng=random.Random(24)
+    for _ in range(120):
+        p=chess.Board()
+        for __ in range(rng.randrange(8,60)):
+            if p.is_game_over():break
+            p.push(rng.choice(list(p.legal_moves)))
+        if p.is_game_over():continue
+        q=p.copy();pv=[]
+        for __ in range(10):
+            if q.is_game_over():break
+            m=rng.choice(list(q.legal_moves));pv.append(m.uci());q.push(m)
+        fixtures.append((p.fen(),pv,None))
+    script=r"""
+const C=require('./chess.js'),T=require('./training.js'),fs=require('node:fs');
+const cases=JSON.parse(fs.readFileSync(0,'utf8'));
+console.log(JSON.stringify(cases.map(([fen,pv])=>T.planReport(C,C.parse(fen),{type:'cp',score:20,depth:18,pv}))));
+"""
+    results=json.loads(subprocess.check_output(['node','-e',script],cwd=ROOT,input=json.dumps(fixtures),text=True,encoding='utf-8'))
+    count={}
+    for (fen,pv,required),facts in zip(fixtures,results,strict=True):
+        start=chess.Board(fen);side=start.turn;boards=[start.copy()];q=start.copy()
+        for uci in pv:
+            q.push_uci(uci);boards.append(q.copy())
+        if required:assert any(f['kind']==required for f in facts),(fen,facts)
+        for fact in facts:
+            kind=fact['kind'];count[kind]=count.get(kind,0)+1
+            if kind=='maneuver':
+                origin=chess.parse_square(fact['origin']);end=chess.parse_square(fact['endpoint'])
+                last=boards[fact['plies']]
+                assert start.piece_at(origin)==last.piece_at(end)
+                assert len(start.attacks(origin)&~start.occupied_co[side])==fact['before']
+                assert len(last.attacks(end)&~last.occupied_co[side])==fact['after']
+                assert fact['after']-fact['before']>=3
+            elif kind=='persistentBlockade':
+                blocker=chess.parse_square(fact['blocker']);pawn=chess.parse_square(fact['pawn'])
+                for b in boards[1:fact['plies']+1]:
+                    assert b.color_at(blocker)==side and b.piece_at(pawn)==chess.Piece(chess.PAWN,not side)
+                    assert pawn+(-8 if side else 8)==blocker
+            elif kind=='break':
+                i=fact['index'];b=boards[i];m=chess.Move.from_uci(fact['move']);target=chess.parse_square(fact['target'])
+                assert m.uci()==pv[i] and target not in b.attacks(m.from_square)
+                assert b.piece_at(m.from_square)==chess.Piece(chess.PAWN,side)
+                assert boards[i+1].piece_at(target)==chess.Piece(chess.PAWN,not side)
+                assert target in boards[i+1].attacks(m.to_square)
+            elif kind=='compensation':
+                def material(board):
+                    return sum(value*(len(board.pieces(piece,side))-len(board.pieces(piece,not side))) for piece,value in [(chess.PAWN,1),(chess.KNIGHT,3),(chess.BISHOP,3),(chess.ROOK,5),(chess.QUEEN,9)])
+                assert material(start)==fact['initial'] and material(boards[fact['plies']])==fact['last']
+                assert fact['initial']-fact['last']>=2
+    print(json.dumps({'plan_cases':len(fixtures),'verified_facts':count,'scope':'Independent geometric and legal evidence, not human grandmaster annotation'}))
+
 if __name__=='__main__':
     if sys.platform=='win32':engine.install_windows()
     try:
@@ -216,4 +278,5 @@ if __name__=='__main__':
         audit_forced_mates()
         audit_generated_positions()
         audit_classic_strategy()
+        audit_plan_evidence()
     finally:engine.close_session()

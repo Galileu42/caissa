@@ -305,3 +305,31 @@ function TrainingForPositionTest(){return require('./training.js')}
  const checked=C.parse('4k3/8/8/8/8/8/4r3/4K3 w - - 0 1');a.deepEqual(T.strategyReport(C,checked,{pv:['e1e2']},[]),[]);
  console.log('Prophylaxis: legal denial, mirrored blockade, contested advance, pin restriction, supported outpost and false-positive rejection passed');
 }
+
+// Verify multi-move plans, both colors, missing evidence, and adaptive precision.
+{
+ const C=require('./chess.js'),T=require('./training.js'),a=require('node:assert/strict');
+ const cases=[
+ ['4k3/7p/8/8/8/8/8/N3K3 w - - 0 1',['a1b3','h7h6','b3c5','h6h5'],'maneuver'],
+ ['n3k3/8/8/8/8/8/7P/4K3 b - - 0 1',['a8b6','h2h3','b6c4','h3h4'],'maneuver'],
+ ['4k3/8/8/8/3p1N2/8/8/4K3 w - - 0 1',['f4d3','e8d7','e1d2','d7c6'],'persistentBlockade'],
+ ['4k3/8/4p3/8/8/8/8/4K3 w - - 0 1',['e1d2','e6e5'],'none'],
+ ['4k3/8/3p4/8/4P3/8/8/4K3 w - - 0 1',['e4e5','e8f7'],'break'],
+ ['4k3/8/3p4/8/4P3/8/8/4K3 w - - 0 1',['e4e5'],'none'],
+ ];
+ for(const [fen,pv,kind] of cases){
+  const p=C.parse(fen),line={type:'cp',score:20,depth:18,pv},plan=T.planReport(C,p,line);
+  if(kind==='none')a.equal(plan.length,0,fen);else a(plan.some(f=>f.kind===kind),fen);
+  for(const f of plan)a(f.squares.every(s=>/^[a-h][1-8]$/.test(s)));
+  a.deepEqual(T.planReport(C,p,{...line,type:'mate'}),[]);
+ }
+ const p=C.parse(cases[0][0]),line={type:'cp',score:20,depth:18,pv:cases[0][1]};
+ a.deepEqual(T.planReport(C,p,{...line,pv:['a1b3','h7h6','b3a1','h6h5']}),[]);
+ a.deepEqual(T.planReport(C,p,{...line,pv:['a1b3','h7h6','a1h8','h6h5']}),[]);
+ const plan=T.planReport(C,p,line).find(f=>f.kind==='maneuver');
+ a.equal(plan.before,2);a.equal(plan.after,8);a.deepEqual(plan.sequence,['a1b3','b3c5']);
+ const now=Date.now(),history=Array.from({length:12},(_,i)=>({puzzle:{id:'p'+i,themes:i<6?'defensiveMove':'quietMove'},time:new Date(now-i*1000).toISOString(),ok:i>=6}));
+ const adaptive=T.adaptiveCoachPlan(history,60,now);
+ a.equal(adaptive.plan[0].name,'Defesa');a.deepEqual(adaptive.plan[0].tags,['defensiveMove']);a.equal(adaptive.plan[0].reason[0].n,6);
+ console.log('Multi-move plans: mirrored maneuvers, durable blockade, specific pawn break, invalid/short lines, and targeted adaptive themes passed');
+}
