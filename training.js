@@ -1038,7 +1038,7 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
 })(typeof window!=='undefined'?window:globalThis);
 
 if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()=>{
- const boardPanel=document.querySelector('.review-side')||document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
+ const boardPanel=document.querySelector('#reviewCoachContent')||document.querySelector('.review-side')||document.querySelector('.review-board-panel');if(!boardPanel||typeof renderGameReview!=='function')return;
  const card=document.createElement('section');card.id='reviewCoach';card.className='review-coach';card.setAttribute('aria-label','Treinador de revisão');boardPanel.prepend(card);
  const make=(tag,str,cls)=>{const n=document.createElement(tag);n.textContent=str;if(cls)n.className=cls;return n};
  let signature='',liveEvidence=null;const liveEvidenceCache=new WeakMap();
@@ -1189,6 +1189,44 @@ if(typeof document!=='undefined')document.addEventListener('DOMContentLoaded',()
  const norm=s=>String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
  const aliases={'Sicilian Defense':'Defesa Siciliana','French Defense':'Defesa Francesa','Caro-Kann Defense':'Defesa Caro-Kann','Italian Game':'Abertura Italiana','Ruy Lopez':'Abertura Espanhola','Queen\'s Gambit':'Gambito da Dama','King\'s Gambit':'Gambito do Rei','Scandinavian Defense':'Defesa Escandinava','Pirc Defense':'Defesa Pirc','English Opening':'Abertura Inglesa','London System':'Sistema Londres','King\'s Indian Defense':'Defesa Índia do Rei','Queen\'s Indian Defense':'Defesa Índia da Dama','Nimzo-Indian Defense':'Defesa Nimzo-Índia','Grünfeld Defense':'Defesa Grünfeld','Dutch Defense':'Defesa Holandesa','Catalan Opening':'Abertura Catalã','Vienna Game':'Abertura Vienense','Scotch Game':'Abertura Escocesa','Petrov\'s Defense':'Defesa Petrov','Alekhine Defense':'Defesa Alekhine','Slav Defense':'Defesa Eslava','Semi-Slav Defense':'Defesa Semieslava','Réti Opening':'Abertura Réti','Four Knights Game':'Abertura dos Quatro Cavalos','Bishop\'s Opening':'Abertura do Bispo','Philidor Defense':'Defesa Philidor'};
  T.openingName=function(name){for(const [en,pt] of Object.entries(aliases).sort((a,b)=>b[0].length-a[0].length))if(name===en||name.startsWith(en+':')||name.startsWith(en+' '))return pt+name.slice(en.length);return name};
+ // Resolve the deepest reference line reached by the actual mainline, offline.
+ // The multiset index also supports common move-order transpositions, verified by FEN.
+ let openingPrefixes=null,openingTranspositions=null,openingMaxPly=0;
+ const openingToken=x=>x.replace(/0/g,'O').replace(/[+#?!]+$/g,'');
+ const openingTokens=pgn=>pgn.replace(/\d+\.(?:\.\.)?/g,' ').trim().split(/\s+/).filter(Boolean).map(openingToken);
+ const openingPositionKey=(C,p)=>C.fen(p).split(' ').slice(0,4).join(' ');
+ T.detectReviewOpening=function(C,game,startFen){
+  if(!game?.moves?.length||!game.positions?.[0]||openingPositionKey(C,game.positions[0])!==openingPositionKey(C,C.parse(startFen)))return null;
+  if(!openingPrefixes){
+   openingPrefixes=new Map();openingTranspositions=new Map();
+   for(const [eco,name,pgn] of T.openingCatalog){
+    const tokens=openingTokens(pgn),row={eco,name,pgn,ply:tokens.length,source:'catalog'};
+    openingMaxPly=Math.max(openingMaxPly,tokens.length);
+    const key=tokens.join(' ');if(!openingPrefixes.has(key))openingPrefixes.set(key,row);
+    const ordered=tokens.slice().sort().join(' '),group=openingTranspositions.get(ordered)||[];
+    group.push(row);openingTranspositions.set(ordered,group);
+   }
+  }
+  const label=name=>T.openingName(name).replace(/: ([^,:]+) Variation(?=,|$)/g,': Variante $1');
+  const tokens=game.moves.slice(0,openingMaxPly).map(m=>openingToken(m.san));
+  for(let ply=tokens.length;ply>0;ply--){
+   const line=tokens.slice(0,ply),exact=openingPrefixes.get(line.join(' '));
+   if(exact)return {...exact,label:label(exact.name)};
+   for(const row of openingTranspositions.get(line.slice().sort().join(' '))||[]){
+    try{const reference=T.parseReviewPGN(row.pgn,C,startFen);if(openingPositionKey(C,reference.positions.at(-1))===openingPositionKey(C,game.positions[ply]))return {...row,label:label(row.name),source:'transposition'}}catch{}
+   }
+  }
+  const tags=game.tags||{},eco=/^[A-E][0-9]{2}$/i.test(tags.ECO||'')?tags.ECO.toUpperCase():'';
+  const name=[tags.Opening,tags.Variation].filter(x=>typeof x==='string'&&x.trim()&&x.trim()!=='?').join(': ');
+  return name||eco?{eco,name,label:name?T.openingName(name):'Nome não informado no PGN',source:'pgn',ply:0}:null;
+ };
+ // Numerical evaluation is always displayed from White's perspective.
+ T.evaluationBar=function(pos,line){
+  if(!pos||!line||!Number.isFinite(line.score)||!['cp','mate'].includes(line.type))return {white:null,text:'—'};
+  const value=line.type==='mate'?(line.score===0?-pos.t:Math.sign(line.score)*pos.t):line.score*pos.t;
+  const white=line.type==='mate'?(value>0?100:0):50+48*Math.tanh(value/250);
+  return {white,text:T.reviewEvaluation(pos,line)};
+ };
  T.openingSearch=function(q='',eco=''){const terms=norm(q).trim().split(/\s+/).filter(Boolean);return T.openingCatalog.map((r,i)=>({id:i,eco:r[0],name:r[1],pgn:r[2],label:T.openingName(r[1])})).filter(r=>(!eco||r.eco.startsWith(eco))&&terms.every(t=>norm(r.eco+' '+r.name+' '+r.label).includes(t)))};
  T.openingComment=function(C,p,m){
   const q=C.apply(p,m),piece=p.b[m[0]].toLowerCase(),names={p:'peão',n:'cavalo',b:'bispo',r:'torre',q:'dama',k:'rei'},from=C.sq(m[0]),to=C.sq(m[1]),facts=[];

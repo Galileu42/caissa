@@ -997,3 +997,68 @@ body[data-appearance=light] .coach-position{--coach-tone:#80561a}
 
 /* Personal notebook: clear scope, accessible controls, long text and mobile sizing. */
 .review-notebook{display:grid;gap:10px;border:1px solid var(--line);border-radius:10px;padding:12px;margin:10px 0;min-width:0}.review-notebook[hidden]{display:none}.review-notebook-head h3{margin:0 0 3px}.review-note-editor{border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}.review-note-editor>summary{cursor:pointer;font-weight:700;overflow-wrap:anywhere}.review-note-editor textarea{width:100%;min-height:120px;resize:vertical;line-height:1.5;box-sizing:border-box}.review-note-editor label{display:block;margin:8px 0 4px}.review-note-editor .tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.review-note-editor button{min-height:40px}.review-note-editor p{margin:5px 0;overflow-wrap:anywhere}.review-notes-list{display:grid;gap:8px}.review-notes-list[hidden]{display:none}.review-note-list-row{border-top:1px solid var(--line);padding:8px 0;overflow-wrap:anywhere}.review-note-list-row p{white-space:pre-wrap;margin:4px 0}.review-note-list-row button{min-height:40px}@media(max-width:620px){.review-note-editor textarea{font-size:16px}.review-notebook{padding:8px}}
+
+/* Analysis workspace: consistent board/evaluation geometry, reversible focus mode. */
+#page-review .review-board-panel{min-width:0}
+#page-review .review-board-frame{width:100%;display:flex;align-items:stretch;gap:8px}
+#page-review .review-board-wrap{flex:1 1 0;min-width:0;aspect-ratio:1}
+#page-review .review-evaluation{width:38px;min-width:38px;flex:0 0 38px;align-self:stretch;gap:5px;min-height:0}
+#reviewEval{display:block;white-space:nowrap;font-size:11px;line-height:1.1;font-weight:750;font-variant-numeric:tabular-nums;letter-spacing:-.35px;text-align:center}
+#page-review .review-eval-track{flex:1 1 0;min-height:0;width:21px;background:#2a2b2d;border:1px solid #747573;border-radius:5px}
+#reviewEvalFill{bottom:0;background:#f4f2e9;transition:height .18s ease}
+#reviewEvaluation[data-flipped=true] .review-eval-track{background:#f4f2e9}
+#reviewEvaluation[data-flipped=true] #reviewEvalFill{background:#2a2b2d}
+#reviewEvaluation[data-state=unknown] .review-eval-track{background:repeating-linear-gradient(135deg,#41433f 0 5px,#30322f 5px 10px)}
+#reviewEvaluation[data-state=unknown] #reviewEvalFill{visibility:hidden}
+#reviewEvaluation[hidden],#reviewSide[hidden],#page-review .review-analysis-controls[hidden]{display:none!important}
+#evaluation[data-flipped=true] .eval-track{background:#f4f2e9}
+#evaluation[data-flipped=true] #evalFill{background:#2a2b2d}
+.review-opening{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 auto 8px;max-width:780px;width:100%;border:1px solid var(--line);background:var(--panel);border-radius:10px;padding:9px 12px;min-width:0}
+.review-opening>div{min-width:0;display:grid;gap:2px}
+.review-opening strong{font-size:clamp(13px,1.4vw,16px);line-height:1.3;overflow-wrap:anywhere}
+.review-opening small{display:block;font-size:11px;line-height:1.3}
+.review-opening small:empty{display:none}
+.review-opening button{flex:0 0 auto;font-size:11px;white-space:nowrap;padding:6px 8px}
+.review-view-tools{display:flex;justify-content:flex-end;gap:6px;width:100%;max-width:780px;margin:0 auto 4px}
+.review-view-tools button{font-size:12px;padding:6px 10px;min-height:30px}
+.review-view-tools button[aria-pressed=true]#reviewFocusMode{background:var(--accent);color:var(--onaccent)}
+#page-review.review-focus-mode .review-workspace{grid-template-columns:minmax(0,1fr);max-width:900px;margin:0 auto}
+#page-review.review-focus-mode .review-board-panel{position:static}
+#page-review.review-focus-mode .review-board-frame{max-width:min(100%,780px,max(340px,calc(100dvh - 250px)))}
+#page-review .review-side{display:flex;flex-direction:column;gap:8px}
+#page-review .review-side>.review-analysis-controls{order:-2}
+#page-review .review-side>.review-import-options{order:-1}
+#page-review .review-side:has(.review-results:not([hidden]))>.review-import-options{order:3}
+#page-review .review-side>.review-live-fold{order:0}
+#page-review .review-side>.review-results{order:1;min-width:0}
+#page-review .review-side>.review-coach-fold{order:2}
+#reviewResults>.review-moves-fold,#reviewResults>.review-variants-fold,#reviewCoachFold,.review-live-fold{margin:0 0 8px;padding:9px 10px}
+#reviewResults>.review-moves-fold:has(#reviewMoves:not([hidden])) #reviewMoves{max-height:250px;overflow:auto;overscroll-behavior:contain;padding:3px;margin-top:7px}
+#reviewCoachContent .review-coach{margin:8px 0 0;max-width:none;box-shadow:none;border:0;padding:0;background:transparent}
+.review-live-fold #liveReviewPanel{margin:6px 0 0;padding:6px 0;border:none;background:transparent}
+#page-review .review-overview[open]{padding:9px}
+@media(max-width:850px){#page-review .review-board-panel{position:static}#page-review .review-board-frame{max-width:min(100%,640px)}}
+@media(max-width:480px){#page-review .review-evaluation{width:31px;min-width:31px;flex-basis:31px}#page-review .review-eval-track{width:16px}#reviewEval{font-size:10px}.review-opening{padding:8px}.review-view-tools button,.review-opening button{min-height:36px}.review-view-tools{justify-content:space-between}}
+@media(prefers-reduced-motion:reduce){#reviewEvalFill{transition:none}}
+
+/* Core analysis must precede library tools, notes and other optional extras. */
+#page-review .review-side>*{order:10}
+#page-review .review-side>.review-analysis-controls{order:-4}
+#page-review .review-side>.review-import-options{order:-3}
+#page-review .review-side:has(.review-results:not([hidden]))>.review-import-options{order:4}
+#page-review .review-side>.review-live-fold{order:-2}
+#page-review .review-side>.review-results{order:0}
+#page-review .review-side>.review-coach-fold{order:1}
+#page-review .review-side>.ux-guide{order:11}
+#page-review.review-has-game>.page-head:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:8px;margin-bottom:12px}
+#page-review.review-has-game>.page-head>p{display:none}
+#page-review.review-has-game>.page-head>h1{font-size:24px;line-height:1.2;margin:0}
+#page-review.review-has-game>.page-head>.review-entry{margin:0}
+#page-review.review-has-game>.page-head>.review-entry button{font-size:12px;min-height:34px;padding:6px 10px}
+#page-review.review-focus-mode .review-board-panel>details{display:none}
+#page-review .review-analysis-controls>.ux-guide{display:none}
+#reviewMoves .review-move[aria-pressed=true]{box-shadow:inset 3px 0 var(--accent)}
+@media(max-width:480px){#page-review.review-has-game>.page-head>h1{font-size:21px}#page-review.review-has-game>.page-head>.review-entry{gap:5px}#page-review.review-has-game>.page-head>.review-entry button{font-size:11px;padding:5px 7px;min-height:34px}}
+#page-review .review-side>.review-notebook{order:2}
+#reviewResults>.review-current-fold{margin:0 0 8px;padding:9px 10px}
+#reviewResults>.review-current-fold #reviewCurrent{margin:7px 0 0}

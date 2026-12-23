@@ -399,3 +399,26 @@ function TrainingForPositionTest(){return require('./training.js')}
  a.match(facts.find(x=>x.label==='Posicionamento e atividade').text,/par de bispos/);
  console.log('Strategic structure: islands, isolated pawn under pressure, bishop pair and conversion into pawn endings verified');
 }
+
+// Shared evaluation scale and offline recognition of a game's actual opening.
+{
+ const recognize=pgn=>T.detectReviewOpening(C,T.parseReviewPGN(pgn,C,f),f);
+ assert.equal(recognize('1. e4 c5').eco,'B20');
+ assert.equal(recognize('1. e4 e5 (1...c5) 2. Nf3 Nc6 3. Bb5').label,'Abertura Espanhola');
+ assert.equal(recognize('1. d4 d5 2. c4').label,'Gambito da Dama');
+ assert.equal(recognize('1. Nf3 d5 2. d4 Nf6').source,'transposition');
+ assert.equal(recognize('[FEN "4k3/8/8/8/8/8/8/4K3 w - - 0 1"]\n1. Kd2'),null);
+ assert.equal(recognize('*'),null);
+ const w=C.parse(f),b=C.move(w,'e2e4');
+ assert(T.evaluationBar(w,{type:'cp',score:200}).white>75);
+ assert(T.evaluationBar(b,{type:'cp',score:200}).white<25);
+ assert.equal(T.evaluationBar(b,{type:'cp',score:-200}).text,'+2.00');
+ assert.equal(T.evaluationBar(w,{type:'cp',score:0}).white,50);
+ assert.equal(T.evaluationBar(w,{type:'mate',score:0}).white,0);
+ assert.equal(T.evaluationBar(b,{type:'mate',score:0}).white,100);
+ assert.equal(T.evaluationBar(b,{type:'mate',score:2}).white,0);
+ assert.equal(T.evaluationBar(w,{type:'mate',score:2}).white,100);
+ assert.equal(T.evaluationBar(w,null).white,null);
+ assert.equal(T.evaluationBar(w,{type:'cp',score:NaN}).white,null);
+ console.log('Review opening recognition and perspective-safe evaluation scale passed');
+}

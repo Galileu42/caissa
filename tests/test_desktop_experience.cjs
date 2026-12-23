@@ -52,6 +52,7 @@ let browser;
  await page.locator('#liveReviewEnabled').check();
  await coach.locator('.review-coach-message').filter({hasText:'e4'}).waitFor({timeout:15000});
  assert.match(await coach.textContent(),/Stockfish/);
+ assert.equal(await page.locator('#reviewEval').textContent(),'+0.20');
  await page.locator('#liveReviewEnabled').uncheck();
  // No stale evaluation after switching to another position.
  await page.locator('#reviewPGN').fill('1. e4 e5 2. Nf3 Nc6 *');await page.locator('#reviewRun').click();
@@ -151,5 +152,64 @@ let browser;
  await longPlan.locator('.coach-highlight').click();assert(await page.locator('#reviewBoard [aria-label="a1"].coach-square').count());
 
 
+ // Opening and evaluation are available without a completed game review.
+ await page.setViewportSize({width:1280,height:850});
+ await page.evaluate(()=>{localStorage.setItem('caissa-review-live','off');previewReviewPGN('1. e4 e5 2. Nf3 Nc6 3. Bb5 *')});
+ await page.locator('#reviewOpeningName').filter({hasText:'C60 · Abertura Espanhola'}).waitFor();
+ await page.locator('#reviewOpeningGo').click();
+ assert.equal(await page.locator('#reviewPly').textContent(),'5 / 5');
+ await page.locator('#reviewFirst').click();
+ assert.match(await page.locator('#reviewOpeningName').textContent(),/Espanhola/);
+ assert.equal(await page.locator('#reviewEvaluation').getAttribute('data-state'),'unknown');
+ await page.evaluate(()=>{reviewScores=[{lines:[{type:'cp',score:220,depth:18,pv:['e2e4']}]},{lines:[{type:'cp',score:270,depth:18,pv:['e7e5']}]}];renderGameReview()});
+ const height=()=>page.locator('#reviewEvalFill').evaluate(e=>parseFloat(e.style.height));
+ assert(await height()>75);
+ assert.equal(await page.locator('#reviewEval').textContent(),'+2.20');
+ const track=page.locator('.review-eval-track'),board=page.locator('#reviewBoard');
+ assert((await track.boundingBox()).height>=(await board.boundingBox()).height-30);
+ const fill=page.locator('#reviewEvalFill');
+ const whiteColor=await fill.evaluate(e=>getComputedStyle(e).backgroundColor);
+ await page.locator('#reviewFlip').click();
+ assert(await height()<25);
+ assert.notEqual(await fill.evaluate(e=>getComputedStyle(e).backgroundColor),whiteColor);
+ assert.equal(await page.locator('#reviewEval').textContent(),'+2.20');
+ await page.locator('#reviewNext').click();
+ assert.equal(await page.locator('#reviewEval').textContent(),'−2.70'.replace('−','-'));
+ assert(await height()>75);
+ await page.locator('#reviewNext').click();
+ assert.equal(await page.locator('#reviewEvaluation').getAttribute('data-state'),'unknown');
+ await page.locator('#reviewToggleEval').click();assert.equal(await page.locator('#reviewEvaluation').isVisible(),false);
+ await page.locator('#reviewPrev').click();assert.equal(await page.locator('#reviewEvaluation').isVisible(),false);
+ await page.locator('#reviewToggleEval').click();assert.equal(await page.locator('#reviewEvaluation').isVisible(),true);
+ await page.locator('#reviewFocusMode').click();assert.equal(await page.locator('#reviewSide').isVisible(),false);
+ assert.equal(await board.isVisible(),true);
+ await page.locator('#reviewFocusMode').click();assert.equal(await page.locator('#reviewSide').isVisible(),true);
+ await page.locator('#reviewCoachFold > summary').click();assert.equal(await coach.isVisible(),false);
+ await page.locator('#reviewNext').click();assert.equal(await coach.isVisible(),false);
+ await page.locator('#reviewCoachFold > summary').click();assert.equal(await coach.isVisible(),true);
+ for(const width of [1280,800,390]){
+  await page.setViewportSize({width,height:850});
+  const [a,b]=await Promise.all([track.boundingBox(),board.boundingBox()]);
+  assert(a.height>=b.height-30&&a.height>100,JSON.stringify({width,a,b}));
+  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+ }
+ await page.evaluate(()=>{reviewGame={positions:[C.parse('7k/6Q1/6K1/8/8/8/8/8 b - - 0 1')],moves:[],tags:{}};reviewIndex=0;reviewScores=[];reviewRows=[];reviewVariation=null;reviewFlipped=false;renderGameReview()});
+ assert.equal(await height(),100);
+ assert.match(await page.locator('#reviewEval').textContent(),/1–0/);
+ assert.equal(await page.locator('#reviewOpeningName').textContent(),'Posição sem histórico de abertura');
+ // Batch progress must update the selected position even with live analysis turned off.
+ await page.setViewportSize({width:1280,height:850});
+ await page.evaluate(()=>{reviewModeSet('position');$('reviewFEN').value='4k3/7p/8/8/8/8/8/R3K3 w - - 0 1';$('reviewDepth').value='10';$('reviewResults').hidden=false;reviewFlipped=false;});
+ let batch=null,releaseBatch;
+ await page.route('**/api/analyze/batch',async route=>{batch=route.request().postDataJSON();await new Promise(resolve=>releaseBatch=resolve);return route.fulfill({json:{results:batch.fens.map(()=>({lines:[{type:'cp',score:-80,depth:10,pv:['a1a8']}]}))}})});
+ await page.route('**/api/analyze/progress?*',route=>route.fulfill({json:batch?{fen:batch.fens[0],lines:[{type:'cp',score:300,depth:9,pv:['a1a8']}]}:{lines:[]}}));
+ await page.locator('#reviewRun').click();
+ await page.locator('#reviewEvaluation[aria-label*="provisória"]').waitFor();
+ assert.equal(await page.locator('#reviewEval').textContent(),'+3.00');
+ releaseBatch();
+ await page.locator('#reviewStatus').filter({hasText:'Análise concluída'}).waitFor();
+ assert.equal(await page.locator('#reviewEval').textContent(),'-0.80');
+ assert.equal(await page.locator('#reviewEvaluation').getAttribute('data-state'),'known');
+ console.log('Analysis workspace: ECO, flip, unknown/mate, batch/live, focus, collapsible coach, mobile bar geometry passed');
  assert.deepEqual(errors,[]);console.log('Desktop: wooden audio, mute, live and completed-game explainer, free analysis and on-board promotion for both colors passed.');
  }finally{if(browser)await browser.close();proc.kill();fs.rmSync(dir,{recursive:true,force:true});}})().catch(e=>{console.error(e);process.exitCode=1});

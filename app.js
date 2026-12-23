@@ -103,7 +103,7 @@ function reviewStepSound(positions,from,to){
 
 function resetEvaluation(){bestArrow=null;$('evalFill').style.height='50%';$('evalScore').textContent='—';$('evaluation').hidden=!(enginePracticeSide&&$('practiceEval').checked);drawArrow()}
 function drawArrow(){const layer=$('boardArrow');layer.replaceChildren();if(!bestArrow||!analysisMode||enginePracticeSide)return;const orient=flipped?-orientation:orientation,pt=i=>{let k=(i>>4)*8+(i&7);if(orient===-1)k=63-k;return [k%8+.5,Math.floor(k/8)+.5]};const a=pt(bestArrow[0]),b=pt(bestArrow[1]),dx=b[0]-a[0],dy=b[1]-a[1],len=Math.hypot(dx,dy);if(!len)return;const u=[dx/len,dy/len],v=[-u[1],u[0]],tip=[b[0]-.12*u[0],b[1]-.12*u[1]],base=[tip[0]-.45*u[0],tip[1]-.45*u[1]];const svg=document.createElementNS('http://www.w3.org/2000/svg','path');svg.setAttribute('d','M '+a.join(' ')+' L '+base.join(' ')+' M '+(base[0]+.22*v[0])+' '+(base[1]+.22*v[1])+' L '+tip.join(' ')+' L '+(base[0]-.22*v[0])+' '+(base[1]-.22*v[1]));svg.setAttribute('fill','none');svg.setAttribute('stroke','#edac32');svg.setAttribute('stroke-width','.17');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');layer.append(svg)}
-function setEvaluation(x,pos){if(!x||enginePracticeSide&&!$('practiceEval').checked)return;const white=x.score*pos.t,prob=x.type==='mate'?(white>0?99:1):50+48*Math.tanh(white/500);$('evaluation').hidden=false;$('evalFill').style.height=(flipped?-orientation:orientation)===1?prob+'%':(100-prob)+'%';$('evalScore').textContent=x.type==='mate'?(white>0?'+M':'−M')+Math.abs(white):(white>0?'+':'')+(white/100).toFixed(1);$('evalScore').title='Avaliação na perspectiva das brancas';bestArrow=!enginePracticeSide&&x.pv?.[0]?[C.idx(x.pv[0].slice(0,2)),C.idx(x.pv[0].slice(2,4))]:null;drawArrow()}
+function setEvaluation(x,pos){if(!x||enginePracticeSide&&!$('practiceEval').checked)return;const result=Training.evaluationBar(pos,x),bottomWhite=(flipped?-orientation:orientation)===1;$('evaluation').hidden=false;$('evaluation').dataset.flipped=String(!bottomWhite);$('evalFill').style.height=(result.white===null?50:bottomWhite?result.white:100-result.white)+'%';$('evalScore').textContent=result.text;$('evalScore').title='Avaliação na perspectiva das brancas';bestArrow=!enginePracticeSide&&x.pv?.[0]?[C.idx(x.pv[0].slice(0,2)),C.idx(x.pv[0].slice(2,4))]:null;drawArrow()}
 const fmt=n=>Number(n).toLocaleString('pt-BR'); let stats;try{stats=JSON.parse(localStorage.getItem('caissa-v1'))||null}catch{}stats=Training.setup(stats||{history:[],rating:1200});
 let analysisMode=false,analysisHistory=[],analysisFuture=[],analysisSaved=null,analysisEpoch=0,analysisRunning=false,engineReady=false,autoAnalysisTimer=null;
 function scheduleAnalysis(){clearTimeout(autoAnalysisTimer);if(!analysisMode||!$('autoAnalyze').checked||!engineReady||enginePracticeSide)return;const token=analysisEpoch;autoAnalysisTimer=setTimeout(()=>{if(!analysisMode||token!==analysisEpoch||!$('autoAnalyze').checked||enginePracticeSide)return;if(analysisRunning||busy){scheduleAnalysis();return}$('analyzeNow').click()},250)}
@@ -458,7 +458,30 @@ $('chesscomPrev').onclick=()=>{chesscomPage--;renderChesscom()};$('chesscomNext'
 function reviewModeSet(mode){reviewMode=mode;$('reviewGameInput').hidden=mode!=='game';$('reviewPositionInput').hidden=mode!=='position';$('reviewTabGame').setAttribute('aria-pressed',String(mode==='game'));$('reviewTabPosition').setAttribute('aria-pressed',String(mode==='position'));}
 $('reviewTabGame').onclick=()=>reviewModeSet('game');$('reviewTabPosition').onclick=()=>reviewModeSet('position');
 function reviewMark(kind){const [symbol,label,color]=reviewKinds[kind];const n=el('span',symbol,'review-badge');n.style.backgroundColor=color;n.title=label;n.setAttribute('aria-label',label);return n}
-function reviewWhiteValue(i){const x=reviewScores[i]?.lines?.[0];return x?(x.type==='mate'?(x.score>0?1:-1)*10000:x.score)*reviewGame.positions[i].t:null}
+function reviewWhiteValue(i){const x=reviewScores[i]?.lines?.[0],pos=reviewGame.positions[i];return x&&pos&&Number.isFinite(x.score)?(x.type==='mate'?(x.score>0?1:-1)*10000:x.score)*pos.t:null}
+function reviewSetEvaluation(pos,line,provisional=false){
+ if(!line&&pos&&!C.legal(pos).length)line={type:C.checked(pos)?'mate':'cp',score:0,pv:[],depth:0};
+ const result=Training.evaluationBar(pos,line),root=$('reviewEvaluation'),fill=$('reviewEvalFill');
+ const known=result.white!==null;
+ root.dataset.state=known?'known':'unknown';
+ root.dataset.flipped=String(reviewFlipped);
+ fill.style.height=(known?(reviewFlipped?100-result.white:result.white):50)+'%';
+ $('reviewEval').textContent=result.text.replace(' · mate','');
+ const description=known?'Avaliação das brancas: '+result.text+(provisional?' · provisória':'')+(line.depth?' · profundidade '+line.depth:''):'Posição ainda não avaliada. Ative Stockfish ao vivo ou analise a partida.';
+ root.title=description;root.setAttribute('aria-label',description);
+}
+let reviewOpeningGame=null,reviewOpeningMatch=null;
+function renderReviewOpening(){
+ if(reviewOpeningGame!==reviewGame){
+  reviewOpeningGame=reviewGame;reviewOpeningMatch=Training.detectReviewOpening(C,reviewGame,START_FEN);
+  const o=reviewOpeningMatch;
+  $('reviewOpeningName').textContent=o?([o.eco,o.label].filter(Boolean).join(' · ')):reviewGame.moves.length?'Abertura não identificada':C.fen(reviewGame.positions[0])===START_FEN?'Nenhuma partida carregada':'Posição sem histórico de abertura';
+  $('reviewOpeningDetail').textContent=o?(o.source==='pgn'?'Informação declarada no PGN':(o.source==='transposition'?'Transposição reconhecida':'Catálogo local')+' · até o lance '+Math.ceil(o.ply/2)+(o.ply%2?' das brancas':' das pretas')):reviewGame.moves.length?'Não há correspondência no catálogo local.':'';
+  $('reviewOpeningGo').hidden=!o?.ply;
+ }
+}
+$('reviewOpeningGo').onclick=()=>{if(reviewOpeningMatch?.ply)reviewGo(reviewOpeningMatch.ply)};
+
 function reviewEvalText(i){return reviewModel.reviewEvaluation(reviewGame.positions[i],reviewScores[i]?.lines?.[0])}
 function reviewAccuracy(side){const v=reviewModel.gameAccuracy(reviewRows.filter(x=>x.side===side));return v===null?'—':v.toFixed(1)}
 let reviewVariation=null,reviewArrowOverride=null;const reviewCache=new Map();
@@ -489,7 +512,7 @@ function renderGameReview(){
  const basePos=reviewGame.positions[reviewIndex],pos=reviewVariation?reviewVariation.positions[reviewVariation.index]:basePos;if(!pos)return;const b=$('reviewBoard'),last=!reviewVariation&&reviewIndex?reviewGame.moves[reviewIndex-1]:null,r=reviewRows[reviewIndex-1];b.replaceChildren();for(let j=0;j<64;j++){const k=reviewFlipped?63-j:j,i=(k>>3)*16+(k&7),p=pos.b[i],cell=el('div','','square '+(((i>>4)+(i&7))%2?'dark':'light')+(last&&[C.idx(last.uci.slice(0,2)),C.idx(last.uci.slice(2,4))].includes(i)?' last-move':''));cell.setAttribute('aria-label',C.sq(i));if(p!=='.')cell.append(piece(p));if(j%8===0)cell.append(el('span',C.sq(i)[1],'coord'));if(j>=56)cell.append(el('span',C.sq(i)[0],'coord file'));if(!reviewVariation&&r&&C.idx(r.uci.slice(2,4))===i)cell.append(reviewMark(r.kind));b.append(cell)}
  const shownLines=reviewVariation?[]:(reviewArrowOverride?[reviewArrowOverride]:reviewScores[reviewIndex]?.lines||[]);reviewDrawArrows(pos,shownLines);$('reviewCompare').disabled=reviewIndex===0||!reviewScores[reviewIndex-1]?.lines?.[0]?.pv?.length;$('reviewBoardHint').textContent=reviewVariation?'Variante ilustrativa da análise · avaliação refere-se à posição original':shownLines.length?'Setas: '+(pos.t===1?'brancas':'pretas')+' a jogar · verde: melhor, azul: segunda, amarelo: terceira.':'Aguardando avaliação desta posição.';$('reviewVariationTools').hidden=!reviewVariation;if(reviewVariation){$('reviewVariationPly').textContent=reviewVariation.index+' / '+reviewVariation.moves.length+' · '+(reviewVariation.moves[reviewVariation.index-1]||'Inicial');$('reviewVariationPrev').disabled=reviewVariation.index===0;$('reviewVariationNext').disabled=reviewVariation.index===reviewVariation.moves.length}
  $('reviewWhite').textContent=reviewFlipped?(reviewGame.tags.Black||'Pretas'):(reviewGame.tags.White||'Brancas');$('reviewBlack').textContent=reviewFlipped?(reviewGame.tags.White||'Brancas'):(reviewGame.tags.Black||'Pretas');$('reviewWhiteScore').textContent=reviewAccuracy(reviewFlipped?-1:1);$('reviewBlackScore').textContent=reviewAccuracy(reviewFlipped?1:-1);$('reviewPly').textContent=reviewIndex+' / '+reviewGame.moves.length;$('reviewPly').title=Training.positionPhase(C,pos)+' (estimativa por material e número de lance)';$('reviewFirst').disabled=$('reviewPrev').disabled=reviewIndex===0;$('reviewLast').disabled=$('reviewNext').disabled=reviewIndex>=reviewGame.moves.length;
- const w=reviewWhiteValue(reviewIndex);$('reviewEval').textContent=reviewEvalText(reviewIndex);const p=w===null?50:50+48*Math.tanh(w/500);$('reviewEvalFill').style.height=(reviewFlipped?100-p:p)+'%';
+ reviewSetEvaluation(basePos,reviewScores[reviewIndex]?.lines?.[0]);renderReviewOpening();
  $('reviewAccuracyWhite').textContent=reviewAccuracy(1);$('reviewAccuracyBlack').textContent=reviewAccuracy(-1);
  renderReviewPhaseReport();
  $('reviewSummary').textContent=reviewSummaryText();$('reviewGraphDetail').textContent=reviewPointText(reviewIndex);const counts=$('reviewCounts');counts.replaceChildren();for(const [kind,[symbol,label,color]] of Object.entries(reviewKinds)){const line=el('div','','review-count-row');line.append(el('strong',String(reviewRows.filter(x=>x.kind===kind&&x.side===1).length)),reviewMark(kind),el('span',label),el('strong',String(reviewRows.filter(x=>x.kind===kind&&x.side===-1).length)));counts.append(line)}
@@ -497,7 +520,9 @@ function renderGameReview(){
 
  const cur=$('reviewCurrent');cur.replaceChildren();if(r){cur.append(reviewMark(r.kind),el('strong',r.san+' · '+reviewKinds[r.kind][1]),el('p','Avaliação: '+reviewEvalText(reviewIndex-1)+' → '+reviewEvalText(reviewIndex)));const prior=reviewScores[reviewIndex-1]?.lines?.[0];if(prior?.pv?.length){const prev=reviewGame.positions[reviewIndex-1],best=C.legal(prev).find(m=>C.key(m)===prior.pv[0]);if(best)cur.append(el('p','Melhor alternativa: '+C.san(prev,best)))}cur.append(el('p',reviewExplanation(reviewIndex-1),'review-explanation'),el('small','Perda estimada de resultado: '+(100*r.loss).toFixed(1)+' pontos percentuais'))}else cur.append(el('strong',reviewIndex===0?'Posição inicial':'Lance ainda não avaliado'));
  const variants=$('reviewVariants');variants.replaceChildren();for(const line of reviewScores[reviewIndex]?.lines||[]){let p=basePos;const san=[];for(const u of line.pv||[]){const m=C.legal(p).find(x=>C.key(x)===u);if(!m)break;san.push(C.san(p,m));p=C.apply(p,m)}const val=line.score*basePos.t,button=el('button',(line.type==='mate'?'M'+val:(val/100).toFixed(2))+' · '+san.join(' ')+' · prof. '+line.depth,'review-variant');button.title='Explorar esta variante no tabuleiro';button.disabled=!san.length;button.onclick=()=>reviewStartVariation(line);variants.append(button)}
- const moves=$('reviewMoves');moves.replaceChildren();for(let i=0;i<reviewGame.moves.length;i++){const m=reviewGame.moves[i],x=reviewRows[i],btn=el('button','','review-move');btn.setAttribute('aria-pressed',String(i+1===reviewIndex));btn.append(el('span',m.number+(m.side===1?'. ':'… ')+m.san));if(x)btn.append(reviewMark(x.kind));btn.onclick=()=>reviewGo(i+1);moves.append(btn)}
+ const moves=$('reviewMoves'),oldScroll=moves.scrollTop;moves.replaceChildren();for(let i=0;i<reviewGame.moves.length;i++){const m=reviewGame.moves[i],x=reviewRows[i],btn=el('button','','review-move');btn.setAttribute('aria-pressed',String(i+1===reviewIndex));btn.append(el('span',m.number+(m.side===1?'. ':'… ')+m.san));if(x)btn.append(reviewMark(x.kind));btn.onclick=()=>reviewGo(i+1);moves.append(btn)}
+ moves.scrollTop=oldScroll;const selected=moves.querySelector('[aria-pressed="true"]');
+ if(selected&&moves.clientHeight){const box=moves.getBoundingClientRect(),item=selected.getBoundingClientRect();if(item.top<box.top)moves.scrollTop+=item.top-box.top;else if(item.bottom>box.bottom)moves.scrollTop+=item.bottom-box.bottom}
 }
 function reviewGo(n){const target=Math.max(0,Math.min(n,reviewGame.moves.length));if(!reviewVariation)reviewStepSound(reviewGame.positions,reviewIndex,target);reviewVariation=null;reviewArrowOverride=null;reviewIndex=target;renderGameReview()}
 $('reviewFirst').onclick=()=>reviewGo(0);$('reviewPrev').onclick=()=>reviewGo(reviewIndex-1);$('reviewNext').onclick=()=>reviewGo(reviewIndex+1);$('reviewLast').onclick=()=>reviewGo(reviewGame.moves.length);$('reviewFlip').onclick=()=>{reviewFlipped=!reviewFlipped;renderGameReview()};
@@ -513,10 +538,13 @@ function previewReviewPGN(pgn,flipped=false){
  if(!game.moves.length)throw Error('O PGN não contém lances.');
  $('reviewPGN').value=pgn;$('reviewPGN').dispatchEvent(new Event('input'));
  reviewGame=game;reviewIndex=0;reviewFlipped=flipped;reviewVariation=null;reviewArrowOverride=null;reviewScores=[];reviewRows=[];
- reviewModeSet('game');$('reviewResults').hidden=false;
+ $('reviewResults').hidden=false;reviewModeSet('game');
+ try{$('liveReviewEnabled').checked=localStorage.getItem('caissa-review-live')!=='off'}catch{$('liveReviewEnabled').checked=true}
+ $('liveReviewEnabled').dispatchEvent(new Event('change'));
  $('reviewStatus').textContent='Partida carregada · '+game.moves.length+' lances.';
  showPage('review');
 }
+$('reviewLoadPGN').onclick=()=>{try{previewReviewPGN($('reviewPGN').value)}catch(e){$('reviewStatus').textContent=e.message}};
 $('reviewFile').onchange=async()=>{try{const file=$('reviewFile').files[0];if(!file)return;if(file.size>150000)throw Error('PGN muito grande');previewReviewPGN(await file.text())}catch(e){$('reviewStatus').textContent=e.message}finally{$('reviewFile').value=''}};
 function reviewGameFromHistory(history){const positions=history.slice(),moves=[];for(let i=0;i+1<positions.length;i++){const p=positions[i],m=C.legal(p).find(x=>C.fen(C.apply(p,x))===C.fen(positions[i+1]));if(!m)throw Error('Histórico de lances incompatível');moves.push({uci:C.key(m),san:C.san(p,m),side:p.t,number:p.full})}return {positions,moves,tags:{}}}
 $('reviewCurrentLine').onclick=()=>{if(reviewBusy||analysisRunning||busy||practiceEvaluating){feedback('Aguarde a análise atual terminar.');return}try{const game=reviewGameFromHistory(analysisHistory);stopEnginePractice();$('reviewPGN').value='[FEN "'+C.fen(game.positions[0])+'"]\n\n'+game.moves.map(m=>m.san).join(' ');reviewModeSet('game');reviewGame=game;reviewVariation=null;reviewArrowOverride=null;reviewScores=[];reviewRows=[];reviewIndex=0;$('reviewResults').hidden=true;showPage('review')}catch(e){feedback(e.message,'bad')}};
@@ -606,7 +634,7 @@ renderGameReview=function(){
  if(!v){reviewLiveCancel();if(!reviewBusy)$('reviewBoardHint').textContent+=' · Mova qualquer peça legal para explorar uma variante.';return}
  const meta=reviewLiveMeta(v),score=meta.scores.get(C.fen(p)),line=score?.lines?.[0],r=reviewLiveRow(v),last=reviewLiveMove(v,v.index),cur=$('reviewCurrent'),hint=$('reviewBoardHint'),variants=$('reviewVariants');
  if(last){for(const cell of b.children){const i=+cell.dataset.sq;cell.classList.toggle('last-move',i===last[0]||i===last[1]);if(r&&i===last[1])cell.append(reviewMark(r.kind))}}
- reviewDrawArrows(p,score?.lines||[]);$('reviewEval').textContent=reviewLiveEval(p,line);const w=line?(line.type==='mate'?(line.score>0?1:-1)*10000:line.score)*p.t:null,fill=w===null?50:50+48*Math.tanh(w/500);$('reviewEvalFill').style.height=(reviewFlipped?100-fill:fill)+'%';
+ reviewDrawArrows(p,score?.lines||[]);reviewSetEvaluation(p,line);
  const relevant=v.positions.slice(Math.max(0,v.index-1),v.index+1),err=relevant.map(x=>meta.errors.get(C.fen(x))).find(Boolean);
  hint.textContent='Variante hipotética · '+(p.t===1?'brancas':'pretas')+' a jogar · profundidade '+meta.depth+' · '+(err?'análise indisponível':line&&(!last||r)?'avaliação atualizada':'Stockfish analisando…')+'. A partida original não é alterada.';
  if(err){hint.append(el('p',err));const retry=el('button','Tentar novamente');retry.onclick=()=>{relevant.forEach(x=>meta.errors.delete(C.fen(x)));renderGameReview()};hint.append(retry)}
@@ -913,7 +941,7 @@ CaissaLab();
  // Optional live position engine on the review page. Keep provisional values separate from game accuracy.
  const reviewPanel=el('div','','storage-location');reviewPanel.id='liveReviewPanel';reviewPanel.append(makeCheck('liveReviewEnabled','Stockfish ao vivo'));
  const reviewInfo=el('p','Ative para aprofundar a posição enquanto navega.','muted');reviewInfo.id='liveReviewInfo';const reviewLines=el('div','','review-variants');reviewLines.id='liveReviewLines';reviewPanel.append(reviewInfo,reviewLines);$('reviewStatus').after(reviewPanel);
- function paintReview(pos,d,provisional=true){if(!d?.lines?.length||reviewLivePos()!==pos||$('page-review').hidden)return;reviewInfo.textContent=(provisional?'Posição ao vivo · ':'Posição avaliada · ')+metrics(d);reviewLines.replaceChildren();for(const x of d.lines.slice(0,3)){const m=C.legal(pos).find(y=>C.key(y)===x.pv?.[0]);if(!m)continue;const b=node('button',reviewLiveEval(pos,x)+' · '+reviewLineSAN(pos,x,12),()=>{if(!reviewBusy&&reviewLivePos()===pos)reviewLivePlay(m)});b.className='review-variant';reviewLines.append(b)}reviewDrawArrows(pos,d.lines);const x=d.lines[0],white=(x.type==='mate'?Math.sign(x.score)*10000:x.score)*pos.t,p=50+48*Math.tanh(white/500);$('reviewEval').textContent=reviewLiveEval(pos,x);$('reviewEvalFill').style.height=(reviewFlipped?100-p:p)+'%';window.caissaRefreshReviewCoach?.({pos,line:x,lines:d.lines,provisional})}
+ function paintReview(pos,d,provisional=true){if(!d?.lines?.length||reviewLivePos()!==pos||$('page-review').hidden)return;reviewInfo.textContent=(provisional?'Posição ao vivo · ':'Posição avaliada · ')+metrics(d);reviewLines.replaceChildren();for(const x of d.lines.slice(0,3)){const m=C.legal(pos).find(y=>C.key(y)===x.pv?.[0]);if(!m)continue;const b=node('button',reviewLiveEval(pos,x)+' · '+reviewLineSAN(pos,x,12),()=>{if(!reviewBusy&&reviewLivePos()===pos)reviewLivePlay(m)});b.className='review-variant';reviewLines.append(b)}reviewDrawArrows(pos,d.lines);const x=d.lines[0];reviewSetEvaluation(pos,x,provisional);window.caissaRefreshReviewCoach?.({pos,line:x,lines:d.lines,provisional})}
  function reviewRenderLive(j,d,final=false){if(isReview(j)&&$('liveReviewEnabled').checked){reviewSnapshot=d;reviewSnapshotPos=j.pos;reviewSnapshotFinal=final;paintReview(j.pos,d,!final)}}
  function requestReview(){if(!$('liveReviewEnabled').checked||$('page-review').hidden||reviewBusy||reviewLiveActive||freeJob||busy||enginePracticeSide||practiceEvaluating||studyBatchActive)return;const pos=reviewLivePos();if(!pos||!C.legal(pos).length)return;const signature=C.fen(pos)+'|'+$('reviewThreads').value+'|'+$('reviewHash').value;if(signature===reviewSignature)return;if(reviewJob&&!reviewJob.done){if(!reviewJob.cancelled){reviewJob.cancelled=true;reviewCancelRequest(reviewJob.id)}return}reviewSignature=signature;reviewSnapshot=null;reviewSnapshotPos=null;reviewSnapshotFinal=false;const j={id:reviewNewRequest(),pos,done:false,cancelled:false};reviewJob=j;reviewInfo.textContent='Iniciando avaliação contínua…';
  j.promise=(async()=>{void watch(j,isReview,reviewRenderLive);try{const d=await api('/api/analyze',{fen:C.fen(pos),depth:Number($('reviewDepth').value),multipv:3,request_id:j.id,live:true,continuous:true,...engineSettings()});reviewRenderLive(j,d,true)}catch(e){if(isReview(j))reviewInfo.textContent=engineReady?e.message:'Stockfish indisponível. Abra Configurar Stockfish para verificar o motor.'}finally{j.done=true;if(reviewJob===j){reviewJob=null;if(j.cancelled)queueReview()}}})();
@@ -923,7 +951,7 @@ CaissaLab();
  $('liveReviewEnabled').onchange=()=>{cancelReview();reviewLines.replaceChildren();reviewInfo.textContent=$('liveReviewEnabled').checked?'Preparando…':'Análise ao vivo desativada.';if($('liveReviewEnabled').checked)queueReview();else renderGameReview()};
  const originalRender=renderGameReview;renderGameReview=function(){const pos=reviewLivePos();if(reviewJob&&reviewJob.pos!==pos||reviewSnapshotPos&&reviewSnapshotPos!==pos){cancelReview();reviewLines.replaceChildren();reviewInfo.textContent='Nova posição…'}originalRender();if($('liveReviewEnabled').checked){if(reviewSnapshot&&reviewSnapshotPos===pos)paintReview(pos,reviewSnapshot,!reviewSnapshotFinal);queueReview()}};
  // Reuse in-flight review progress without changing the final comparison or rebuilding the board.
- let reviewPoll=false;setInterval(async()=>{if(reviewPoll||!$('liveReviewEnabled').checked||$('page-review').hidden)return;const id=reviewBusy?reviewRequestId:reviewLiveJob?.id;if(!id)return;reviewPoll=true;try{const d=await api('/api/analyze/progress?'+new URLSearchParams({id})),pos=reviewLivePos();if((id===reviewRequestId||id===reviewLiveJob?.id)&&pos&&d.fen===C.fen(pos)&&d.lines?.length)paintReview(pos,d,true)}catch{}finally{reviewPoll=false}},450);
+ let reviewPoll=false;setInterval(async()=>{if(reviewPoll||$('page-review').hidden||!reviewBusy&&!reviewLiveActive&&!$('liveReviewEnabled').checked)return;const id=reviewBusy?reviewRequestId:reviewLiveJob?.id;if(!id)return;reviewPoll=true;try{const d=await api('/api/analyze/progress?'+new URLSearchParams({id})),pos=reviewLivePos();if(pos&&d.fen===C.fen(pos)&&d.lines?.length){if(id===reviewRequestId&&reviewBusy&&!reviewVariation&&!reviewScores[reviewIndex]){reviewSetEvaluation(pos,d.lines[0],true);reviewDrawArrows(pos,d.lines)}else if(id===reviewLiveJob?.id&&reviewVariation)paintReview(pos,d,true)}}catch{}finally{reviewPoll=false}},450);
  const oldReviewRun=$('reviewRun').onclick;
  $('reviewRun').onclick=async()=>{
   if($('reviewRun').disabled)return;
@@ -1624,7 +1652,27 @@ CaissaLab();
  overview.append(reviewResults.querySelector('.review-accuracy'),$('reviewSummary'),$('reviewGraph'),$('reviewGraphDetail'),$('reviewCounts'));
  if(methodology?.classList.contains('muted'))overview.append(methodology);
  const liveReviewPanel=$('liveReviewPanel');
- reviewResults.before(liveReviewPanel);
+ const liveFold=el('details','','review-settings review-live-fold');liveFold.open=true;liveFold.append(el('summary','Motor ao vivo'),liveReviewPanel);
+ reviewResults.before(liveFold);
+ const coachFold=el('details','','review-settings review-coach-fold');coachFold.open=true;coachFold.id='reviewCoachFold';
+ const coachContent=el('div');coachContent.id='reviewCoachContent';coachFold.append(el('summary','Explicação e planos'),coachContent);
+ reviewResults.after(coachFold);
+ const variantsFold=el('details','','review-settings review-variants-fold');variantsFold.open=true;variantsFold.append(el('summary','Variantes calculadas'));
+ $('reviewVariants').before(variantsFold);variantsFold.append($('reviewVariants'));
+ $('reviewCurrent').before(variantsFold);
+ const currentFold=el('details','','review-settings review-current-fold');currentFold.open=true;currentFold.append(el('summary','Lance selecionado'));$('reviewCurrent').before(currentFold);currentFold.append($('reviewCurrent'));
+ const movesFold=el('details','','review-settings review-moves-fold');movesFold.open=true;movesFold.append(el('summary','Lances da partida'));
+ moveHeading.before(movesFold);movesFold.append($('reviewMoves'));moveHeading.remove();
+ const focus=$('reviewFocusMode'),evalToggle=$('reviewToggleEval');
+ function setEvalVisible(visible){$('reviewEvaluation').hidden=!visible;evalToggle.setAttribute('aria-pressed',String(visible));evalToggle.textContent=visible?'Ocultar barra':'Mostrar barra';try{localStorage.setItem('caissa-review-bar',visible?'on':'off')}catch{}}
+ let evalVisible=true;try{evalVisible=localStorage.getItem('caissa-review-bar')!=='off'}catch{}setEvalVisible(evalVisible);
+ evalToggle.onclick=()=>setEvalVisible($('reviewEvaluation').hidden);
+ function setFocus(on){reviewPage.classList.toggle('review-focus-mode',on);reviewSide.hidden=on;analysisControls.hidden=on;focus.setAttribute('aria-pressed',String(on));focus.textContent=on?'Mostrar painéis':'Modo foco'}
+ focus.onclick=()=>setFocus(!reviewPage.classList.contains('review-focus-mode'));
+ // Do not hide cancellation controls while a search is running.
+ $('reviewRun').addEventListener('click',()=>setFocus(false));
+ $('liveReviewEnabled').addEventListener('change',()=>{if(!active||$('reviewPGN').value!==active.original){try{localStorage.setItem('caissa-review-live',$('liveReviewEnabled').checked?'on':'off')}catch{}}});
+ let presentedGame=null;
  let shownGame=null;
  function presentReview(){
   const libraryGame=reviewMode==='game'&&active&&$('reviewPGN').value===active.original?active:null;
@@ -1647,10 +1695,15 @@ CaissaLab();
   }
   $('reviewRun').textContent=reviewMode==='game'?'Analisar partida':'Analisar posição';
   const hasMoves=reviewMode==='game'&&reviewGame.moves.length>0;
-  moveHeading.hidden=!hasMoves;$('reviewMoves').hidden=!hasMoves;
+  reviewPage.classList.toggle('review-has-game',hasMoves);
+  if(presentedGame!==reviewGame){presentedGame=reviewGame;if(hasMoves&&!$('reviewResults').hidden)importPanel.open=false;setFocus(false)}
+  focus.disabled=reviewBusy;
+  if(reviewBusy&&reviewPage.classList.contains('review-focus-mode'))setFocus(false);
+  movesFold.hidden=!hasMoves;$('reviewMoves').hidden=!hasMoves;
   overview.hidden=!hasMoves||!reviewRows.length;
   criticalActions.hidden=!reviewRows.length;
-  liveReviewPanel.hidden=!$('liveReviewEnabled').checked;
+  liveFold.hidden=!$('liveReviewEnabled').checked;liveReviewPanel.hidden=!$('liveReviewEnabled').checked;
+  variantsFold.hidden=!$('reviewVariants').childElementCount&&!reviewVariation;
  }
  const setReviewMode=reviewModeSet;
  reviewModeSet=function(mode){setReviewMode(mode);presentReview()};
@@ -1678,7 +1731,7 @@ CaissaLab();
  const generalEditor=makeEditor('reviewGameComment','Comentário geral da partida','Escreva sua avaliação da partida inteira: planos, acertos, erros, lições e conclusões…',100000,false);
  const positionEditor=makeEditor('reviewPositionNote','Observações nesta posição','O que você vê? Que ameaças, planos ou alternativas gostaria de lembrar?',50000,true);
  const notebookTools=el('div','','tools'),listBtn=el('button','Ver todas as anotações'),exportBtn=el('button','Exportar anotações (TXT)'),notebookList=el('div','','review-notes-list'),notebookStatus=el('p','','muted');notebookStatus.setAttribute('role','status');listBtn.type=exportBtn.type='button';notebookList.hidden=true;notebookTools.append(listBtn,exportBtn);notebook.append(notebookTools,notebookStatus,notebookList);
- $('reviewCurrent').after(notebook);
+ coachFold.after(notebook);
  function drawEditor(ed){
   const e=ed.entry;if(!e){ed.area.disabled=ed.saveBtn.disabled=true;ed.status.textContent='Carregando estudo…';return}
   if(ed.area.value!==e.body)ed.area.value=e.body;
