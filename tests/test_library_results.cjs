@@ -23,6 +23,13 @@ with server.game_library_conn() as c:
  }
  browser=await chromium.launch({headless:true,...(process.env.CAISSA_CHROMIUM?{executablePath:process.env.CAISSA_CHROMIUM}:{}),args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:1280,height:800}});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ // Playwright 1.51's waitForFunction uses page-side eval, forbidden by our CSP.
+ // Poll ordinary evaluate calls without weakening the production security policy.
+ const waitForCondition=async(predicate,arg)=>{
+  const deadline=Date.now()+15000;
+  while(Date.now()<deadline){if(await page.evaluate(predicate,arg))return;await new Promise(resolve=>setTimeout(resolve,100))}
+  throw Error('Condition not reached: '+predicate.toString());
+ };
  await page.goto(url);await page.locator('body.profile-loading').waitFor({state:'hidden'});await page.locator('nav [data-nav=database]').click();
  const cards=page.locator('#officialGames .db-game-card');await cards.nth(5).waitFor();
  for(const [kind,score,label,n] of [['white','1–0','Brancas venceram',1],['black','0–1','Pretas venceram',1],['draw','½–½','Empate',1],['unknown','—','Sem resultado informado',3]]){
@@ -32,7 +39,7 @@ with server.game_library_conn() as c:
  for(const [result,n] of [['0-1',1],['1/2-1/2',1],['unknown',3],['',6]]){
   const ready=page.waitForResponse(r=>r.url().includes('/api/library/games?')&&new URL(r.url()).searchParams.get('result')===result);
   await page.locator('#catResult').selectOption(result);await ready;
-  await page.waitForFunction(n=>document.querySelectorAll('#officialGames .db-game-card').length===n,n);
+  await waitForCondition(n=>document.querySelectorAll('#officialGames .db-game-card').length===n,n);
  }
  await page.getByRole('button',{name:'Selecionar página',exact:true}).click();assert.match(await page.locator('#dbExportPGN').textContent(),/6/);
  await page.getByRole('button',{name:'Desmarcar página',exact:true}).click();assert.match(await page.locator('#dbExportPGN').textContent(),/0/);
@@ -49,23 +56,23 @@ with server.game_library_conn() as c:
  await preview.getByRole('button',{name:'Analisar esta posição',exact:true}).click();await page.locator('#page-review').waitFor();assert.equal(await page.locator('#reviewPly').textContent(),'2 / 2');
  // Notebook: long general text, independent per-position drafts and persistence.
  const positionNote=page.locator('#reviewPositionNote'),general=page.locator('#reviewGameComment');
- await positionNote.waitFor();await page.waitForFunction(()=>!document.querySelector('#reviewPositionNote').disabled);
+ await positionNote.waitFor();await waitForCondition(()=>!document.querySelector('#reviewPositionNote').disabled);
  await general.locator('..').locator('summary').click();
  const longComment='Comentário estratégico com acentuação e observações. '.repeat(150);
  await general.fill(longComment);await page.locator('#reviewGameCommentStatus').filter({hasText:'Anotação salva.'}).waitFor();
  await positionNote.fill('Observação depois de e5: tensão central.');
  await page.locator('#reviewPositionNoteStatus').filter({hasText:'Anotação salva.'}).waitFor();
- await page.locator('#reviewPrev').click();await page.waitForFunction(()=>!document.querySelector('#reviewPositionNote').disabled&&document.querySelector('#reviewPositionNote').value==='');
+ await page.locator('#reviewPrev').click();await waitForCondition(()=>!document.querySelector('#reviewPositionNote').disabled&&document.querySelector('#reviewPositionNote').value==='');
  await positionNote.fill('Observação depois de e4: desenvolvimento.');
  await page.locator('#reviewPositionNoteStatus').filter({hasText:'Anotação salva.'}).waitFor();
- await page.locator('#reviewNext').click();await page.waitForFunction(()=>document.querySelector('#reviewPositionNote').value.includes('depois de e5'));
+ await page.locator('#reviewNext').click();await waitForCondition(()=>document.querySelector('#reviewPositionNote').value.includes('depois de e5'));
  assert.equal(await general.inputValue(),longComment);
  await page.getByRole('button',{name:'Ver todas as anotações',exact:true}).click();await page.locator('.review-note-list-row').nth(2).waitFor();
  const downloaded=page.waitForEvent('download');await page.getByRole('button',{name:'Exportar anotações (TXT)',exact:true}).click();const exportFile=await downloaded;const content=fs.readFileSync(await exportFile.path(),'utf8');assert(content.includes(longComment)&&content.includes('depois de e4')&&content.includes('depois de e5'));
  await page.locator('#dbReviewBack').click();await page.reload();await page.locator('body.profile-loading').waitFor({state:'hidden'});await page.locator('nav [data-nav=database]').click();
- await page.locator('#dbStudyFilter').selectOption('annotated');await page.waitForFunction(()=>document.querySelectorAll('#officialGames .db-game-card').length===1);
+ await page.locator('#dbStudyFilter').selectOption('annotated');await waitForCondition(()=>document.querySelectorAll('#officialGames .db-game-card').length===1);
  await page.locator('#officialGames .db-game-card').click();await page.locator('#reviewNotebook').waitFor();
- await page.waitForFunction(()=>document.querySelector('#reviewGameComment').value.length>5000);
+ await waitForCondition(()=>document.querySelector('#reviewGameComment').value.length>5000);
  assert.equal(await general.inputValue(),longComment);
  const report=await page.evaluate(()=>{
   const p=C.parse('4k3/8/8/8/3p4/8/1N6/4K3 w - - 0 1'),line={type:'cp',score:10,depth:18,pv:['b2d3']},alt={...line,pv:['e1f1']};
